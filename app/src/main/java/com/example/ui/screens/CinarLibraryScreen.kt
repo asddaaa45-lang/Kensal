@@ -1,0 +1,643 @@
+package com.example.ui.screens
+
+import android.content.Intent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.IosShare
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.ViewList
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.example.R
+import com.example.core.CinarStrings
+import com.example.core.LibraryStatus
+import com.example.core.MediaItem
+import com.example.core.MediaType
+import com.example.core.formatTimeMs
+import com.example.data.local.CustomListEntity
+import com.example.data.local.LibraryItemEntity
+import com.example.data.local.SceneBookmarkEntity
+import com.example.ui.components.CinarAmbientBackground
+import com.example.ui.components.CinarGlowEmoji
+import com.example.ui.components.CinarGlowIcon
+import com.example.ui.components.CinarLuxuryGlassCard
+import com.example.ui.components.CinarMetaPill
+import com.example.ui.components.CinarSmartEmptyState
+import com.example.ui.components.cinarPressScale
+import com.example.ui.components.cinarShimmerSweep
+import com.example.ui.theme.CinarBrightGold
+import com.example.ui.theme.CinarChampagneGold
+import com.example.ui.theme.CinarCrimson
+import com.example.ui.theme.CinarGold
+import com.example.ui.theme.CinarPureWhite
+import com.example.ui.theme.CinarRoyalYellow
+import com.example.ui.theme.CinarSuccess
+import com.example.ui.theme.LocalCinarAccentPrimary
+import com.example.ui.theme.LocalCinarAccentSecondary
+import com.example.ui.theme.LocalCinarReducedMotion
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun CinarLibraryScreen(
+    items: List<LibraryItemEntity>,
+    customLists: List<CustomListEntity>,
+    bookmarks: List<SceneBookmarkEntity>,
+    watchGoalMonthly: Int,
+    onItemOpen: (MediaItem) -> Unit,
+    onRemoveItem: (String) -> Unit,
+    onUpdateItemMeta: (LibraryItemEntity, String?, Double?, String, String) -> Unit,
+    onCreateList: (String, String) -> Unit,
+    onDeleteList: (String) -> Unit,
+    onDeleteBookmark: (String) -> Unit,
+    onCleanDuplicates: () -> Unit,
+    onExportBackupJson: () -> String,
+    onOpenDiscover: () -> Unit
+) {
+    val context = LocalContext.current
+    val accentPrimary = LocalCinarAccentPrimary.current
+    val accentSecondary = LocalCinarAccentSecondary.current
+    val reducedMotion = LocalCinarReducedMotion.current
+
+    var selectedStatus by remember { mutableStateOf<LibraryStatus?>(null) }
+    var selectedListId by remember { mutableStateOf<String?>(null) }
+    var librarySearch by remember { mutableStateOf("") }
+    var sortMode by remember { mutableStateOf("recent") }
+    var editingItem by remember { mutableStateOf<LibraryItemEntity?>(null) }
+    var posterWallMode by remember { mutableStateOf(false) }
+    var showCreateListDialog by remember { mutableStateOf(false) }
+    var newListName by remember { mutableStateOf("") }
+
+    val filtered = remember(items, selectedStatus, selectedListId, librarySearch, sortMode) {
+        val base = items
+            .filter { selectedStatus == null || it.listStatus == selectedStatus!!.name }
+            .filter { selectedListId == null || it.customListId == selectedListId }
+            .filter {
+                librarySearch.isBlank() ||
+                    it.title.contains(librarySearch, ignoreCase = true) ||
+                    it.journalNote.contains(librarySearch, ignoreCase = true)
+            }
+        when (sortMode) {
+            "title" -> base.sortedBy { it.title.lowercase() }
+            "rating" -> base.sortedByDescending { it.rating }
+            "personal" -> base.sortedByDescending { it.personalRating ?: 0.0 }
+            "year" -> base.sortedByDescending { it.year }
+            else -> base.sortedByDescending { it.updatedAt }
+        }
+    }
+
+    val watchedCount = items.count { it.listStatus == LibraryStatus.WATCHED.name }
+    val countriesCount = items.map { it.country }.filter { it.isNotBlank() }.distinct().size
+    val goalProgress = (watchedCount.toFloat() / watchGoalMonthly.coerceAtLeast(1)).coerceIn(0f, 1f)
+    val animatedGoalProgress by animateFloatAsState(
+        targetValue = goalProgress,
+        animationSpec = tween(durationMillis = if (reducedMotion) 120 else 700),
+        label = "library_goal_progress"
+    )
+
+    CinarAmbientBackground(accentPrimary = accentPrimary, accentSecondary = accentSecondary) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 128.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            // Header
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CinarGlowEmoji(emoji = "📚", sizeSp = 22, glowSizeDp = 34.dp)
+                        Text(
+                            CinarStrings.t("مكتبتي الذكية", "My CINAR Library"),
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            fontWeight = FontWeight.Black
+                        )
+                    }
+                    Row {
+                        IconButton(onClick = { posterWallMode = !posterWallMode }) {
+                            CinarGlowIcon(if (posterWallMode) Icons.Rounded.ViewList else Icons.Rounded.GridView, contentDescription = "Toggle Poster Wall", tint = MaterialTheme.colorScheme.onBackground, iconSize = 22.dp)
+                        }
+                        IconButton(onClick = onCleanDuplicates) {
+                            Icon(Icons.Rounded.CleaningServices, contentDescription = "Clean Duplicates")
+                        }
+                        IconButton(onClick = {
+                            val json = onExportBackupJson()
+                            val send = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, json)
+                            }
+                            context.startActivity(Intent.createChooser(send, "Export CINAR Backup JSON"))
+                        }) {
+                            Icon(Icons.Rounded.IosShare, contentDescription = "Backup Export")
+                        }
+                    }
+                }
+            }
+
+            // Cinema DNA / Stats / Watch Goal / Passport Summary Card
+            item {
+                CinarLuxuryGlassCard(
+                    shape = RoundedCornerShape(26.dp),
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.92f),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .cinarShimmerSweep(alpha = 0.05f, durationMillis = 4800)
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            StatBlock(CinarStrings.t("المحفوظات", "Saved"), "${items.size}", CinarPureWhite)
+                            StatBlock(CinarStrings.t("المشاهَد", "Watched"), "$watchedCount", CinarRoyalYellow)
+                            StatBlock(CinarStrings.t("الدول", "Countries"), "$countriesCount", CinarPureWhite)
+                            StatBlock(CinarStrings.t("اللحظات", "Moments"), "${bookmarks.size}", CinarCrimson)
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(CinarStrings.t("هدف المشاهدة الشهري", "Monthly Watch Goal"), style = MaterialTheme.typography.labelLarge)
+                                Text("$watchedCount / $watchGoalMonthly", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.Bold)
+                            }
+                            LinearProgressIndicator(
+                                progress = { animatedGoalProgress },
+                                color = CinarPureWhite,
+                                trackColor = Color.White.copy(alpha = 0.14f),
+                                modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(50))
+                            )
+                        }
+                        // Badges / Trophies row
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            CinarGlowIcon(Icons.Rounded.EmojiEvents, contentDescription = null, tint = CinarRoyalYellow, iconSize = 18.dp)
+                            if (items.size >= 5) CinarMetaPill("Collector ★", accent = CinarRoyalYellow)
+                            if (watchedCount >= 1) CinarMetaPill("Cinephile", accent = CinarPureWhite)
+                            if (countriesCount >= 2) CinarMetaPill("World Explorer", accent = CinarPureWhite)
+                            if (items.isEmpty()) Text(CinarStrings.t("أضف أعمالاً لفتح الشارات!", "Save titles to unlock trophies!"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+
+            // Status Filter Pills
+            item {
+                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item {
+                        val active = selectedStatus == null
+                        val interaction = remember { MutableInteractionSource() }
+                        val bg by animateColorAsState(if (active) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.surfaceVariant, tween(200), label = "lib_all_bg")
+                        Surface(
+                            onClick = { selectedStatus = null },
+                            interactionSource = interaction,
+                            shape = RoundedCornerShape(50),
+                            color = bg,
+                            border = BorderStroke(1.dp, if (active) CinarPureWhite else Color.White.copy(alpha = 0.18f)),
+                            modifier = Modifier.height(48.dp).cinarPressScale(interaction, 0.94f)
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 16.dp)) {
+                                Text(CinarStrings.t("الكل", "All"), color = if (active) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.onBackground, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
+                            }
+                        }
+                    }
+                    items(LibraryStatus.entries) { status ->
+                        val active = selectedStatus == status
+                        val interaction = remember { MutableInteractionSource() }
+                        val bg by animateColorAsState(if (active) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.surfaceVariant, tween(200), label = "lib_st_bg")
+                        Surface(
+                            onClick = { selectedStatus = status },
+                            interactionSource = interaction,
+                            shape = RoundedCornerShape(50),
+                            color = bg,
+                            border = BorderStroke(1.dp, if (active) CinarPureWhite else Color.White.copy(alpha = 0.18f)),
+                            modifier = Modifier.height(48.dp).cinarPressScale(interaction, 0.94f)
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 16.dp)) {
+                                Text(CinarStrings.t(status.labelAr, status.labelEn), color = if (active) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.onBackground, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Custom Lists Strip
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(CinarStrings.t("القوائم المخصصة", "Custom Lists"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    OutlinedButton(
+                        onClick = { showCreateListDialog = true },
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.30f)),
+                        modifier = Modifier.testTag("create_list_button")
+                    ) {
+                        CinarGlowIcon(Icons.Rounded.Add, contentDescription = null, iconSize = 16.dp, tint = MaterialTheme.colorScheme.onBackground)
+                        Spacer(Modifier.width(4.dp))
+                        Text(CinarStrings.t("قائمة جديدة", "New List"), color = MaterialTheme.colorScheme.onBackground)
+                    }
+                }
+                if (customLists.isNotEmpty()) {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        item {
+                            val interaction = remember { MutableInteractionSource() }
+                            Surface(
+                                onClick = { selectedListId = null },
+                                interactionSource = interaction,
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (selectedListId == null) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(1.dp, if (selectedListId == null) CinarPureWhite else Color.White.copy(alpha = 0.14f)),
+                                modifier = Modifier.height(48.dp).cinarPressScale(interaction, 0.95f)
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
+                                    Text(
+                                        CinarStrings.t("كل القوائم", "All Lists"),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (selectedListId == null) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.onBackground
+                                    )
+                                }
+                            }
+                        }
+                        items(customLists) { list ->
+                            val count = items.count { it.customListId == list.id }
+                            val active = selectedListId == list.id
+                            val interaction = remember { MutableInteractionSource() }
+                            Surface(
+                                onClick = { selectedListId = if (active) null else list.id },
+                                interactionSource = interaction,
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (active) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(1.dp, if (active) CinarPureWhite else Color.White.copy(alpha = 0.14f)),
+                                modifier = Modifier.height(48.dp).cinarPressScale(interaction, 0.95f)
+                            ) {
+                                Row(modifier = Modifier.padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text("${list.name} ($count)", style = MaterialTheme.typography.labelLarge, color = if (active) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.onBackground)
+                                    IconButton(onClick = {
+                                        if (selectedListId == list.id) selectedListId = null
+                                        onDeleteList(list.id)
+                                    }) {
+                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete list", modifier = Modifier.size(18.dp), tint = Color.White)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // In-Library Search & Sort Controls
+            item {
+                Column(modifier = Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = librarySearch,
+                        onValueChange = { librarySearch = it },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = accentPrimary) },
+                        placeholder = { Text(CinarStrings.t("ابحث داخل مكتبتك أو ملاحظاتك...", "Search library & notes...")) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.fillMaxWidth().testTag("library_search_input")
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val sorts = listOf(
+                            Triple("recent", "الأحدث", "Recent"),
+                            Triple("title", "الاسم", "Title"),
+                            Triple("rating", "التقييم العام", "Rating"),
+                            Triple("personal", "تقييمي", "My Rating"),
+                            Triple("year", "السنة", "Year")
+                        )
+                        items(sorts) { (key, ar, en) ->
+                            val active = sortMode == key
+                            val interaction = remember { MutableInteractionSource() }
+                            Surface(
+                                onClick = { sortMode = key },
+                                interactionSource = interaction,
+                                shape = RoundedCornerShape(50),
+                                color = if (active) accentPrimary.copy(alpha = 0.24f) else MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(1.dp, if (active) accentPrimary else Color.White.copy(alpha = 0.10f)),
+                                modifier = Modifier.height(48.dp).cinarPressScale(interaction, 0.94f)
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
+                                    Text(CinarStrings.t(ar, en), fontSize = 11.sp, color = if (active) accentPrimary else MaterialTheme.colorScheme.onBackground, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Saved Library Items (Poster Wall Grid or List)
+            if (filtered.isEmpty()) {
+                item {
+                    CinarSmartEmptyState(
+                        title = CinarStrings.t("مكتبتك فارغة حالياً", "Your library is empty"),
+                        subtitle = CinarStrings.t("أضف أفلامك ومسلسلاتك وأنمياتك المفضلة لحفظها ومزامنتها.", "Save movies, series, and anime to track progress and unlock Cinema DNA."),
+                        actionLabel = CinarStrings.t("اكتشف أعمالاً الآن", "Explore Titles"),
+                        onAction = onOpenDiscover
+                    )
+                }
+            } else if (posterWallMode) {
+                item {
+                    Column(modifier = Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        filtered.chunked(3).forEach { rowItems ->
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                rowItems.forEach { entity ->
+                                    val interaction = remember { MutableInteractionSource() }
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .aspectRatio(0.68f)
+                                            .cinarPressScale(interaction, 0.95f)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .border(1.dp, accentPrimary.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
+                                            .clickable(interactionSource = interaction, indication = null) { onItemOpen(entity.toMediaItem()) }
+                                    ) {
+                                        AsyncImage(
+                                            model = entity.posterUrl ?: R.drawable.img_hero_cosmos_1798629629456,
+                                            contentDescription = entity.title,
+                                            error = painterResource(R.drawable.img_cinema_empty_1798629629943),
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                        Box(
+                                            modifier = Modifier.fillMaxWidth().align(Alignment.BottomCenter)
+                                                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))))
+                                                .padding(6.dp)
+                                        ) {
+                                            Text(entity.title, color = Color.White, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                }
+                                repeat(3 - rowItems.size) { Spacer(Modifier.weight(1f)) }
+                            }
+                        }
+                    }
+                }
+            } else {
+                items(filtered, key = { it.mediaId }) { entity ->
+                    CinarLuxuryGlassCard(
+                        onClick = { onItemOpen(entity.toMediaItem()) },
+                        shape = RoundedCornerShape(20.dp),
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                    ) {
+                        Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            AsyncImage(
+                                model = entity.posterUrl ?: R.drawable.img_hero_cosmos_1798629629456,
+                                contentDescription = entity.title,
+                                error = painterResource(R.drawable.img_cinema_empty_1798629629943),
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(width = 58.dp, height = 84.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .border(1.dp, accentPrimary.copy(alpha = 0.3f), RoundedCornerShape(12.dp))
+                            )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(entity.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${entity.year} • ${entity.country} • ★ ${entity.rating}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                val st = LibraryStatus.entries.firstOrNull { it.name == entity.listStatus }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    st?.let { CinarMetaPill(CinarStrings.t(it.labelAr, it.labelEn), accent = accentPrimary) }
+                                    entity.personalRating?.let { pr ->
+                                        CinarMetaPill("★ ${String.format("%.1f", pr)}", accent = CinarGold)
+                                    }
+                                }
+                                if (entity.journalNote.isNotBlank()) {
+                                    Text(entity.journalNote, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                            IconButton(onClick = { editingItem = entity }) {
+                                Icon(Icons.Rounded.Edit, contentDescription = "Edit list, rating & note", tint = accentPrimary)
+                            }
+                            IconButton(onClick = { onRemoveItem(entity.mediaId) }) {
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove")
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Saved Scene Bookmarks / Moments
+            if (bookmarks.isNotEmpty()) {
+                item {
+                    Column(modifier = Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.Rounded.Bookmark, contentDescription = null, tint = accentPrimary)
+                            Text(CinarStrings.t("اللحظات والمشاهد المحفوظة", "Saved Moments & Bookmarks"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        }
+                        bookmarks.forEach { bm ->
+                            CinarLuxuryGlassCard(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                                Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("${bm.mediaTitle} • ${formatTimeMs(bm.timestampMs)}", fontWeight = FontWeight.SemiBold, color = accentPrimary)
+                                        Text(bm.label, style = MaterialTheme.typography.bodyMedium)
+                                    }
+                                    IconButton(onClick = { onDeleteBookmark(bm.id) }) {
+                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete bookmark")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showCreateListDialog) {
+        AlertDialog(
+            onDismissRequest = { showCreateListDialog = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text(CinarStrings.t("إنشاء قائمة مخصصة", "Create Custom List")) },
+            text = {
+                OutlinedTextField(
+                    value = newListName,
+                    onValueChange = { newListName = it },
+                    label = { Text(CinarStrings.t("اسم القائمة", "List name")) },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    if (newListName.isNotBlank()) {
+                        onCreateList(newListName, "")
+                        newListName = ""
+                        showCreateListDialog = false
+                    }
+                }) { Text(CinarStrings.t("إنشاء", "Create")) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCreateListDialog = false }) { Text(CinarStrings.t("إلغاء", "Cancel")) }
+            }
+        )
+    }
+
+    editingItem?.let { entity ->
+        var pickedListId by remember(entity.mediaId) { mutableStateOf(entity.customListId) }
+        var pickedStatus by remember(entity.mediaId) { mutableStateOf(entity.listStatus) }
+        var myRating by remember(entity.mediaId) { mutableStateOf((entity.personalRating ?: entity.rating).toFloat().coerceIn(1f, 10f)) }
+        var note by remember(entity.mediaId) { mutableStateOf(entity.journalNote) }
+
+        AlertDialog(
+            onDismissRequest = { editingItem = null },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text(entity.title) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(CinarStrings.t("الحالة", "Status"), style = MaterialTheme.typography.labelLarge)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        LibraryStatus.entries.forEach { st ->
+                            val active = pickedStatus == st.name
+                            val chipFg = if (active && accentPrimary.luminance() > 0.44f) Color(0xFF140C02) else Color.White
+                            Surface(
+                                onClick = { pickedStatus = st.name },
+                                shape = RoundedCornerShape(50),
+                                color = if (active) accentPrimary else MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.height(48.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
+                                    Text(CinarStrings.t(st.labelAr, st.labelEn), fontSize = 11.sp, color = chipFg, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
+                                }
+                            }
+                        }
+                    }
+                    if (customLists.isNotEmpty()) {
+                        Text(CinarStrings.t("القائمة المخصصة", "Custom List"), style = MaterialTheme.typography.labelLarge)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Surface(
+                                onClick = { pickedListId = null },
+                                shape = RoundedCornerShape(50),
+                                color = if (pickedListId == null) accentPrimary.copy(alpha = 0.25f) else MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.height(48.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
+                                    Text(CinarStrings.t("بدون قائمة", "None"), fontSize = 11.sp)
+                                }
+                            }
+                            customLists.forEach { list ->
+                                val active = pickedListId == list.id
+                                Surface(
+                                    onClick = { pickedListId = list.id },
+                                    shape = RoundedCornerShape(50),
+                                    color = if (active) accentPrimary.copy(alpha = 0.35f) else MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier.height(48.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
+                                        Text(list.name, fontSize = 11.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Text("★ ${String.format("%.1f", myRating)}", color = CinarGold, fontWeight = FontWeight.Bold)
+                    Slider(value = myRating, onValueChange = { myRating = it }, valueRange = 1f..10f)
+                    OutlinedTextField(
+                        value = note,
+                        onValueChange = { note = it },
+                        label = { Text(CinarStrings.t("ملاحظة شخصية", "Personal Note")) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    onUpdateItemMeta(entity, pickedListId, myRating.toDouble(), note, pickedStatus)
+                    editingItem = null
+                }) { Text(CinarStrings.t("حفظ", "Save")) }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingItem = null }) { Text(CinarStrings.t("إلغاء", "Cancel")) }
+            }
+        )
+    }
+}
+
+@Composable
+private fun StatBlock(label: String, value: String, color: Color) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(value, style = MaterialTheme.typography.titleLarge, color = color, fontWeight = FontWeight.ExtraBold)
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+private fun LibraryItemEntity.toMediaItem(): MediaItem = MediaItem(
+    id = mediaId,
+    title = title,
+    originalTitle = originalTitle,
+    type = MediaType.entries.firstOrNull { it.name == mediaType } ?: MediaType.SERIES,
+    posterUrl = posterUrl,
+    backdropUrl = backdropUrl,
+    rating = rating,
+    year = year,
+    country = country,
+    genres = genresCsv.split(",").filter { it.isNotBlank() },
+    atmosphereTag = moodTag
+)

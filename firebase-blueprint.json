@@ -1,0 +1,131 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Synced CINAR user profile preferences and identity display info.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "displayName": { "type": "string", "description": "Public profile display name." },
+        "bio": { "type": "string", "description": "Short cinema taste bio." },
+        "avatarUrl": { "type": "string", "description": "Optional profile image URL." },
+        "cinemaTheme": { "type": "string", "description": "Selected visual accent theme name." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "displayName", "createdAt", "updatedAt"]
+    },
+    "SyncedLibraryItem": {
+      "title": "SyncedLibraryItem",
+      "description": "Cloud-synced personal library entry owned by a user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "mediaId": { "type": "string" },
+        "title": { "type": "string" },
+        "mediaType": { "type": "string", "enum": ["MOVIE", "SERIES", "ANIME", "DOCUMENTARY", "CARTOON"] },
+        "posterUrl": { "type": "string" },
+        "rating": { "type": "number" },
+        "listStatus": { "type": "string", "enum": ["WATCHLIST", "FAVORITE", "WATCHED", "WANT_TO_WATCH", "REWATCH"] },
+        "personalRating": { "type": "number" },
+        "journalNote": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "mediaId", "title", "mediaType", "listStatus", "createdAt", "updatedAt"]
+    },
+    "SyncedProgress": {
+      "title": "SyncedProgress",
+      "description": "Cloud-synced playback resume position.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "mediaId": { "type": "string" },
+        "title": { "type": "string" },
+        "positionMs": { "type": "integer" },
+        "durationMs": { "type": "integer" },
+        "season": { "type": "integer" },
+        "episode": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "mediaId", "title", "positionMs", "durationMs", "createdAt", "updatedAt"]
+    },
+    "WatchRoom": {
+      "title": "WatchRoom",
+      "description": "Synchronized CINAR Watch Party room.",
+      "type": "object",
+      "properties": {
+        "hostId": { "type": "string" },
+        "roomName": { "type": "string" },
+        "mediaId": { "type": "string" },
+        "mediaTitle": { "type": "string" },
+        "streamUrl": { "type": "string" },
+        "status": { "type": "string", "enum": ["active", "ended"] },
+        "playbackActive": { "type": "boolean" },
+        "positionMs": { "type": "integer" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["hostId", "roomName", "mediaId", "mediaTitle", "streamUrl", "status", "playbackActive", "positionMs", "memberUids", "createdAt", "updatedAt"]
+    },
+    "RoomMessage": {
+      "title": "RoomMessage",
+      "description": "Chat message or reaction inside a Watch Party room.",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "message": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderId", "senderName", "message", "memberUids", "createdAt"]
+    },
+    "CommunityReview": {
+      "title": "CommunityReview",
+      "description": "Spoiler-safe community movie/series review.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "mediaId": { "type": "string" },
+        "mediaTitle": { "type": "string" },
+        "rating": { "type": "number" },
+        "content": { "type": "string" },
+        "containsSpoilers": { "type": "boolean" },
+        "visibility": { "type": "string", "enum": ["public", "private"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "authorName", "mediaId", "mediaTitle", "rating", "content", "containsSpoilers", "visibility", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "UserProfile" },
+      "description": "Private user profile document scoped to owner."
+    },
+    "/users/{userId}/library/{mediaId}": {
+      "schema": { "$ref": "SyncedLibraryItem" },
+      "description": "User-synced personal library items."
+    },
+    "/users/{userId}/progress/{mediaId}": {
+      "schema": { "$ref": "SyncedProgress" },
+      "description": "User-synced video playback resume positions."
+    },
+    "/watchRooms/{roomId}": {
+      "schema": { "$ref": "WatchRoom" },
+      "description": "Shared Watch Party rooms for synchronized viewing."
+    },
+    "/watchRooms/{roomId}/messages/{messageId}": {
+      "schema": { "$ref": "RoomMessage" },
+      "description": "Watch Party room chat messages."
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "CommunityReview" },
+      "description": "Spoiler-safe community reviews."
+    }
+  }
+}

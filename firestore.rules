@@ -1,0 +1,207 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+             (!('bio' in data) || data.bio == null || (data.bio is string && data.bio.size() <= 300)) &&
+             (!('avatarUrl' in data) || data.avatarUrl == null || (data.avatarUrl is string && data.avatarUrl.size() <= 500)) &&
+             (!('cinemaTheme' in data) || data.cinemaTheme == null || (data.cinemaTheme is string && data.cinemaTheme.size() <= 40)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidLibraryItem(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.mediaId is string && data.mediaId.size() >= 1 && data.mediaId.size() <= 128 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+             data.mediaType in ['MOVIE', 'SERIES', 'ANIME', 'DOCUMENTARY', 'CARTOON'] &&
+             data.listStatus in ['WATCHLIST', 'FAVORITE', 'WATCHED', 'WANT_TO_WATCH', 'REWATCH'] &&
+             (!('posterUrl' in data) || data.posterUrl == null || (data.posterUrl is string && data.posterUrl.size() <= 1000)) &&
+             (!('rating' in data) || data.rating == null || (data.rating is number && data.rating >= 0 && data.rating <= 10)) &&
+             (!('personalRating' in data) || data.personalRating == null || (data.personalRating is number && data.personalRating >= 0 && data.personalRating <= 10)) &&
+             (!('journalNote' in data) || data.journalNote == null || (data.journalNote is string && data.journalNote.size() <= 1500)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidProgress(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.mediaId is string && data.mediaId.size() >= 1 && data.mediaId.size() <= 128 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+             data.positionMs is int && data.positionMs >= 0 &&
+             data.durationMs is int && data.durationMs >= 0 &&
+             (!('season' in data) || data.season == null || (data.season is int && data.season >= 0 && data.season <= 500)) &&
+             (!('episode' in data) || data.episode == null || (data.episode is int && data.episode >= 0 && data.episode <= 5000)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidWatchRoom(data) {
+      return data.hostId is string && data.hostId.size() >= 1 && data.hostId.size() <= 128 &&
+             data.roomName is string && data.roomName.size() >= 1 && data.roomName.size() <= 100 &&
+             data.mediaId is string && data.mediaId.size() >= 1 && data.mediaId.size() <= 128 &&
+             data.mediaTitle is string && data.mediaTitle.size() >= 1 && data.mediaTitle.size() <= 200 &&
+             data.streamUrl is string && data.streamUrl.size() >= 1 && data.streamUrl.size() <= 1500 &&
+             data.status in ['active', 'ended'] &&
+             data.playbackActive is bool &&
+             data.positionMs is int && data.positionMs >= 0 &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 20 &&
+             data.memberUids[0] is string &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidRoomMessage(data) {
+      return data.senderId is string && data.senderId == request.auth.uid &&
+             data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60 &&
+             data.message is string && data.message.size() >= 1 && data.message.size() <= 500 &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 20 &&
+             data.memberUids[0] is string &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidReview(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 60 &&
+             data.mediaId is string && data.mediaId.size() >= 1 && data.mediaId.size() <= 128 &&
+             data.mediaTitle is string && data.mediaTitle.size() >= 1 && data.mediaTitle.size() <= 200 &&
+             data.rating is number && data.rating >= 0 && data.rating <= 10 &&
+             data.content is string && data.content.size() >= 1 && data.content.size() <= 2000 &&
+             data.containsSpoilers is bool &&
+             data.visibility in ['public', 'private'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // 1. Private User Profile
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if isSignedIn() && request.auth.uid == userId;
+      allow create: if isSignedIn() && isValidId(userId) && request.auth.uid == userId &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'bio', 'avatarUrl', 'cinemaTheme', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming());
+      allow update: if isSignedIn() && isValidId(userId) && request.auth.uid == userId &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'bio', 'avatarUrl', 'cinemaTheme', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+
+      // 2. Synced Library Subcollection
+      match /library/{mediaId} {
+        allow get: if isSignedIn() && isValidId(mediaId) && request.auth.uid == userId;
+        allow list: if isSignedIn() && request.auth.uid == userId;
+        allow create: if isSignedIn() && isValidId(mediaId) && request.auth.uid == userId &&
+                         incoming().keys().hasAll(['userId', 'mediaId', 'title', 'mediaType', 'listStatus', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'mediaId', 'title', 'mediaType', 'posterUrl', 'rating', 'listStatus', 'personalRating', 'journalNote', 'createdAt', 'updatedAt']) &&
+                         isValidLibraryItem(incoming());
+        allow update: if isSignedIn() && isValidId(mediaId) && request.auth.uid == userId &&
+                         isValidLibraryItem(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().mediaId == existing().mediaId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'mediaType', 'posterUrl', 'rating', 'listStatus', 'personalRating', 'journalNote', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(mediaId) && request.auth.uid == userId;
+      }
+
+      // 3. Synced Playback Progress Subcollection
+      match /progress/{mediaId} {
+        allow get: if isSignedIn() && isValidId(mediaId) && request.auth.uid == userId;
+        allow list: if isSignedIn() && request.auth.uid == userId;
+        allow create: if isSignedIn() && isValidId(mediaId) && request.auth.uid == userId &&
+                         incoming().keys().hasAll(['userId', 'mediaId', 'title', 'positionMs', 'durationMs', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'mediaId', 'title', 'positionMs', 'durationMs', 'season', 'episode', 'createdAt', 'updatedAt']) &&
+                         isValidProgress(incoming());
+        allow update: if isSignedIn() && isValidId(mediaId) && request.auth.uid == userId &&
+                         isValidProgress(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().mediaId == existing().mediaId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'positionMs', 'durationMs', 'season', 'episode', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(mediaId) && request.auth.uid == userId;
+      }
+    }
+
+    // 4. Watch Party Rooms
+    match /watchRooms/{roomId} {
+      allow get: if isSignedIn() && isValidId(roomId);
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+      allow create: if isSignedIn() && isValidId(roomId) &&
+                       incoming().hostId == request.auth.uid &&
+                       incoming().status == 'active' &&
+                       request.auth.uid in incoming().memberUids &&
+                       incoming().keys().hasAll(['hostId', 'roomName', 'mediaId', 'mediaTitle', 'streamUrl', 'status', 'playbackActive', 'positionMs', 'memberUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['hostId', 'roomName', 'mediaId', 'mediaTitle', 'streamUrl', 'status', 'playbackActive', 'positionMs', 'memberUids', 'createdAt', 'updatedAt']) &&
+                       isValidWatchRoom(incoming());
+      allow update: if isSignedIn() && isValidId(roomId) &&
+                       isValidWatchRoom(incoming()) &&
+                       existing().status == 'active' &&
+                       incoming().hostId == existing().hostId &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Host playback & lifecycle controls
+                         (existing().hostId == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['playbackActive', 'positionMs', 'status', 'updatedAt'])) ||
+                         // Join room action: append self to memberUids
+                         (request.auth.uid in incoming().memberUids &&
+                          incoming().memberUids.hasAll(existing().memberUids) &&
+                          incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']))
+                       );
+      allow delete: if isSignedIn() && isValidId(roomId) && existing().hostId == request.auth.uid;
+
+      // 5. Watch Party Messages (denormalized memberUids for O(1) authorization)
+      match /messages/{messageId} {
+        allow get: if isSignedIn() && isValidId(messageId) && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+        allow create: if isSignedIn() && isValidId(messageId) &&
+                         request.auth.uid in incoming().memberUids &&
+                         incoming().keys().hasAll(['senderId', 'senderName', 'message', 'memberUids', 'createdAt']) &&
+                         incoming().keys().hasOnly(['senderId', 'senderName', 'message', 'memberUids', 'createdAt']) &&
+                         isValidRoomMessage(incoming()) &&
+                         request.auth.uid in get(/databases/$(database)/documents/watchRooms/$(roomId)).data.memberUids;
+        allow delete: if isSignedIn() && isValidId(messageId) && existing().senderId == request.auth.uid;
+      }
+    }
+
+    // 6. Community Spoiler-Safe Reviews
+    match /reviews/{reviewId} {
+      allow get: if isSignedIn() && isValidId(reviewId) && (existing().visibility == 'public' || existing().userId == request.auth.uid);
+      allow list: if isSignedIn() && (resource.data.visibility == 'public' || resource.data.userId == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(reviewId) &&
+                       incoming().keys().hasAll(['userId', 'authorName', 'mediaId', 'mediaTitle', 'rating', 'content', 'containsSpoilers', 'visibility', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'authorName', 'mediaId', 'mediaTitle', 'rating', 'content', 'containsSpoilers', 'visibility', 'createdAt', 'updatedAt']) &&
+                       isValidReview(incoming());
+      allow update: if isSignedIn() && isValidId(reviewId) &&
+                       isValidReview(incoming()) &&
+                       existing().userId == request.auth.uid &&
+                       incoming().userId == existing().userId &&
+                       incoming().mediaId == existing().mediaId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['authorName', 'rating', 'content', 'containsSpoilers', 'visibility', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(reviewId) && existing().userId == request.auth.uid;
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "CINAR",
+  "description": "Cinematic streaming app for movies, series, anime, documentaries, and cartoons with an advanced player, smart subtitle engine, modular addons, library, and AI recommendations.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
