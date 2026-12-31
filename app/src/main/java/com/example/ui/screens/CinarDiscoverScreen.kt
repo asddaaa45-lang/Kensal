@@ -1,7 +1,14 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -36,6 +43,7 @@ import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.Quiz
+import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Icon
@@ -57,6 +65,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -82,15 +92,13 @@ import com.example.ui.components.CinarTop10PosterCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.cinarPressScale
 import com.example.ui.components.cinarShimmerSweep
-import com.example.ui.theme.CinarBrightGold
 import com.example.ui.theme.CinarChampagneGold
-import com.example.ui.theme.CinarCrimson
-import com.example.ui.theme.CinarCrimsonGlow
 import com.example.ui.theme.CinarDanger
-import com.example.ui.theme.CinarRoyalGold
-import com.example.ui.theme.CinarSuccess
+import com.example.ui.theme.CinarOliveDeep
+import com.example.ui.theme.CinarOliveSoft
 import com.example.ui.theme.CinarPureWhite
-import com.example.ui.theme.CinarRoyalYellow
+import com.example.ui.theme.CinarSuccess
+import com.example.ui.theme.CinarWarmStone
 import com.example.ui.theme.LocalCinarAccentPrimary
 import com.example.ui.theme.LocalCinarAccentSecondary
 
@@ -112,6 +120,7 @@ fun CinarDiscoverScreen(
 ) {
     val accentPrimary = LocalCinarAccentPrimary.current
     val accentSecondary = LocalCinarAccentSecondary.current
+    val haptic = LocalHapticFeedback.current
 
     var activeSubTab by remember(initialSubTab) { mutableStateOf(initialSubTab) }
     val subTabs = listOf(
@@ -122,9 +131,13 @@ fun CinarDiscoverScreen(
     )
 
     val allMedia = remember(homeState) {
-        (homeState.cinemaPicks + homeState.trendingShows + homeState.topAnime + homeState.seasonalAnime).distinctBy { it.id }
+        (homeState.heroItems + homeState.popularMovies + homeState.topRatedMovies +
+            homeState.topRatedSeries + homeState.cinemaPicks + homeState.trendingShows +
+            homeState.topAnime + homeState.seasonalAnime + homeState.classics).distinctBy { it.id }
     }
     var swipeIndex by remember { mutableIntStateOf(0) }
+    var lastSwipeDirection by remember { mutableIntStateOf(1) } // 1=next, -1=undo
+    var lastSwipeLabel by remember { mutableStateOf<String?>(null) }
     var selectedDecade by remember { mutableStateOf("All") }
     var roomCodeInput by remember { mutableStateOf("") }
 
@@ -137,6 +150,8 @@ fun CinarDiscoverScreen(
                 MoodPreset.EPIC -> listOf("Sci-Fi", "Science-Fiction", "Fantasy", "Adventure")
                 MoodPreset.NOSTALGIC -> listOf("Comedy", "Family", "Adventure")
                 MoodPreset.DARK -> listOf("Crime", "Horror", "Mystery", "Psychological")
+                MoodPreset.CRY -> listOf("Drama", "Romance", "War", "Biography")
+                MoodPreset.SCARY -> listOf("Horror", "Thriller", "Mystery")
             }
             allMedia.filter { m -> m.genres.any { g -> kw.any { k -> g.contains(k, true) } } }.ifEmpty { allMedia.take(10) }
         }
@@ -173,12 +188,12 @@ fun CinarDiscoverScreen(
                             val active = activeSubTab == id
                             val interaction = remember { MutableInteractionSource() }
                             val bg by animateColorAsState(
-                                if (active) CinarPureWhite else Color(0xFF111116).copy(alpha = 0.88f),
+                                if (active) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.surfaceContainer,
                                 tween(220),
                                 label = "disc_tab_bg"
                             )
                             val borderCol by animateColorAsState(
-                                if (active) CinarPureWhite else Color.White.copy(alpha = 0.16f),
+                                if (active) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
                                 tween(220),
                                 label = "disc_tab_border"
                             )
@@ -195,7 +210,7 @@ fun CinarDiscoverScreen(
                                 Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 18.dp)) {
                                     Text(
                                         text = label,
-                                        color = if (active) Color.Black else CinarPureWhite,
+                                        color = if (active) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.onSurface,
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = if (active) FontWeight.Black else FontWeight.SemiBold
                                     )
@@ -219,7 +234,7 @@ fun CinarDiscoverScreen(
                                         title = CinarStrings.t("الاختيار الأعمى", "Blind Pick"),
                                         subtitle = CinarStrings.t("اكتشف فيلماً عبر التلميحات", "Guess from clues"),
                                         icon = Icons.Rounded.VisibilityOff,
-                                        accent = CinarPureWhite,
+                                        accent = accentPrimary,
                                         onClick = { onOpenAiStudio("blind") }
                                     )
                                 }
@@ -228,7 +243,7 @@ fun CinarDiscoverScreen(
                                         title = CinarStrings.t("اختبار السينما", "Movie Quiz"),
                                         subtitle = CinarStrings.t("تحديات ذكية مباشرة", "Live AI trivia"),
                                         icon = Icons.Rounded.Quiz,
-                                        accent = CinarRoyalYellow,
+                                        accent = accentSecondary,
                                         onClick = { onOpenAiStudio("quiz") }
                                     )
                                 }
@@ -237,7 +252,7 @@ fun CinarDiscoverScreen(
                                         title = CinarStrings.t("ثنائي ذكي", "Smart Duo"),
                                         subtitle = CinarStrings.t("فيلم يرضي ذوقين", "Match two tastes"),
                                         icon = Icons.Rounded.AutoAwesome,
-                                        accent = CinarCrimson,
+                                        accent = accentPrimary,
                                         onClick = { onOpenAiStudio("duo") }
                                     )
                                 }
@@ -249,7 +264,10 @@ fun CinarDiscoverScreen(
                     item {
                         CinarStaggeredReveal(index = 1) {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                SectionHeader(CinarStrings.t("اختر مزاجك الآن (CINAR MOOD)", "CINAR MOOD & VIBE"))
+                                SectionHeader(
+                                    title = CinarStrings.t("اختر مزاجك الآن", "CINAR MOOD & VIBE"),
+                                    subtitle = if (selectedMood == null) CinarStrings.t("${moodFiltered.size} عمل", "${moodFiltered.size} titles") else CinarStrings.t(selectedMood.labelAr, selectedMood.labelEn)
+                                )
                                 LazyRow(
                                     contentPadding = PaddingValues(horizontal = 16.dp),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -280,7 +298,7 @@ fun CinarDiscoverScreen(
                                             Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 16.dp)) {
                                                 Text(
                                                     text = CinarStrings.t(mood.labelAr, mood.labelEn),
-                                                    color = if (active) CinarChampagneGold else MaterialTheme.colorScheme.onSurface,
+                                                    color = if (active) accentPrimary else MaterialTheme.colorScheme.onSurface,
                                                     fontWeight = if (active) FontWeight.ExtraBold else FontWeight.Medium,
                                                     style = MaterialTheme.typography.labelLarge
                                                 )
@@ -341,7 +359,7 @@ fun CinarDiscoverScreen(
                                             label = "dec_bg"
                                         )
                                         val textCol = if (active) {
-                                            if (accentSecondary.luminance() > 0.48f) Color(0xFF140B02) else Color.White
+                                            if (accentSecondary.luminance() > 0.48f) Color(0xFF0B0C0B) else Color.White
                                         } else {
                                             MaterialTheme.colorScheme.onSurface
                                         }
@@ -397,8 +415,10 @@ fun CinarDiscoverScreen(
                     item {
                         val deck = allMedia.ifEmpty { homeState.cinemaPicks }
                         if (deck.isNotEmpty()) {
-                            val current = deck[swipeIndex % deck.size]
+                            val activePos = swipeIndex % deck.size
+                            val current = deck[activePos]
                             val cardInteraction = remember { MutableInteractionSource() }
+                            val undoInteraction = remember { MutableInteractionSource() }
                             val skipInteraction = remember { MutableInteractionSource() }
                             val detailInteraction = remember { MutableInteractionSource() }
                             val likeInteraction = remember { MutableInteractionSource() }
@@ -410,61 +430,142 @@ fun CinarDiscoverScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(16.dp)
                             ) {
-                                Text(
-                                    CinarStrings.t("CINAR SWIPE — اختر فيلم ليلتك", "CINAR SWIPE — Pick Tonight's Watch"),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = CinarChampagneGold,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .aspectRatio(0.76f)
-                                        .cinarPressScale(cardInteraction, 0.985f)
-                                        .clip(RoundedCornerShape(30.dp))
-                                        .border(
-                                            1.5.dp,
-                                            Brush.linearGradient(listOf(accentPrimary.copy(alpha = 0.65f), accentSecondary.copy(alpha = 0.45f))),
-                                            RoundedCornerShape(30.dp)
-                                        )
-                                        .clickable(
-                                            interactionSource = cardInteraction,
-                                            indication = androidx.compose.foundation.LocalIndication.current,
-                                            onClick = { onItemClick(current) }
-                                        )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    CinarArtworkImage(item = current, preferBackdrop = true, contentDescription = current.title, modifier = Modifier.fillMaxSize())
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xEC050306))))
+                                    Text(
+                                        CinarStrings.t("بطاقات السهرة — اختر ليلتك", "CINAR SWIPE — Pick Tonight's Watch"),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = CinarChampagneGold,
+                                        fontWeight = FontWeight.Bold
                                     )
-                                    Row(
-                                        modifier = Modifier
-                                            .align(Alignment.TopStart)
-                                            .padding(16.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    CinarMetaPill("${activePos + 1} / ${deck.size}", accent = CinarOliveSoft)
+                                }
+                                if (lastSwipeLabel != null && swipeIndex > 0) {
+                                    val prevItem = deck[(swipeIndex - 1) % deck.size]
+                                    Surface(
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            lastSwipeDirection = -1
+                                            swipeIndex--
+                                            lastSwipeLabel = null
+                                        },
+                                        shape = RoundedCornerShape(50),
+                                        color = CinarOliveDeep.copy(alpha = 0.65f),
+                                        border = BorderStroke(1.dp, CinarWarmStone.copy(alpha = 0.35f)),
+                                        modifier = Modifier.height(48.dp).testTag("swipe_undo_banner")
                                     ) {
-                                        CinarRatingPill(current.rating)
-                                        CinarMetaPill("${current.matchPercent}% Match", accent = accentPrimary)
-                                    }
-                                    Column(
-                                        modifier = Modifier
-                                            .align(Alignment.BottomStart)
-                                            .padding(20.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Text(current.title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black, color = Color.White)
-                                        Text("${current.year} • ${current.genres.take(3).joinToString(" • ")}", color = CinarChampagneGold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                        Text(current.synopsis, color = Color.White.copy(alpha = 0.85f), maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 16.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.Replay, contentDescription = null, tint = CinarPureWhite, modifier = Modifier.size(16.dp))
+                                            Text(
+                                                text = CinarStrings.t(
+                                                    "تراجع ($lastSwipeLabel: ${prevItem.title})",
+                                                    "Undo ($lastSwipeLabel: ${prevItem.title})"
+                                                ),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = CinarPureWhite,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
+                                AnimatedContent(
+                                    targetState = current,
+                                    transitionSpec = {
+                                        val dir = if (lastSwipeDirection >= 0) 1 else -1
+                                        (fadeIn(tween(260)) + slideInHorizontally(tween(260)) { it / 5 * dir } + scaleIn(initialScale = 0.94f, animationSpec = tween(260))) togetherWith
+                                            (fadeOut(tween(180)) + slideOutHorizontally(tween(180)) { -it / 5 * dir })
+                                    },
+                                    label = "swipe_card_anim"
+                                ) { cardItem ->
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .aspectRatio(0.76f)
+                                            .cinarPressScale(cardInteraction, 0.985f)
+                                            .clip(RoundedCornerShape(30.dp))
+                                            .border(
+                                                1.5.dp,
+                                                Brush.linearGradient(listOf(accentPrimary.copy(alpha = 0.65f), accentSecondary.copy(alpha = 0.55f))),
+                                                RoundedCornerShape(30.dp)
+                                            )
+                                            .clickable(
+                                                interactionSource = cardInteraction,
+                                                indication = androidx.compose.foundation.LocalIndication.current,
+                                                onClick = { onItemClick(cardItem) }
+                                            )
+                                    ) {
+                                        CinarArtworkImage(item = cardItem, preferBackdrop = true, contentDescription = cardItem.title, modifier = Modifier.fillMaxSize())
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x99050605), Color(0xF0050605))))
+                                        )
+                                        Row(
+                                            modifier = Modifier
+                                                .align(Alignment.TopStart)
+                                                .padding(16.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            CinarRatingPill(cardItem.rating)
+                                            CinarMetaPill(CinarStrings.t("${cardItem.matchPercent}% توافق", "${cardItem.matchPercent}% Match"), accent = accentPrimary)
+                                        }
+                                        Column(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomStart)
+                                                .padding(20.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(cardItem.title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black, color = Color.White)
+                                            Text("${cardItem.year} • ${cardItem.genres.take(3).joinToString(" • ")}", color = CinarChampagneGold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                            Text(cardItem.synopsis, color = Color.White.copy(alpha = 0.85f), maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                }
+                                val skippedLabel = CinarStrings.t("تخطي", "Skipped")
+                                val savedLabel = CinarStrings.t("حُفظ", "Saved")
+                                Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    if (swipeIndex > 0) {
+                                        Surface(
+                                            onClick = {
+                                                if (swipeIndex > 0) {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    lastSwipeDirection = -1
+                                                    swipeIndex--
+                                                    lastSwipeLabel = null
+                                                }
+                                            },
+                                            interactionSource = undoInteraction,
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.surfaceVariant,
+                                            border = BorderStroke(1.dp, CinarWarmStone.copy(alpha = 0.30f)),
+                                            modifier = Modifier
+                                                .size(50.dp)
+                                                .cinarPressScale(undoInteraction, 0.92f)
+                                                .testTag("swipe_undo_button")
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(Icons.Rounded.Replay, contentDescription = CinarStrings.t("تراجع عن البطاقة السابقة", "Undo last card"), tint = MaterialTheme.colorScheme.onSurface)
+                                            }
+                                        }
+                                    }
                                     Surface(
-                                        onClick = { swipeIndex++ },
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            lastSwipeDirection = 1
+                                            lastSwipeLabel = skippedLabel
+                                            swipeIndex++
+                                        },
                                         interactionSource = skipInteraction,
                                         shape = CircleShape,
-                                        color = CinarDanger.copy(alpha = 0.20f),
+                                        color = CinarDanger.copy(alpha = 0.22f),
                                         border = BorderStroke(1.2.dp, CinarDanger),
                                         modifier = Modifier
                                             .size(64.dp)
@@ -472,7 +573,7 @@ fun CinarDiscoverScreen(
                                             .testTag("swipe_skip_button")
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
-                                            Icon(Icons.Rounded.Close, contentDescription = "Skip", tint = CinarDanger, modifier = Modifier.size(30.dp))
+                                            Icon(Icons.Rounded.Close, contentDescription = CinarStrings.t("تخطي", "Skip"), tint = CinarDanger, modifier = Modifier.size(30.dp))
                                         }
                                     }
                                     Surface(
@@ -480,23 +581,26 @@ fun CinarDiscoverScreen(
                                         interactionSource = detailInteraction,
                                         shape = CircleShape,
                                         color = MaterialTheme.colorScheme.surfaceVariant,
-                                        border = BorderStroke(1.dp, accentPrimary.copy(alpha = 0.40f)),
+                                        border = BorderStroke(1.dp, accentPrimary.copy(alpha = 0.45f)),
                                         modifier = Modifier
                                             .size(54.dp)
                                             .cinarPressScale(detailInteraction, 0.92f)
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
-                                            Icon(Icons.Rounded.Style, contentDescription = "Details", tint = CinarChampagneGold)
+                                            Icon(Icons.Rounded.Style, contentDescription = CinarStrings.t("التفاصيل", "Details"), tint = MaterialTheme.colorScheme.onSurface)
                                         }
                                     }
                                     Surface(
                                         onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            lastSwipeDirection = 1
+                                            lastSwipeLabel = savedLabel
                                             onSwipeLike(current, LibraryStatus.WATCHLIST)
                                             swipeIndex++
                                         },
                                         interactionSource = likeInteraction,
                                         shape = CircleShape,
-                                        color = CinarSuccess.copy(alpha = 0.22f),
+                                        color = CinarSuccess.copy(alpha = 0.24f),
                                         border = BorderStroke(1.2.dp, CinarSuccess),
                                         modifier = Modifier
                                             .size(64.dp)
@@ -504,7 +608,7 @@ fun CinarDiscoverScreen(
                                             .testTag("swipe_like_button")
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
-                                            Icon(Icons.Rounded.Favorite, contentDescription = "Save to Watchlist", tint = CinarSuccess, modifier = Modifier.size(30.dp))
+                                            Icon(Icons.Rounded.Favorite, contentDescription = CinarStrings.t("حفظ في قائمتي", "Save to Watchlist"), tint = CinarSuccess, modifier = Modifier.size(30.dp))
                                         }
                                     }
                                 }
@@ -533,14 +637,14 @@ fun CinarDiscoverScreen(
                                 val hasReminder = reminders.any { it.id == cal.id }
                                 val bellInteraction = remember { MutableInteractionSource() }
                                 val bellBg by animateColorAsState(
-                                    if (hasReminder) accentPrimary.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.05f),
+                                    if (hasReminder) accentPrimary.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceContainer,
                                     tween(220),
                                     label = "cal_bell_bg"
                                 )
                                 CinarStaggeredReveal(index = idx) {
                                     CinarLuxuryGlassCard(
                                         shape = RoundedCornerShape(20.dp),
-                                        accentPrimary = if (hasReminder) accentPrimary else CinarRoyalGold.copy(alpha = 0.55f),
+                                        accentPrimary = if (hasReminder) accentPrimary else MaterialTheme.colorScheme.outlineVariant,
                                         accentSecondary = accentSecondary
                                     ) {
                                         Row(
@@ -549,16 +653,16 @@ fun CinarDiscoverScreen(
                                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
                                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                                Text(cal.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(cal.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                 Text(cal.episodeLabel, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                Text("${cal.airDate} • ${cal.airTime}", style = MaterialTheme.typography.labelSmall, color = CinarChampagneGold)
+                                                Text("${cal.airDate} • ${cal.airTime}", style = MaterialTheme.typography.labelSmall, color = accentPrimary)
                                             }
                                             Surface(
                                                 onClick = { onToggleReminder(cal) },
                                                 interactionSource = bellInteraction,
                                                 shape = CircleShape,
                                                 color = bellBg,
-                                                border = BorderStroke(1.dp, if (hasReminder) accentPrimary.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.08f)),
+                                                border = BorderStroke(1.dp, if (hasReminder) accentPrimary.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                                                 modifier = Modifier
                                                     .size(48.dp)
                                                     .cinarPressScale(bellInteraction, 0.90f)
@@ -566,8 +670,8 @@ fun CinarDiscoverScreen(
                                                 Box(contentAlignment = Alignment.Center) {
                                                     Icon(
                                                         if (hasReminder) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsNone,
-                                                        contentDescription = "Reminder",
-                                                        tint = if (hasReminder) CinarBrightGold else MaterialTheme.colorScheme.onSurfaceVariant
+                                                        contentDescription = CinarStrings.t("تذكير بالحلقة", "Episode reminder"),
+                                                        tint = if (hasReminder) accentPrimary else MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
                                                 }
                                             }
@@ -587,16 +691,43 @@ fun CinarDiscoverScreen(
                                 Text(CinarStrings.t("غرف المشاهدة الجماعية", "CINAR Watch Party Rooms"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black)
                             }
                             if (!isSignedIn) {
-                                CinarLuxuryGlassCard(shape = RoundedCornerShape(22.dp)) {
-                                    Text(
-                                        CinarStrings.t(
-                                            "بروفايلاتك المحلية ومكتبتك تعمل بالكامل بدون حساب غوغل. ميزة غرف المشاهدة السحابية الجماعية اختيارية.",
-                                            "Your local profiles and library work completely without Google Sign-In. Cloud Watch Party sync is optional."
-                                        ),
+                                CinarLuxuryGlassCard(
+                                    shape = RoundedCornerShape(22.dp),
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                    accentPrimary = accentPrimary,
+                                    accentSecondary = accentSecondary
+                                ) {
+                                    Row(
                                         modifier = Modifier.padding(18.dp),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .clip(CircleShape)
+                                                .background(accentPrimary.copy(alpha = 0.16f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(Icons.Rounded.Groups, contentDescription = null, tint = accentPrimary)
+                                        }
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(
+                                                CinarStrings.t("الوضع المحلي نشط", "Local Mode Active"),
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                CinarStrings.t(
+                                                    "بروفايلاتك ومكتبتك وإضافاتك تعمل محلياً بالكامل. غرف المشاهدة السحابية اختيارية وتتطلب تفعيل المزامنة السحابية وتسجيل الدخول.",
+                                                    "Your profiles, library, and addons work 100% locally. Cloud Watch Parties are optional and require cloud sync & sign-in."
+                                                ),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
                                 }
                             } else {
                                 OutlinedTextField(
@@ -632,8 +763,22 @@ fun CinarDiscoverScreen(
                                         ) {
                                             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                                 Text(room.roomName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                                Text("Movie: ${room.mediaTitle} • Code: ${room.id}", style = MaterialTheme.typography.bodyMedium, color = CinarChampagneGold)
-                                                Text("${room.memberUids.size} members • Status: ${room.status} • Tap to enter", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                Text(
+                                                    CinarStrings.t(
+                                                        "العمل: ${room.mediaTitle} • الرمز: ${room.id}",
+                                                        "Movie: ${room.mediaTitle} • Code: ${room.id}"
+                                                    ),
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = CinarChampagneGold
+                                                )
+                                                Text(
+                                                    CinarStrings.t(
+                                                        "${room.memberUids.size} أعضاء • الحالة: ${room.status} • اضغط للدخول",
+                                                        "${room.memberUids.size} members • Status: ${room.status} • Tap to enter"
+                                                    ),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
                                             }
                                         }
                                     }
@@ -659,7 +804,7 @@ private fun AiToolMiniCard(
         onClick = onClick,
         shape = RoundedCornerShape(22.dp),
         accentPrimary = accent,
-        accentSecondary = CinarCrimsonGlow,
+        accentSecondary = CinarOliveSoft,
         modifier = Modifier
             .width(180.dp)
             .cinarShimmerSweep(alpha = 0.06f, durationMillis = 4200)

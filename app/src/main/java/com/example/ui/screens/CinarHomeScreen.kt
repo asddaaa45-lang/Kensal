@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -8,6 +9,10 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -44,6 +49,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
@@ -76,6 +82,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.core.BackgroundTheme
+import com.example.core.CalendarItem
 import com.example.core.CinarStrings
 import com.example.core.LibraryStatus
 import com.example.core.LocalIsArabic
@@ -89,11 +96,14 @@ import com.example.data.local.WatchProgressEntity
 import com.example.ui.HomeUiState
 import com.example.ui.components.CinarAmbientBackground
 import com.example.ui.components.CinarArtworkImage
+import com.example.ui.components.CinarCrestLogo
 import com.example.ui.components.CinarGlowEmoji
 import com.example.ui.components.CinarGlowIcon
 import com.example.ui.components.CinarGradientButton
+import com.example.ui.components.CinarHomeSkeleton
 import com.example.ui.components.CinarLuxuryGlassCard
 import com.example.ui.components.CinarMetaPill
+import com.example.ui.components.CinarNightRouletteDialog
 import com.example.ui.components.CinarPersonCard
 import com.example.ui.components.CinarPosterCard
 import com.example.ui.components.CinarProfileAvatar
@@ -103,13 +113,17 @@ import com.example.ui.components.CinarStudioTileCard
 import com.example.ui.components.CinarTop10PosterCard
 import com.example.ui.components.GlassCircleIconButton
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.cinarAnimatedLuxuryBorder
+import com.example.ui.components.cinarIsolateHorizontalScroll
+import com.example.ui.components.cinarOliveStoneGlowText
 import com.example.ui.components.cinarPressScale
+import com.example.ui.components.cinarRoyalGlowText
 import com.example.ui.components.cinarShimmerSweep
-import com.example.ui.theme.CinarBrightGold
 import com.example.ui.theme.CinarChampagneGold
-import com.example.ui.theme.CinarCrimson
+import com.example.ui.theme.CinarOliveMuted
+import com.example.ui.theme.CinarOliveSoft
 import com.example.ui.theme.CinarPureWhite
-import com.example.ui.theme.CinarRoyalYellow
+import com.example.ui.theme.CinarWarmStone
 import com.example.ui.theme.LocalCinarAccentPrimary
 import com.example.ui.theme.LocalCinarAccentSecondary
 import com.example.ui.theme.LocalCinarDisplaySettings
@@ -143,6 +157,8 @@ fun CinarHomeScreen(
     onOpenNotifications: () -> Unit,
     onOpenSwipe: () -> Unit,
     onOpenCalendar: () -> Unit,
+    onOpenTrailer: (MediaItem) -> Unit = {},
+    onOpenVibe: (String) -> Unit = { onOpenAiHub() },
     onRetry: () -> Unit
 ) {
     val isArabic = LocalIsArabic.current
@@ -150,7 +166,21 @@ fun CinarHomeScreen(
     val accentSecondary = LocalCinarAccentSecondary.current
     val reducedMotion = LocalCinarReducedMotion.current
     val displaySettings = LocalCinarDisplaySettings.current
+    val posterStyle = LocalCinarPosterStyle.current
     val scope = rememberCoroutineScope()
+    var showNightRoulette by remember { mutableStateOf(false) }
+
+    val allLoadedPool = remember(
+        state.heroItems, state.popularMovies, state.topRatedMovies,
+        state.trendingShows, state.topRatedSeries, state.classics,
+        state.cinemaPicks, state.topAnime, state.seasonalAnime,
+        state.animeMovies, state.hiddenGems, state.upcomingMovies
+    ) {
+        (state.heroItems + state.popularMovies + state.topRatedMovies +
+            state.trendingShows + state.topRatedSeries + state.classics +
+            state.cinemaPicks + state.topAnime + state.seasonalAnime +
+            state.animeMovies + state.hiddenGems + state.upcomingMovies).distinctBy { it.id }
+    }
 
     val categories = listOf(
         "all" to CinarStrings.t("الكل", "All"),
@@ -160,15 +190,53 @@ fun CinarHomeScreen(
         "mystery" to CinarStrings.t("غموض وتشويق", "Mystery")
     )
     var activeCategory by remember { mutableStateOf("all") }
+    var compassFilter by remember { mutableStateOf("none") } // "none", "quick", "top_rated", "fresh", "instant"
 
-    val filteredHero = remember(state.heroItems, state.popularMovies, state.topAnime, state.trendingShows, activeCategory) {
+    val animePool = remember(state.topAnime, state.seasonalAnime, state.animeMovies, allLoadedPool) {
+        (state.topAnime + state.seasonalAnime + state.animeMovies + allLoadedPool.filter { it.isAnimeEntry() })
+            .distinctBy { it.id }
+    }
+    val animeMoviesList = remember(state.animeMovies, animePool) {
+        (state.animeMovies + animePool.filter { it.seasonsCount == 0 || it.atmosphereTag.contains("فيلم") })
+            .distinctBy { it.id }
+    }
+    val animeSeriesList = remember(state.topAnime, state.seasonalAnime, animePool) {
+        (state.topAnime + state.seasonalAnime + animePool)
+            .filter { it.seasonsCount > 0 && !it.atmosphereTag.contains("فيلم") }
+            .distinctBy { it.id }
+    }
+    val activeWatchProgress = remember(watchProgress, activeCategory, allLoadedPool) {
         when (activeCategory) {
-            "movies" -> (state.popularMovies + state.heroItems.filter { it.type == MediaType.MOVIE }).distinctBy { it.id }.take(6).ifEmpty { state.heroItems }
-            "series" -> (state.heroItems.filter { it.type == MediaType.SERIES } + state.trendingShows.filter { it.type == MediaType.SERIES }).distinctBy { it.id }.take(6).ifEmpty { state.heroItems }
-            "anime" -> state.topAnime.take(6).ifEmpty { state.heroItems }
-            "mystery" -> (state.popularMovies + state.trendingShows).filter {
-                it.genres.any { g -> g.contains("Mystery", true) || g.contains("Thriller", true) || g.contains("غموض", true) || g.contains("إثارة", true) }
-            }.take(6).ifEmpty { state.heroItems }
+            "movies" -> watchProgress.filter { it.mediaType == MediaType.MOVIE.name }
+            "series" -> watchProgress.filter { it.mediaType == MediaType.SERIES.name }
+            "anime" -> watchProgress.filter { prog ->
+                prog.mediaType == MediaType.ANIME.name ||
+                    allLoadedPool.firstOrNull { it.id == prog.mediaId }?.isAnimeEntry() == true
+            }
+            "mystery" -> watchProgress.filter { prog ->
+                allLoadedPool.firstOrNull { it.id == prog.mediaId }?.isMysteryEntry() == true
+            }
+            else -> watchProgress
+        }
+    }
+
+    val filteredHero = remember(
+        state.heroItems, state.popularMovies, state.topRatedMovies,
+        state.topAnime, state.seasonalAnime, state.animeMovies,
+        state.trendingShows, state.topRatedSeries, allLoadedPool, activeCategory
+    ) {
+        when (activeCategory) {
+            "movies" -> (state.heroItems.filter { it.type == MediaType.MOVIE } + state.popularMovies + state.topRatedMovies)
+                .filter { it.type == MediaType.MOVIE }
+                .distinctBy { it.id }.take(6).ifEmpty { state.heroItems }
+            "series" -> (state.heroItems.filter { it.type == MediaType.SERIES } + state.trendingShows + state.topRatedSeries)
+                .filter { it.type == MediaType.SERIES }
+                .distinctBy { it.id }.take(6).ifEmpty { state.heroItems }
+            "anime" -> (state.topAnime + state.seasonalAnime + state.animeMovies)
+                .filter { !it.backdropUrl.isNullOrBlank() || !it.posterUrl.isNullOrBlank() }
+                .distinctBy { it.id }.take(6).ifEmpty { state.heroItems }
+            "mystery" -> allLoadedPool.filter { it.isMysteryEntry() }
+                .sortedByDescending { it.rating }.take(6).ifEmpty { state.heroItems }
             else -> state.heroItems
         }
     }
@@ -183,13 +251,15 @@ fun CinarHomeScreen(
     }
 
     CinarAmbientBackground(accentPrimary = accentPrimary, accentSecondary = accentSecondary) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 128.dp),
-            verticalArrangement = Arrangement.spacedBy(22.dp)
-        ) {
-            // Luxury Frosted Header Capsule: Nuvio Profile Switcher + Royal Wordmark + Glass Actions
+        Box(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 140.dp),
+                verticalArrangement = Arrangement.spacedBy(22.dp)
+            ) {
+            // Quiet-Luxury Editorial Header: Profile Avatar • Centered Minimal Monogram • Glass Actions
             item {
+                val isDarkHeader = MaterialTheme.colorScheme.background.luminance() < 0.5f
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -199,65 +269,57 @@ fun CinarHomeScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     val profileInteraction = remember { MutableInteractionSource() }
-                    Surface(
-                        onClick = onOpenProfiles,
-                        interactionSource = profileInteraction,
-                        shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
-                        shadowElevation = 6.dp,
+                    Box(
                         modifier = Modifier
-                            .cinarPressScale(profileInteraction, 0.96f)
-                            .testTag("home_profile_switcher")
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.padding(start = 5.dp, end = 16.dp, top = 4.dp, bottom = 4.dp)
-                        ) {
-                            CinarProfileAvatar(
-                                avatarResName = activeProfile?.avatarResName ?: "avatar_nuvio_royal",
-                                avatarFilePath = activeProfile?.avatarFilePath,
-                                avatarRemoteUrl = activeProfile?.avatarRemoteUrl,
-                                contentDescription = activeProfile?.displayName ?: profileName,
-                                sizeDp = 42.dp,
-                                borderWidth = 2.dp
+                            .size(48.dp)
+                            .cinarPressScale(profileInteraction, 0.94f)
+                            .clip(CircleShape)
+                            .clickable(
+                                interactionSource = profileInteraction,
+                                indication = androidx.compose.foundation.LocalIndication.current,
+                                onClick = onOpenProfiles
                             )
-                            Column {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    CinarGlowEmoji(emoji = "🎬", sizeSp = 13, glowSizeDp = 20.dp)
-                                    Text(
-                                        text = CinarStrings.t("سينار", "CINAR"),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.onBackground,
-                                        fontWeight = FontWeight.Black,
-                                        lineHeight = 19.sp
-                                    )
-                                }
-                                Text(
-                                    text = CinarStrings.t(
-                                        "مرحباً، ${activeProfile?.displayName ?: profileName}",
-                                        activeProfile?.displayName ?: profileName
-                                    ),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
+                            .testTag("home_profile_switcher"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CinarProfileAvatar(
+                            avatarResName = activeProfile?.avatarResName ?: "avatar_nuvio_royal",
+                            avatarFilePath = activeProfile?.avatarFilePath,
+                            avatarRemoteUrl = activeProfile?.avatarRemoteUrl,
+                            contentDescription = activeProfile?.displayName ?: profileName,
+                            sizeDp = 42.dp,
+                            borderWidth = 1.6.dp
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CinarCrestLogo(sizeDp = 28.dp, showGlowRing = false)
+                        Text(
+                            text = CinarStrings.t("سينار", "CINAR"),
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = if (isArabic) 0.5.sp else 3.2.sp,
+                                lineHeight = 22.sp
+                            ),
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         GlassCircleIconButton(
                             icon = Icons.Rounded.Notifications,
                             contentDescription = CinarStrings.t("التقويم والتنبيهات", "Calendar"),
+                            tint = if (isDarkHeader) CinarPureWhite else MaterialTheme.colorScheme.onBackground,
                             onClick = onOpenNotifications,
                             tag = "home_notifications_button"
                         )
                         GlassCircleIconButton(
                             icon = Icons.Rounded.Tune,
                             contentDescription = CinarStrings.t("الإعدادات", "Settings"),
+                            tint = if (isDarkHeader) CinarPureWhite else MaterialTheme.colorScheme.onBackground,
                             onClick = onOpenCommandCenter,
                             tag = "home_command_center_button"
                         )
@@ -269,7 +331,8 @@ fun CinarHomeScreen(
             item {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.cinarIsolateHorizontalScroll()
                 ) {
                     items(categories) { (id, label) ->
                         val active = activeCategory == id
@@ -301,6 +364,7 @@ fun CinarHomeScreen(
                             modifier = Modifier
                                 .height(48.dp)
                                 .cinarPressScale(interaction, 0.94f)
+                                .testTag("home_category_$id")
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -320,11 +384,153 @@ fun CinarHomeScreen(
                 }
             }
 
+            // Sleek Quick-Jump Ribbon (One-tap access to Swipe Discovery, AI Studio, Calendar & Addons)
+            item {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.cinarIsolateHorizontalScroll()
+                ) {
+                    item {
+                        QuickShortcutPill(
+                            emoji = "🎯",
+                            label = CinarStrings.t("قرعة السهرة", "Night Roulette"),
+                            onClick = { if (allLoadedPool.isNotEmpty()) showNightRoulette = true },
+                            tag = "home_quick_roulette"
+                        )
+                    }
+                    item {
+                        QuickShortcutPill(
+                            emoji = "🎲",
+                            label = CinarStrings.t("اسحب واكتشف", "Swipe Picks"),
+                            onClick = onOpenSwipe,
+                            tag = "home_quick_swipe"
+                        )
+                    }
+                    if (enableAi) {
+                        item {
+                            QuickShortcutPill(
+                                emoji = "✨",
+                                label = CinarStrings.t("استوديو AI", "AI Studio"),
+                                onClick = onOpenAiHub,
+                                tag = "home_quick_ai"
+                            )
+                        }
+                    }
+                    item {
+                        QuickShortcutPill(
+                            emoji = "📅",
+                            label = CinarStrings.t("التقويم", "Calendar"),
+                            onClick = onOpenCalendar,
+                            tag = "home_quick_calendar"
+                        )
+                    }
+                    item {
+                        QuickShortcutPill(
+                            emoji = "🔌",
+                            label = if (addonsCount > 0) CinarStrings.t("الإضافات ($addonsCount)", "Addons ($addonsCount)")
+                            else CinarStrings.t("إضافة مصادر", "Setup Addons"),
+                            onClick = onOpenAddonGuide,
+                            tag = "home_quick_addons"
+                        )
+                    }
+                }
+            }
+
+            // Active Category Indicator Strip when filtering (Movies, Series, Anime, Mystery)
+            if (activeCategory != "all") {
+                item(key = "active_cat_banner_$activeCategory") {
+                    val (catTitle, catCount) = when (activeCategory) {
+                        "movies" -> CinarStrings.t("عالم الأفلام", "Movies Collection") to
+                            allLoadedPool.count { it.type == MediaType.MOVIE }
+                        "series" -> CinarStrings.t("عالم المسلسلات", "TV Series Collection") to
+                            allLoadedPool.count { it.type == MediaType.SERIES }
+                        "anime" -> CinarStrings.t("بوابة الأنمي الكاملة", "Full Anime Universe") to animePool.size
+                        "mystery" -> CinarStrings.t("أعمال الغموض والتشويق", "Mystery & Suspense") to
+                            allLoadedPool.count { it.isMysteryEntry() }
+                        else -> "" to 0
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = accentPrimary.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, accentSecondary.copy(alpha = 0.42f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CinarGlowEmoji(
+                                    emoji = when (activeCategory) {
+                                        "anime" -> "⚡"
+                                        "movies" -> "🎬"
+                                        "series" -> "📺"
+                                        else -> "🕵️"
+                                    },
+                                    sizeSp = 16,
+                                    glowSizeDp = 24.dp
+                                )
+                                Column {
+                                    Text(
+                                        text = catTitle,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = CinarPureWhite
+                                    )
+                                    Text(
+                                        text = if (activeCategory == "anime") {
+                                            CinarStrings.t(
+                                                "${animeSeriesList.size} مسلسل • ${animeMoviesList.size} فيلم • موسمي وتوب 10",
+                                                "${animeSeriesList.size} series • ${animeMoviesList.size} movies • Seasonal & Top 10"
+                                            )
+                                        } else {
+                                            CinarStrings.t("$catCount عمل مطابق جاهز للاستكشاف", "$catCount matching titles ready")
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Surface(
+                                onClick = { activeCategory = "all" },
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.86f),
+                                border = BorderStroke(0.9.dp, Color.White.copy(alpha = 0.18f)),
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Text(
+                                    text = CinarStrings.t("الكل", "Show All"),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = CinarPureWhite,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // Animated Hero Carousel Banner (Auto-Rotate + Ken Burns + 3D Floating Poster + Parallax + Luxury Indicator)
             if (filteredHero.isNotEmpty()) {
                 item {
                     val pagerState = rememberPagerState(pageCount = { filteredHero.size })
                     val autoRotateSec = displaySettings.heroAutoRotateSeconds.coerceIn(3, 20)
+
+                    LaunchedEffect(activeCategory) {
+                        if (pagerState.currentPage != 0) {
+                            pagerState.scrollToPage(0)
+                        }
+                    }
 
                     LaunchedEffect(pagerState, filteredHero.size, autoRotateSec, reducedMotion) {
                         if (filteredHero.size > 1 && !reducedMotion) {
@@ -358,7 +564,8 @@ fun CinarHomeScreen(
                         HorizontalPager(
                             state = pagerState,
                             contentPadding = PaddingValues(horizontal = 16.dp),
-                            pageSpacing = 14.dp
+                            pageSpacing = 14.dp,
+                            modifier = Modifier.cinarIsolateHorizontalScroll()
                         ) { page ->
                             val item = filteredHero[page]
                             val rawOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
@@ -378,16 +585,22 @@ fun CinarHomeScreen(
                                     }
                                     .cinarPressScale(heroInteraction, 0.985f)
                                     .clip(RoundedCornerShape(30.dp))
-                                    .border(
-                                        1.4.dp,
-                                        Brush.linearGradient(
-                                            listOf(
-                                                accentPrimary.copy(alpha = 0.72f),
-                                                CinarChampagneGold.copy(alpha = 0.38f),
-                                                accentSecondary.copy(alpha = 0.45f)
+                                    .then(
+                                        if (isActiveSlide) {
+                                            Modifier.cinarAnimatedLuxuryBorder(cornerRadius = 30.dp, borderWidth = 1.4.dp)
+                                        } else {
+                                            Modifier.border(
+                                                1.dp,
+                                                Brush.linearGradient(
+                                                    listOf(
+                                                        CinarOliveSoft.copy(alpha = 0.44f),
+                                                        Color.White.copy(alpha = 0.16f),
+                                                        CinarWarmStone.copy(alpha = 0.36f)
+                                                    )
+                                                ),
+                                                RoundedCornerShape(30.dp)
                                             )
-                                        ),
-                                        RoundedCornerShape(30.dp)
+                                        }
                                     )
                                     .clickable(interactionSource = heroInteraction, indication = null) { onItemClick(item) }
                             ) {
@@ -412,7 +625,7 @@ fun CinarHomeScreen(
                                         .background(
                                             Brush.radialGradient(
                                                 colors = listOf(
-                                                    accentPrimary.copy(alpha = 0.14f),
+                                                    if (posterStyle.dynamicBackdropTint) accentPrimary.copy(alpha = 0.16f) else Color.Transparent,
                                                     Color.Transparent
                                                 ),
                                                 center = Offset(140f, 100f),
@@ -431,7 +644,7 @@ fun CinarHomeScreen(
                                         )
                                 )
 
-                                // Top-Start Live Badges & Rating
+                                // Minimal Top-Start Editorial Status + Rating (extra breathing room around mini poster)
                                 Row(
                                     modifier = Modifier
                                         .align(Alignment.TopStart)
@@ -441,10 +654,10 @@ fun CinarHomeScreen(
                                 ) {
                                     Surface(
                                         shape = RoundedCornerShape(50),
-                                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.86f),
+                                        color = Color(0xCC0D0F0D),
                                         border = BorderStroke(
-                                            1.dp,
-                                            if (item.isPlayableBuiltIn) accentPrimary.copy(alpha = 0.78f) else accentSecondary.copy(alpha = 0.68f)
+                                            0.9.dp,
+                                            if (item.isPlayableBuiltIn) CinarOliveSoft.copy(alpha = 0.65f) else CinarWarmStone.copy(alpha = 0.45f)
                                         )
                                     ) {
                                         Row(
@@ -454,26 +667,23 @@ fun CinarHomeScreen(
                                         ) {
                                             Box(
                                                 modifier = Modifier
-                                                    .size(7.dp)
+                                                    .size(6.dp)
                                                     .clip(CircleShape)
-                                                    .background(if (item.isPlayableBuiltIn) CinarCrimson else CinarRoyalYellow)
+                                                    .background(if (item.isPlayableBuiltIn) CinarOliveSoft else CinarChampagneGold)
                                             )
                                             Text(
                                                 text = if (item.isPlayableBuiltIn) {
                                                     CinarStrings.t("تشغيل فوري", "Instant Play")
                                                 } else {
-                                                    CinarStrings.t("الرائج", "Featured")
+                                                    CinarStrings.t("مختار", "Featured")
                                                 },
                                                 color = CinarPureWhite,
                                                 fontSize = 11.sp,
-                                                fontWeight = FontWeight.ExtraBold
+                                                fontWeight = FontWeight.Bold
                                             )
                                         }
                                     }
                                     CinarRatingPill(item.rating)
-                                    if (item.matchPercent > 0) {
-                                        CinarMetaPill("${item.matchPercent}%", accent = CinarPureWhite)
-                                    }
                                 }
 
                                 // Floating 3D Miniature Portrait Poster with Parallax Offset
@@ -523,14 +733,29 @@ fun CinarHomeScreen(
                                             CinarMetaPill(durationBadge)
                                         }
                                         if (item.atmosphereTag.isNotBlank()) {
-                                            item { CinarMetaPill(item.atmosphereTag, accent = CinarRoyalYellow) }
+                                            item { CinarMetaPill(item.atmosphereTag, accent = CinarChampagneGold) }
                                         }
                                         items(item.genres.take(1)) { g -> CinarMetaPill(g) }
                                     }
+                                    if (displaySettings.showTitleLogo) {
+                                        Text(
+                                            text = CinarStrings.t("عرض سينار الحصري", "CINAR PREMIERE"),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            letterSpacing = if (isArabic) 0.5.sp else 2.4.sp,
+                                            color = CinarChampagneGold.copy(alpha = 0.92f)
+                                        )
+                                    }
                                     Text(
                                         text = item.title,
-                                        style = MaterialTheme.typography.headlineMedium,
-                                        fontWeight = FontWeight.Black,
+                                        style = if (displaySettings.showTitleLogo) {
+                                            cinarRoyalGlowText(
+                                                MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Black),
+                                                crimsonAlpha = 0.56f,
+                                                blurRadius = 20f
+                                            )
+                                        } else {
+                                            MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold)
+                                        },
                                         color = Color.White,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -554,6 +779,13 @@ fun CinarHomeScreen(
                                                 tag = "hero_watch_button"
                                             )
                                             GlassCircleIconButton(
+                                                icon = Icons.Rounded.PlayCircle,
+                                                contentDescription = CinarStrings.t("الإعلان الرسمي", "Official Trailer"),
+                                                tint = CinarChampagneGold,
+                                                onClick = { onOpenTrailer(item) },
+                                                tag = "hero_trailer_button"
+                                            )
+                                            GlassCircleIconButton(
                                                 icon = Icons.Rounded.BookmarkAdd,
                                                 contentDescription = CinarStrings.t("إضافة للقائمة", "Add to watchlist"),
                                                 onClick = { onAddWatchlist(item, LibraryStatus.WATCHLIST) },
@@ -561,10 +793,9 @@ fun CinarHomeScreen(
                                             )
                                             GlassCircleIconButton(
                                                 icon = Icons.Rounded.Shuffle,
-                                                contentDescription = CinarStrings.t("اختيار عشوائي", "Random pick"),
+                                                contentDescription = CinarStrings.t("قرعة السهرة", "Tonight's Roulette"),
                                                 onClick = {
-                                                    val pool = (state.popularMovies + state.trendingShows + state.cinemaPicks).distinctBy { it.id }
-                                                    if (pool.isNotEmpty()) onItemClick(pool.random())
+                                                    if (allLoadedPool.isNotEmpty()) showNightRoulette = true
                                                 },
                                                 tag = "hero_shuffle_button"
                                             )
@@ -598,38 +829,50 @@ fun CinarHomeScreen(
                                 }
                             )
                             Row(
-                                horizontalArrangement = Arrangement.Center,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                repeat(filteredHero.size) { index ->
-                                    val active = pagerState.currentPage == index
-                                    val dotWidth by animateDpAsState(
-                                        targetValue = if (active) 30.dp else 8.dp,
-                                        animationSpec = tween(if (reducedMotion) 80 else 280),
-                                        label = "hero_dot_w"
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .clickable(
-                                                interactionSource = remember { MutableInteractionSource() },
-                                                indication = null
-                                            ) {
-                                                scope.launch { pagerState.animateScrollToPage(index) }
-                                            }
-                                            .padding(horizontal = 4.dp, vertical = 6.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
+                                Text(
+                                    text = "${(pagerState.currentPage + 1).toString().padStart(2, '0')} / ${filteredHero.size.toString().padStart(2, '0')}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CinarWarmStone,
+                                    fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = 1.sp
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    repeat(filteredHero.size) { index ->
+                                        val active = pagerState.currentPage == index
+                                        val dotWidth by animateDpAsState(
+                                            targetValue = if (active) 26.dp else 7.dp,
+                                            animationSpec = tween(if (reducedMotion) 80 else 280),
+                                            label = "hero_dot_w"
+                                        )
                                         Box(
                                             modifier = Modifier
-                                                .height(6.dp)
-                                                .width(dotWidth)
-                                                .clip(RoundedCornerShape(50))
-                                                .background(
-                                                    if (active) Brush.horizontalGradient(listOf(CinarPureWhite, CinarRoyalYellow))
-                                                    else Brush.horizontalGradient(listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.24f)))
-                                                )
-                                        )
+                                                .minimumInteractiveComponentSize()
+                                                .clickable(
+                                                    interactionSource = remember { MutableInteractionSource() },
+                                                    indication = null
+                                                ) {
+                                                    scope.launch { pagerState.animateScrollToPage(index) }
+                                                }
+                                                .padding(horizontal = 3.dp, vertical = 6.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .height(5.dp)
+                                                    .width(dotWidth)
+                                                    .clip(RoundedCornerShape(50))
+                                                    .background(
+                                                        if (active) Brush.horizontalGradient(listOf(CinarPureWhite, CinarOliveSoft))
+                                                        else Brush.horizontalGradient(listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.22f)))
+                                                    )
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -648,17 +891,55 @@ fun CinarHomeScreen(
                 }
             } else if (state.isLoading) {
                 item {
-                    Box(modifier = Modifier.fillMaxWidth().height(240.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = CinarPureWhite)
+                    CinarHomeSkeleton()
+                }
+            } else if (state.popularMovies.isEmpty() && state.trendingShows.isEmpty()) {
+                item {
+                    CinarLuxuryGlassCard(
+                        shape = RoundedCornerShape(24.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CinarCrestLogo(sizeDp = 52.dp, showGlowRing = true)
+                            Text(
+                                text = CinarStrings.t("تعذّر تحميل العروض حالياً", "Unable to load titles right now"),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Black,
+                                color = CinarPureWhite
+                            )
+                            Text(
+                                text = CinarStrings.t(
+                                    "تحقق من الاتصال بالإنترنت أو إعداد مفتاح TMDB ثم أعد المحاولة.",
+                                    "Check your connection or TMDB key and try again."
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            CinarGradientButton(
+                                text = CinarStrings.t("إعادة المحاولة", "Retry"),
+                                onClick = onRetry
+                            )
+                        }
                     }
                 }
             }
 
-            // Netflix-Speed 1-Tap Resume Card for most recent watch
-            val latestProgress = watchProgress.firstOrNull()
+            // Netflix-Speed 1-Tap Resume Card for most recent watch in active category
+            val latestProgress = activeWatchProgress.firstOrNull()
             val latestMedia = latestProgress?.let { prog ->
-                (state.popularMovies + state.cinemaPicks + state.trendingShows + state.topAnime + state.heroItems)
-                    .firstOrNull { it.id == prog.mediaId }
+                allLoadedPool.firstOrNull { it.id == prog.mediaId } ?: MediaItem(
+                    id = prog.mediaId,
+                    title = prog.title,
+                    posterUrl = prog.posterUrl,
+                    backdropUrl = prog.posterUrl,
+                    type = MediaType.entries.firstOrNull { it.name == prog.mediaType } ?: MediaType.MOVIE
+                )
             }
             if (latestProgress != null && latestMedia != null) {
                 item {
@@ -668,7 +949,7 @@ fun CinarHomeScreen(
                     CinarLuxuryGlassCard(
                         onClick = { onPlayNow(latestMedia) },
                         shape = RoundedCornerShape(24.dp),
-                        containerColor = Color(0xFF0A0A0E).copy(alpha = 0.96f),
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.96f),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp)
@@ -694,7 +975,7 @@ fun CinarHomeScreen(
                                 }
                                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        CinarMetaPill(CinarStrings.t("استئناف سريع", "Quick Resume"), accent = CinarRoyalYellow)
+                                        CinarMetaPill(CinarStrings.t("استئناف سريع", "Quick Resume"), accent = CinarChampagneGold)
                                         Text(
                                             text = "${formatTimeMs(latestProgress.positionMs)} / ${formatTimeMs(latestProgress.durationMs)}",
                                             style = MaterialTheme.typography.labelSmall,
@@ -733,8 +1014,242 @@ fun CinarHomeScreen(
                                     modifier = Modifier
                                         .fillMaxWidth(pct)
                                         .height(4.dp)
-                                        .background(CinarCrimson)
+                                        .background(CinarOliveSoft)
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Interactive CINAR Tonight's Cinema Compass (Real Catalog Quick Filters + Instant Curator)
+            if (allLoadedPool.isNotEmpty()) {
+                item(key = "home_cinema_compass") {
+                    val compassPool = remember(allLoadedPool, animePool, activeCategory) {
+                        when (activeCategory) {
+                            "movies" -> allLoadedPool.filter { it.type == MediaType.MOVIE }
+                            "series" -> allLoadedPool.filter { it.type == MediaType.SERIES }
+                            "anime" -> animePool
+                            "mystery" -> allLoadedPool.filter { it.isMysteryEntry() }
+                            else -> allLoadedPool
+                        }
+                    }
+                    val compassMatches = remember(compassPool, compassFilter) {
+                        when (compassFilter) {
+                            "quick" -> compassPool.filter { it.runtimeMinutes in 1..95 }.sortedByDescending { it.rating }.take(12)
+                            "classic" -> compassPool.filter { it.runtimeMinutes in 96..130 }.sortedByDescending { it.rating }.take(12)
+                            "epic" -> compassPool.filter { it.runtimeMinutes > 130 }.sortedByDescending { it.rating }.take(12)
+                            "top_rated" -> compassPool.filter { it.rating >= 8.0 }.sortedByDescending { it.rating }.take(12)
+                            "fresh" -> compassPool.filter { it.year >= 2024 }.sortedByDescending { it.year }.take(12)
+                            "instant" -> compassPool.filter { it.isPlayableBuiltIn }.ifEmpty { compassPool.sortedByDescending { it.rating } }.take(12)
+                            else -> emptyList()
+                        }
+                    }
+                    val currentHour = remember { java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) }
+                    val timeGreeting = when (currentHour) {
+                        in 5..11 -> CinarStrings.t("صباح سينمائي رايق", "Morning Cinema")
+                        in 12..16 -> CinarStrings.t("استراحة الظهيرة", "Afternoon Reel")
+                        in 17..21 -> CinarStrings.t("سهرة المساء الفاخرة", "Evening Premiere")
+                        else -> CinarStrings.t("سينما منتصف الليل", "Late Night Reel")
+                    }
+                    val compassChips = listOf(
+                        Triple("quick", "⏱️", CinarStrings.t("سريع <95 د", "Quick <95m")),
+                        Triple("classic", "🎬", CinarStrings.t("متوازن 95–130 د", "95–130m")),
+                        Triple("epic", "🎞️", CinarStrings.t("ملحمة +130 د", "Epic 130m+")),
+                        Triple("top_rated", "⭐", CinarStrings.t("روائع +٨.٠", "8.0+ Gems")),
+                        Triple("fresh", "🆕", CinarStrings.t("إصدارات ٢٠٢٤+", "2024+ Fresh")),
+                        Triple("instant", "⚡", CinarStrings.t("تشغيل فوري", "Instant Play"))
+                    )
+
+                    CinarLuxuryGlassCard(
+                        shape = RoundedCornerShape(24.dp),
+                        accentPrimary = Color(0xFF7B8772),
+                        accentSecondary = Color(0xFF9E9A8F),
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.90f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .testTag("home_cinema_compass_card")
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(
+                                            Color(0xFF6E7866).copy(alpha = 0.16f),
+                                            Color.Transparent,
+                                            Color(0xFF9E9A8F).copy(alpha = 0.08f)
+                                        )
+                                    )
+                                )
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    CinarGlowEmoji(emoji = "🧭", sizeSp = 18, glowSizeDp = 28.dp)
+                                    Column {
+                                        Text(
+                                            text = timeGreeting,
+                                            style = cinarOliveStoneGlowText(
+                                                MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                                isDarkSurface = MaterialTheme.colorScheme.background.luminance() < 0.45f
+                                            ),
+                                            color = MaterialTheme.colorScheme.onBackground
+                                        )
+                                        Text(
+                                            text = CinarStrings.t(
+                                                "${compassPool.size} عمل متاح • اختر مزاج سهرتك بسرعة",
+                                                "${compassPool.size} titles ready • filter tonight's mood"
+                                            ),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    onClick = { showNightRoulette = true },
+                                    shape = RoundedCornerShape(50),
+                                    color = Color(0xFF283024),
+                                    border = BorderStroke(0.9.dp, Color(0xFF8C9782).copy(alpha = 0.65f)),
+                                    modifier = Modifier.height(48.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Shuffle, contentDescription = null, tint = CinarPureWhite, modifier = Modifier.size(16.dp))
+                                        Text(
+                                            text = CinarStrings.t("اختَر لي", "Pick"),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = CinarPureWhite
+                                        )
+                                    }
+                                }
+                            }
+
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.cinarIsolateHorizontalScroll()
+                            ) {
+                                items(compassChips) { (key, emoji, label) ->
+                                    val selected = compassFilter == key
+                                    val chipInteraction = remember { MutableInteractionSource() }
+                                    Surface(
+                                        onClick = { compassFilter = if (selected) "none" else key },
+                                        interactionSource = chipInteraction,
+                                        shape = RoundedCornerShape(50),
+                                        color = if (selected) Color(0xFF2B3327) else MaterialTheme.colorScheme.background.copy(alpha = 0.56f),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (selected) Color(0xFF8C9782) else Color.White.copy(alpha = 0.14f)
+                                        ),
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .cinarPressScale(chipInteraction, 0.94f)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            CinarGlowEmoji(emoji = emoji, sizeSp = 13, glowSizeDp = 20.dp)
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (selected) CinarPureWhite else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            AnimatedVisibility(
+                                visible = compassMatches.isNotEmpty(),
+                                enter = fadeIn() + expandVertically(),
+                                exit = fadeOut() + shrinkVertically()
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = CinarStrings.t("نتائج البوصلة (${compassMatches.size})", "Compass Matches (${compassMatches.size})"),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFFB8B4A8)
+                                        )
+                                        Text(
+                                            text = CinarStrings.t("إغلاق", "Hide"),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = Color(0xFF8C9782),
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .clickable { compassFilter = "none" }
+                                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                    LazyRow(
+                                        horizontalArrangement = Arrangement.spacedBy(posterSpacing),
+                                        modifier = Modifier.cinarIsolateHorizontalScroll()
+                                    ) {
+                                        items(compassMatches, key = { "cmp_${it.id}" }) { match ->
+                                            CinarPosterCard(
+                                                item = match,
+                                                onClick = { onItemClick(match) },
+                                                onLongClick = { onItemLongClick(match) },
+                                                widthDp = 122.dp,
+                                                showMatchBadge = true
+                                            )
+                                        }
+                                    }
+                                    if (enableAi) {
+                                        val vibeDesc = when (compassFilter) {
+                                            "quick" -> CinarStrings.t("فيلم قصير وممتع أقل من 95 دقيقة مناسب لـ $timeGreeting", "great movie under 95 minutes for $timeGreeting")
+                                            "classic" -> CinarStrings.t("فيلم متوازن بين 95 و130 دقيقة بجودة عالية", "balanced 95-130 minute acclaimed movie")
+                                            "epic" -> CinarStrings.t("عمل سينمائي ملحمي أكثر من 130 دقيقة يشد الانتباه", "epic 130m+ masterpiece")
+                                            "top_rated" -> CinarStrings.t("تحف سينمائية بتقييم أعلى من 8.0", "masterpiece rated above 8.0")
+                                            "fresh" -> CinarStrings.t("أفضل الإصدارات الحديثة من 2024 وأحدث", "best fresh 2024+ releases")
+                                            else -> CinarStrings.t("أفضل سهرة تناسب $timeGreeting", "best pick for $timeGreeting")
+                                        }
+                                        Surface(
+                                            onClick = { onOpenVibe(vibeDesc) },
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = Color(0xFF1D231A),
+                                            border = BorderStroke(0.9.dp, CinarOliveSoft.copy(alpha = 0.52f)),
+                                            modifier = Modifier.fillMaxWidth().height(48.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.Center
+                                            ) {
+                                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = CinarOliveSoft, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(
+                                                    text = CinarStrings.t("اسأل سينار AI عن هذا المزاج", "Ask CINAR AI for this mood"),
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = CinarPureWhite
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -787,8 +1302,8 @@ fun CinarHomeScreen(
                                     modifier = Modifier
                                         .size(52.dp)
                                         .clip(CircleShape)
-                                        .background(Color(0xFF14141A))
-                                        .border(1.4.dp, Brush.sweepGradient(listOf(CinarPureWhite, CinarRoyalYellow, CinarCrimson, CinarPureWhite)), CircleShape),
+                                        .background(Color(0xFF141614))
+                                        .border(1.4.dp, Brush.sweepGradient(listOf(CinarPureWhite, CinarWarmStone, CinarOliveSoft, CinarPureWhite)), CircleShape),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     CinarGlowIcon(
@@ -843,428 +1358,913 @@ fun CinarHomeScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            CinarMetaPill(CinarStrings.t("تعلّم", "Learn"), accent = CinarRoyalYellow)
+                            CinarMetaPill(CinarStrings.t("تعلّم", "Learn"), accent = CinarChampagneGold)
                         }
                     }
                 }
             }
 
-            // Reorderable Home Sections
-            effectiveOrder.forEach { sectionKey ->
-                when (sectionKey) {
-                    "continue" -> if (watchProgress.isNotEmpty()) {
-                        item {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                SectionHeader(CinarStrings.t("أكمل المشاهدة", "Continue Watching"))
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    items(watchProgress) { prog ->
-                                        val pct = if (prog.durationMs > 0L) (prog.positionMs.toFloat() / prog.durationMs).coerceIn(0f, 1f) else 0f
-                                        val matchItem = (state.popularMovies + state.cinemaPicks + state.trendingShows + state.topAnime).firstOrNull { it.id == prog.mediaId }
-                                        CinarLuxuryGlassCard(
-                                            onClick = { matchItem?.let(onPlayNow) },
-                                            shape = RoundedCornerShape(22.dp),
-                                            modifier = Modifier.width(256.dp)
-                                        ) {
-                                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .size(54.dp)
-                                                            .clip(RoundedCornerShape(14.dp))
-                                                            .background(MaterialTheme.colorScheme.surface)
-                                                            .border(1.dp, accentPrimary.copy(alpha = 0.32f), RoundedCornerShape(14.dp)),
-                                                        contentAlignment = Alignment.Center
-                                                    ) {
-                                                        if (matchItem != null) {
-                                                            CinarArtworkImage(
-                                                                item = matchItem,
-                                                                preferBackdrop = false,
-                                                                contentDescription = prog.title,
-                                                                modifier = Modifier.fillMaxSize()
-                                                            )
-                                                            Box(
-                                                                modifier = Modifier
-                                                                    .fillMaxSize()
-                                                                    .background(Color.Black.copy(alpha = 0.35f)),
-                                                                contentAlignment = Alignment.Center
-                                                            ) {
-                                                                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = CinarPureWhite, modifier = Modifier.size(22.dp))
-                                                            }
-                                                        } else {
-                                                            Box(
-                                                                modifier = Modifier
-                                                                    .fillMaxSize()
-                                                                    .background(Color(0xFF1A1A22)),
-                                                                contentAlignment = Alignment.Center
-                                                            ) {
-                                                                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = CinarPureWhite)
-                                                            }
-                                                        }
-                                                    }
-                                                    Column(modifier = Modifier.weight(1f)) {
-                                                        Text(prog.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = CinarPureWhite)
-                                                        Text(
-                                                            "${formatTimeMs(prog.positionMs)} / ${formatTimeMs(prog.durationMs)}",
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                        )
-                                                    }
-                                                }
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .height(4.dp)
-                                                        .clip(RoundedCornerShape(50))
-                                                        .background(Color.White.copy(alpha = 0.14f))
-                                                ) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .fillMaxWidth(pct)
-                                                            .height(4.dp)
-                                                            .background(CinarCrimson)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+            // Category-Aware Dynamic Sections
+            if (activeCategory == "anime") {
+                if (activeWatchProgress.isNotEmpty()) {
+                    item(key = "anime_continue") {
+                        ContinueWatchingRowSection(
+                            progressList = activeWatchProgress,
+                            allLoadedPool = allLoadedPool,
+                            accentPrimary = accentPrimary,
+                            onPlayNow = onPlayNow
+                        )
                     }
-
-                    "top10_movies" -> if (state.topRatedMovies.isNotEmpty()) {
-                        item {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                SectionHeader(CinarStrings.t("أفضل 10 أفلام", "Top 10 Movies"))
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    items(state.topRatedMovies.take(10).withIndex().toList(), key = { it.value.id }) { (idx, item) ->
-                                        CinarTop10PosterCard(
-                                            rank = idx + 1,
-                                            item = item,
-                                            onClick = { onItemClick(item) },
-                                            onLongClick = { onItemLongClick(item) }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    "top10_series" -> if (state.topRatedSeries.isNotEmpty()) {
-                        item {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                SectionHeader(CinarStrings.t("أفضل 10 مسلسلات", "Top 10 Series"))
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    items(state.topRatedSeries.take(10).withIndex().toList(), key = { it.value.id }) { (idx, item) ->
-                                        CinarTop10PosterCard(
-                                            rank = idx + 1,
-                                            item = item,
-                                            onClick = { onItemClick(item) },
-                                            onLongClick = { onItemLongClick(item) }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    "classics" -> if (state.classics.isNotEmpty()) {
-                        item {
-                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                SectionHeader(CinarStrings.t("كلاسيكيات لا تُنسى", "Timeless Classics"))
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(posterSpacing)
-                                ) {
-                                    items(state.classics, key = { it.id }) { item ->
-                                        CinarPosterCard(item = item, onClick = { onItemClick(item) }, onLongClick = { onItemLongClick(item) })
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    "people" -> if (state.people.isNotEmpty()) {
-                        item {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                SectionHeader(CinarStrings.t("نجوم ومخرجون", "Directors & Actors"))
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    items(state.people, key = { it.id }) { person ->
-                                        CinarPersonCard(person = person, onClick = { onPersonClick(person) })
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    "studios" -> if (state.studios.isNotEmpty()) {
-                        item {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                SectionHeader(CinarStrings.t("الشبكات والاستوديوهات", "Networks & Studios"))
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    items(state.studios, key = { it.id }) { studio ->
-                                        CinarStudioTileCard(studio = studio, onClick = { onStudioClick(studio) })
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    "movies" -> if (state.popularMovies.isNotEmpty()) {
-                        item {
-                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                SectionHeader(
-                                    title = CinarStrings.t("أفلام رائجة الآن", "Popular Movies"),
-                                    actionText = CinarStrings.t("اسحب للاكتشاف", "Swipe"),
-                                    onActionClick = onOpenSwipe
-                                )
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(posterSpacing)
-                                ) {
-                                    items(state.popularMovies, key = { it.id }) { item ->
-                                        CinarPosterCard(item = item, onClick = { onItemClick(item) }, onLongClick = { onItemLongClick(item) }, showMatchBadge = true)
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    "trending" -> if (state.trendingShows.isNotEmpty()) {
-                        item {
-                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                SectionHeader(
-                                    title = CinarStrings.t("الأكثر مشاهدة حالياً", "Trending Now"),
-                                    actionText = CinarStrings.t("اكتشف المزيد", "Explore"),
-                                    onActionClick = onOpenSwipe
-                                )
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(posterSpacing)
-                                ) {
-                                    items(state.trendingShows, key = { it.id }) { item ->
-                                        CinarPosterCard(item = item, onClick = { onItemClick(item) }, onLongClick = { onItemLongClick(item) }, showMatchBadge = true)
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    "anime" -> if (state.topAnime.isNotEmpty()) {
-                        item {
-                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                SectionHeader(CinarStrings.t("قمة الأنمي", "Top Anime"))
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(posterSpacing)
-                                ) {
-                                    items(state.topAnime, key = { it.id }) { item ->
-                                        CinarPosterCard(item = item, onClick = { onItemClick(item) }, onLongClick = { onItemLongClick(item) }, showMatchBadge = true)
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    "cinema_picks" -> if (state.cinemaPicks.isNotEmpty()) {
-                        item {
-                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                SectionHeader(CinarStrings.t("عروض سينار الفورية", "CINAR Instant Showcase"))
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    items(state.cinemaPicks) { item ->
-                                        val interaction = remember { MutableInteractionSource() }
-                                        val playFg = if (accentPrimary.luminance() > 0.44f) Color(0xFF140C00) else Color.White
-                                        Surface(
-                                            onClick = { onItemClick(item) },
-                                            interactionSource = interaction,
-                                            shape = RoundedCornerShape(24.dp),
-                                            color = MaterialTheme.colorScheme.surfaceVariant,
-                                            border = BorderStroke(
-                                                1.dp,
-                                                Brush.linearGradient(listOf(accentPrimary.copy(alpha = 0.45f), accentSecondary.copy(alpha = 0.25f)))
-                                            ),
-                                            shadowElevation = 8.dp,
-                                            modifier = Modifier
-                                                .width(254.dp)
-                                                .cinarPressScale(interaction, 0.96f)
-                                        ) {
-                                            Box(modifier = Modifier.height(152.dp)) {
-                                                CinarArtworkImage(item = item, preferBackdrop = true, contentDescription = item.title, modifier = Modifier.fillMaxSize())
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxSize()
-                                                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.90f))))
-                                                )
-                                                Row(
-                                                    modifier = Modifier.align(Alignment.BottomStart).padding(12.dp).fillMaxWidth(),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.SpaceBetween
-                                                ) {
-                                                    Column(modifier = Modifier.weight(1f)) {
-                                                        Text(item.title, color = CinarPureWhite, fontWeight = FontWeight.ExtraBold, maxLines = 1)
-                                                        Text(
-                                                            "${item.runtimeMinutes} ${CinarStrings.t("دقيقة", "min")} • ${item.type.label(isArabic)}",
-                                                            color = Color.White.copy(alpha = 0.78f),
-                                                            fontSize = 11.sp,
-                                                            maxLines = 1
-                                                        )
-                                                    }
-                                                    Surface(shape = CircleShape, color = CinarPureWhite, modifier = Modifier.size(40.dp)) {
-                                                        Box(contentAlignment = Alignment.Center) {
-                                                            Icon(Icons.Rounded.PlayArrow, contentDescription = CinarStrings.t("تشغيل", "Play"), tint = Color.Black, modifier = Modifier.size(22.dp))
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    "collections" -> if (state.collections.isNotEmpty()) {
-                        item {
-                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                SectionHeader(CinarStrings.t("مجموعات مختارة لك", "Curated Collections"))
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    items(state.collections) { col ->
-                                        val accent = Color(col.accentHex)
-                                        CinarLuxuryGlassCard(
-                                            onClick = { col.items.firstOrNull()?.let(onItemClick) },
-                                            shape = RoundedCornerShape(24.dp),
-                                            accentPrimary = accent,
-                                            accentSecondary = accentPrimary,
-                                            modifier = Modifier.width(268.dp)
-                                        ) {
-                                            Column(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .background(Brush.linearGradient(listOf(accent.copy(alpha = 0.22f), Color.Transparent)))
-                                                    .padding(16.dp),
-                                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                                            ) {
-                                                Text(CinarStrings.t(col.titleAr, col.titleEn), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                Text(CinarStrings.t(col.subtitleAr, col.subtitleEn), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
-                                                Text(
-                                                    CinarStrings.t("${col.items.size} أعمال", "${col.items.size} titles"),
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    color = accent,
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    "upcoming" -> if (state.upcomingCalendar.isNotEmpty()) {
-                        item {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                SectionHeader(
-                                    title = CinarStrings.t("قريباً على الشاشة", "Coming Soon"),
-                                    actionText = CinarStrings.t("التقويم", "Calendar"),
-                                    onActionClick = onOpenCalendar
-                                )
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    state.upcomingCalendar.take(4).forEach { cal ->
-                                        CinarLuxuryGlassCard(
-                                            onClick = onOpenCalendar,
-                                            shape = RoundedCornerShape(22.dp),
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(12.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(54.dp)
-                                                        .clip(RoundedCornerShape(16.dp))
-                                                        .background(Brush.linearGradient(listOf(accentSecondary.copy(alpha = 0.35f), accentPrimary.copy(alpha = 0.25f))))
-                                                        .border(1.dp, accentPrimary.copy(alpha = 0.28f), RoundedCornerShape(16.dp)),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    if (!cal.posterUrl.isNullOrBlank()) {
-                                                        AsyncImage(
-                                                            model = cal.posterUrl,
-                                                            contentDescription = cal.title,
-                                                            contentScale = ContentScale.Crop,
-                                                            modifier = Modifier.fillMaxSize()
-                                                        )
-                                                    } else {
-                                                        CinarGlowIcon(Icons.Rounded.LocalFireDepartment, contentDescription = null, tint = CinarPureWhite, iconSize = 22.dp)
-                                                    }
-                                                }
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Text(cal.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                    Text(cal.episodeLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                                                }
-                                                CinarMetaPill(cal.airTime, accent = CinarPureWhite)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    "genres" -> item {
-                        val vibes = if (isArabic) {
-                            listOf("خيال علمي", "إثارة", "غموض", "دراما", "أنمي", "رعب", "كوميديا", "فانتازيا", "أكشن", "وثائقي")
-                        } else {
-                            listOf("Sci-Fi", "Thriller", "Mystery", "Drama", "Anime", "Horror", "Comedy", "Fantasy", "Action", "Documentary")
-                        }
+                }
+                if (state.topAnime.isNotEmpty()) {
+                    item(key = "anime_top10") {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            SectionHeader(CinarStrings.t("استكشف حسب الأجواء", "Explore by Vibe"))
+                            SectionHeader(
+                                title = CinarStrings.t("توب 10 أنمي", "Top 10 Anime"),
+                                subtitle = CinarStrings.t("الأعلى تقييماً", "Highest Rated")
+                            )
                             LazyRow(
                                 contentPadding = PaddingValues(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.cinarIsolateHorizontalScroll()
                             ) {
-                                items(vibes) { vibe ->
-                                    val interaction = remember { MutableInteractionSource() }
-                                    Surface(
-                                        onClick = onOpenAiHub,
-                                        interactionSource = interaction,
-                                        shape = RoundedCornerShape(50),
-                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f),
-                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
-                                        modifier = Modifier
-                                            .height(48.dp)
-                                            .cinarPressScale(interaction, 0.94f)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 18.dp)) {
-                                            Text(vibe, style = MaterialTheme.typography.labelLarge, color = CinarPureWhite, fontWeight = FontWeight.SemiBold)
+                                items(state.topAnime.take(10).withIndex().toList(), key = { it.value.id }) { (idx, item) ->
+                                    CinarTop10PosterCard(
+                                        rank = idx + 1,
+                                        item = item,
+                                        onClick = { onItemClick(item) },
+                                        onLongClick = { onItemLongClick(item) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                if (state.seasonalAnime.isNotEmpty()) {
+                    item(key = "anime_seasonal") {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            SectionHeader(
+                                title = CinarStrings.t("أنمي الموسم الحالي", "Seasonal Anime"),
+                                subtitle = CinarStrings.t("يعرض الآن", "Airing Now")
+                            )
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(posterSpacing),
+                                modifier = Modifier.cinarIsolateHorizontalScroll()
+                            ) {
+                                items(state.seasonalAnime, key = { "sea_${it.id}" }) { item ->
+                                    CinarPosterCard(item = item, onClick = { onItemClick(item) }, onLongClick = { onItemLongClick(item) }, showMatchBadge = true)
+                                }
+                            }
+                        }
+                    }
+                }
+                if (animeMoviesList.isNotEmpty()) {
+                    item(key = "anime_movies") {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            SectionHeader(
+                                title = CinarStrings.t("أفلام الأنمي", "Anime Movies"),
+                                subtitle = CinarStrings.t("روائع سينمائية", "Cinema Features")
+                            )
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(posterSpacing),
+                                modifier = Modifier.cinarIsolateHorizontalScroll()
+                            ) {
+                                items(animeMoviesList, key = { "amov_${it.id}" }) { item ->
+                                    CinarPosterCard(item = item, onClick = { onItemClick(item) }, onLongClick = { onItemLongClick(item) }, showMatchBadge = true)
+                                }
+                            }
+                        }
+                    }
+                }
+                if (animeSeriesList.isNotEmpty()) {
+                    item(key = "anime_series") {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            SectionHeader(
+                                title = CinarStrings.t("مسلسلات الأنمي", "Anime Series"),
+                                subtitle = CinarStrings.t("مواسم وحلقات", "Full Series"),
+                                actionText = CinarStrings.t("اكتشف المزيد", "Explore"),
+                                onActionClick = onOpenSwipe
+                            )
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(posterSpacing),
+                                modifier = Modifier.cinarIsolateHorizontalScroll()
+                            ) {
+                                items(animeSeriesList, key = { "aser_${it.id}" }) { item ->
+                                    CinarPosterCard(item = item, onClick = { onItemClick(item) }, onLongClick = { onItemLongClick(item) }, showMatchBadge = true)
+                                }
+                            }
+                        }
+                    }
+                }
+                val animeStudios = state.studios.filter { it.isAnimeStudio }
+                if (animeStudios.isNotEmpty()) {
+                    item(key = "anime_studios") {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SectionHeader(
+                                title = CinarStrings.t("استوديوهات ومنصات الأنمي", "Anime Studios & Hubs"),
+                                subtitle = CinarStrings.t("Crunchyroll، MAPPA وجيبلي", "Crunchyroll, MAPPA & Ghibli"),
+                                actionText = CinarStrings.t("عرض الكل", "Open Hub"),
+                                onActionClick = { animeStudios.firstOrNull()?.let(onStudioClick) }
+                            )
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.cinarIsolateHorizontalScroll()
+                            ) {
+                                items(animeStudios, key = { it.id }) { studio ->
+                                    CinarStudioTileCard(
+                                        studio = studio,
+                                        onClick = { onStudioClick(studio) },
+                                        previewPosters = state.studioPreviewPosters[studio.id].orEmpty()
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                val animeShowcase = animePool.sortedByDescending { it.rating }.take(10)
+                if (animeShowcase.isNotEmpty()) {
+                    item(key = "anime_showcase") {
+                        ShowcaseCarouselSection(
+                            title = CinarStrings.t("عروض الأنمي المختارة", "Anime Showcase"),
+                            items = animeShowcase,
+                            isArabic = isArabic,
+                            accentPrimary = accentPrimary,
+                            accentSecondary = accentSecondary,
+                            onItemClick = onItemClick
+                        )
+                    }
+                }
+                val animeCal = state.upcomingCalendar.filter { it.mediaType == MediaType.ANIME }
+                if (animeCal.isNotEmpty()) {
+                    item(key = "anime_calendar") {
+                        UpcomingCalendarSection(
+                            title = CinarStrings.t("مواعيد الأنمي الموسمية", "Anime Airing Schedule"),
+                            subtitle = CinarStrings.t("يعرض حالياً", "This Season"),
+                            items = animeCal,
+                            accentPrimary = accentPrimary,
+                            accentSecondary = accentSecondary,
+                            onOpenCalendar = onOpenCalendar
+                        )
+                    }
+                }
+            } else {
+                effectiveOrder.forEach { sectionKey ->
+                    when (sectionKey) {
+                        "continue" -> if (activeWatchProgress.isNotEmpty()) {
+                            item(key = "sec_continue_$activeCategory") {
+                                ContinueWatchingRowSection(
+                                    progressList = activeWatchProgress,
+                                    allLoadedPool = allLoadedPool,
+                                    accentPrimary = accentPrimary,
+                                    onPlayNow = onPlayNow
+                                )
+                            }
+                        }
+
+                        "top10_movies" -> if (activeCategory == "all" || activeCategory == "movies" || activeCategory == "mystery") {
+                            val list = when (activeCategory) {
+                                "mystery" -> (state.topRatedMovies + state.popularMovies).filter { it.isMysteryEntry() }.distinctBy { it.id }
+                                else -> state.topRatedMovies.filter { it.type == MediaType.MOVIE }
+                            }
+                            if (list.isNotEmpty()) {
+                                item(key = "sec_top10_movies_$activeCategory") {
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        SectionHeader(
+                                            title = if (activeCategory == "mystery") CinarStrings.t("توب الغموض والتشويق", "Top Mystery & Suspense") else CinarStrings.t("توب الأفلام", "Top 10 Movies"),
+                                            subtitle = CinarStrings.t("على مرّ السنين", "All Time")
+                                        )
+                                        LazyRow(
+                                            contentPadding = PaddingValues(horizontal = 16.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.cinarIsolateHorizontalScroll()
+                                        ) {
+                                            items(list.take(10).withIndex().toList(), key = { it.value.id }) { (idx, item) ->
+                                                CinarTop10PosterCard(
+                                                    rank = idx + 1,
+                                                    item = item,
+                                                    onClick = { onItemClick(item) },
+                                                    onLongClick = { onItemLongClick(item) }
+                                                )
+                                            }
                                         }
                                     }
                                 }
+                            }
+                        }
+
+                        "top10_series" -> if (activeCategory == "all" || activeCategory == "series" || activeCategory == "mystery") {
+                            val list = when (activeCategory) {
+                                "mystery" -> (state.topRatedSeries + state.trendingShows).filter { it.type == MediaType.SERIES && it.isMysteryEntry() }.distinctBy { it.id }
+                                else -> state.topRatedSeries.filter { it.type == MediaType.SERIES }
+                            }
+                            if (list.isNotEmpty()) {
+                                item(key = "sec_top10_series_$activeCategory") {
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        SectionHeader(
+                                            title = if (activeCategory == "mystery") CinarStrings.t("مسلسلات غموض لا تُفوّت", "Top Mystery Series") else CinarStrings.t("توب المسلسلات", "Top 10 Series"),
+                                            subtitle = CinarStrings.t("على مرّ السنين", "All Time")
+                                        )
+                                        LazyRow(
+                                            contentPadding = PaddingValues(horizontal = 16.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.cinarIsolateHorizontalScroll()
+                                        ) {
+                                            items(list.take(10).withIndex().toList(), key = { it.value.id }) { (idx, item) ->
+                                                CinarTop10PosterCard(
+                                                    rank = idx + 1,
+                                                    item = item,
+                                                    onClick = { onItemClick(item) },
+                                                    onLongClick = { onItemLongClick(item) }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        "classics" -> if (activeCategory != "anime") {
+                            val list = when (activeCategory) {
+                                "movies" -> state.classics.filter { it.type == MediaType.MOVIE }
+                                "series" -> state.classics.filter { it.type == MediaType.SERIES }
+                                "mystery" -> state.classics.filter { it.isMysteryEntry() }
+                                else -> state.classics
+                            }
+                            if (list.isNotEmpty()) {
+                                item(key = "sec_classics_$activeCategory") {
+                                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        SectionHeader(
+                                            title = CinarStrings.t("كلاسيكيات لا تُنسى", "Timeless Classics"),
+                                            subtitle = CinarStrings.t("من روائع السينما", "Cinema Heritage")
+                                        )
+                                        LazyRow(
+                                            contentPadding = PaddingValues(horizontal = 16.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(posterSpacing),
+                                            modifier = Modifier.cinarIsolateHorizontalScroll()
+                                        ) {
+                                            items(list, key = { it.id }) { item ->
+                                                CinarPosterCard(item = item, onClick = { onItemClick(item) }, onLongClick = { onItemLongClick(item) })
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        "people" -> if (activeCategory == "all" && state.people.isNotEmpty()) {
+                            item(key = "sec_people") {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    SectionHeader(
+                                        title = CinarStrings.t("نجوم ومخرجون", "Directors & Actors"),
+                                        subtitle = CinarStrings.t("أبرز الأسماء", "Featured Talent")
+                                    )
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.cinarIsolateHorizontalScroll()
+                                    ) {
+                                        items(state.people, key = { it.id }) { person ->
+                                            CinarPersonCard(person = person, onClick = { onPersonClick(person) })
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        "studios" -> {
+                            val studiosList = when (activeCategory) {
+                                "movies" -> state.studios.filter { it.id in setOf("warner", "a24", "netflix", "disney", "prime", "paramount", "appletv") }
+                                "series" -> state.studios.filter { !it.isAnimeStudio && it.id != "a24" }
+                                else -> state.studios
+                            }
+                            if (studiosList.isNotEmpty()) {
+                                item(key = "sec_studios_$activeCategory") {
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        SectionHeader(
+                                            title = CinarStrings.t("الشبكات والاستوديوهات العالمية", "Networks & Studios"),
+                                            subtitle = CinarStrings.t("نتفلكس، HBO، Apple TV+، Disney+ والأنمي", "Netflix, HBO, Apple TV+, Disney+ & Anime"),
+                                            actionText = CinarStrings.t("تصفّح الكل", "All Hubs"),
+                                            onActionClick = { studiosList.firstOrNull()?.let(onStudioClick) }
+                                        )
+                                        LazyRow(
+                                            contentPadding = PaddingValues(horizontal = 16.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                            modifier = Modifier.cinarIsolateHorizontalScroll()
+                                        ) {
+                                            items(studiosList, key = { it.id }) { studio ->
+                                                CinarStudioTileCard(
+                                                    studio = studio,
+                                                    onClick = { onStudioClick(studio) },
+                                                    previewPosters = state.studioPreviewPosters[studio.id].orEmpty()
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        "movies" -> if (activeCategory == "all" || activeCategory == "movies" || activeCategory == "mystery") {
+                            val list = when (activeCategory) {
+                                "mystery" -> state.popularMovies.filter { it.isMysteryEntry() }
+                                else -> state.popularMovies.filter { it.type == MediaType.MOVIE }
+                            }
+                            if (list.isNotEmpty()) {
+                                item(key = "sec_movies_$activeCategory") {
+                                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        SectionHeader(
+                                            title = if (activeCategory == "mystery") CinarStrings.t("أفلام غموض وتشويق", "Mystery Movies") else CinarStrings.t("أفلام رائجة الآن", "Popular Movies"),
+                                            actionText = CinarStrings.t("اسحب للاكتشاف", "Swipe"),
+                                            onActionClick = onOpenSwipe
+                                        )
+                                        LazyRow(
+                                            contentPadding = PaddingValues(horizontal = 16.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(posterSpacing),
+                                            modifier = Modifier.cinarIsolateHorizontalScroll()
+                                        ) {
+                                            items(list, key = { it.id }) { item ->
+                                                CinarPosterCard(item = item, onClick = { onItemClick(item) }, onLongClick = { onItemLongClick(item) }, showMatchBadge = true)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        "trending" -> if (activeCategory == "all" || activeCategory == "series" || activeCategory == "mystery") {
+                            val list = when (activeCategory) {
+                                "series" -> state.trendingShows.filter { it.type == MediaType.SERIES }
+                                "mystery" -> state.trendingShows.filter { it.isMysteryEntry() }
+                                else -> state.trendingShows
+                            }
+                            if (list.isNotEmpty()) {
+                                item(key = "sec_trending_$activeCategory") {
+                                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        SectionHeader(
+                                            title = when (activeCategory) {
+                                                "series" -> CinarStrings.t("مسلسلات رائجة حالياً", "Trending Series")
+                                                "mystery" -> CinarStrings.t("أعمال إثارة رائجة", "Trending Suspense")
+                                                else -> CinarStrings.t("الأكثر مشاهدة حالياً", "Trending Now")
+                                            },
+                                            actionText = CinarStrings.t("اكتشف المزيد", "Explore"),
+                                            onActionClick = onOpenSwipe
+                                        )
+                                        LazyRow(
+                                            contentPadding = PaddingValues(horizontal = 16.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(posterSpacing),
+                                            modifier = Modifier.cinarIsolateHorizontalScroll()
+                                        ) {
+                                            items(list, key = { it.id }) { item ->
+                                                CinarPosterCard(item = item, onClick = { onItemClick(item) }, onLongClick = { onItemLongClick(item) }, showMatchBadge = true)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        "anime" -> if (activeCategory == "all" && state.topAnime.isNotEmpty()) {
+                            item(key = "sec_anime_all") {
+                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    SectionHeader(CinarStrings.t("قمة الأنمي", "Top Anime"))
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(posterSpacing),
+                                        modifier = Modifier.cinarIsolateHorizontalScroll()
+                                    ) {
+                                        items(state.topAnime, key = { it.id }) { item ->
+                                            CinarPosterCard(item = item, onClick = { onItemClick(item) }, onLongClick = { onItemLongClick(item) }, showMatchBadge = true)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        "cinema_picks" -> {
+                            val list = when (activeCategory) {
+                                "movies" -> (state.cinemaPicks + state.topRatedMovies).filter { it.type == MediaType.MOVIE }.distinctBy { it.id }.take(10)
+                                "series" -> (state.cinemaPicks + state.topRatedSeries + state.trendingShows).filter { it.type == MediaType.SERIES }.distinctBy { it.id }.take(10)
+                                "mystery" -> allLoadedPool.filter { it.isMysteryEntry() }.sortedByDescending { it.rating }.take(10)
+                                else -> state.cinemaPicks
+                            }
+                            if (list.isNotEmpty()) {
+                                item(key = "sec_showcase_$activeCategory") {
+                                    ShowcaseCarouselSection(
+                                        title = CinarStrings.t("عروض سينار المختارة", "CINAR Showcase"),
+                                        items = list,
+                                        isArabic = isArabic,
+                                        accentPrimary = accentPrimary,
+                                        accentSecondary = accentSecondary,
+                                        onItemClick = onItemClick
+                                    )
+                                }
+                            }
+                        }
+
+                        "collections" -> {
+                            val filteredCols = when (activeCategory) {
+                                "movies" -> state.collections.mapNotNull { col ->
+                                    val m = col.items.filter { it.type == MediaType.MOVIE }
+                                    if (m.isNotEmpty()) col.copy(items = m) else null
+                                }
+                                "series" -> state.collections.mapNotNull { col ->
+                                    val s = col.items.filter { it.type == MediaType.SERIES }
+                                    if (s.isNotEmpty()) col.copy(items = s) else null
+                                }
+                                "mystery" -> state.collections.mapNotNull { col ->
+                                    val my = col.items.filter { it.isMysteryEntry() }
+                                    if (my.isNotEmpty()) col.copy(items = my) else null
+                                }
+                                else -> state.collections
+                            }
+                            if (filteredCols.isNotEmpty()) {
+                                item(key = "sec_collections_$activeCategory") {
+                                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        SectionHeader(CinarStrings.t("مجموعات مختارة لك", "Curated Collections"))
+                                        LazyRow(
+                                            contentPadding = PaddingValues(horizontal = 16.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                            modifier = Modifier.cinarIsolateHorizontalScroll()
+                                        ) {
+                                            items(filteredCols) { col ->
+                                                val accent = Color(col.accentHex)
+                                                CinarLuxuryGlassCard(
+                                                    onClick = { col.items.firstOrNull()?.let(onItemClick) },
+                                                    shape = RoundedCornerShape(24.dp),
+                                                    accentPrimary = accent,
+                                                    accentSecondary = accentPrimary,
+                                                    modifier = Modifier.width(268.dp)
+                                                ) {
+                                                    Column(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .background(Brush.linearGradient(listOf(accent.copy(alpha = 0.22f), Color.Transparent)))
+                                                            .padding(16.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        Text(CinarStrings.t(col.titleAr, col.titleEn), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                        Text(CinarStrings.t(col.subtitleAr, col.subtitleEn), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+                                                        Text(
+                                                            CinarStrings.t("${col.items.size} أعمال", "${col.items.size} titles"),
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            color = accent,
+                                                            fontWeight = FontWeight.Bold
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        "upcoming" -> {
+                            val calList = when (activeCategory) {
+                                "movies" -> state.upcomingCalendar.filter { it.mediaType == MediaType.MOVIE }
+                                "series" -> state.upcomingCalendar.filter { it.mediaType == MediaType.SERIES }
+                                else -> state.upcomingCalendar
+                            }
+                            if (calList.isNotEmpty()) {
+                                item(key = "sec_upcoming_$activeCategory") {
+                                    UpcomingCalendarSection(
+                                        title = CinarStrings.t("قريباً في السينما", "Coming Soon"),
+                                        subtitle = CinarStrings.t("تنزل قريب", "Releasing Soon"),
+                                        items = calList,
+                                        accentPrimary = accentPrimary,
+                                        accentSecondary = accentSecondary,
+                                        onOpenCalendar = onOpenCalendar
+                                    )
+                                }
+                            }
+                        }
+
+                        "genres" -> item(key = "sec_genres_$activeCategory") {
+                            val vibes = if (isArabic) {
+                                listOf("خيال علمي", "إثارة", "غموض", "دراما", "أنمي", "رعب", "كوميديا", "فانتازيا", "أكشن", "وثائقي")
+                            } else {
+                                listOf("Sci-Fi", "Thriller", "Mystery", "Drama", "Anime", "Horror", "Comedy", "Fantasy", "Action", "Documentary")
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                SectionHeader(CinarStrings.t("استكشف حسب الأجواء", "Explore by Vibe"))
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.cinarIsolateHorizontalScroll()
+                                ) {
+                                    items(vibes) { vibe ->
+                                        val interaction = remember { MutableInteractionSource() }
+                                        Surface(
+                                            onClick = { onOpenVibe(vibe) },
+                                            interactionSource = interaction,
+                                            shape = RoundedCornerShape(50),
+                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f),
+                                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+                                            modifier = Modifier
+                                                .height(48.dp)
+                                                .cinarPressScale(interaction, 0.94f)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 18.dp)) {
+                                                Text(vibe, style = MaterialTheme.typography.labelLarge, color = CinarPureWhite, fontWeight = FontWeight.SemiBold)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            }
+
+            if (showNightRoulette && allLoadedPool.isNotEmpty()) {
+                CinarNightRouletteDialog(
+                    catalogPool = allLoadedPool,
+                    onDismiss = { showNightRoulette = false },
+                    onWatchNow = onPlayNow,
+                    onOpenDetails = onItemClick,
+                    onSaveWatchlist = { picked -> onAddWatchlist(picked, LibraryStatus.WATCHLIST) }
+                )
+            }
+
+            // Pinned Translucent Status-Bar Gradient Scrim so scrolling cards never clash with system clock/icons
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                MaterialTheme.colorScheme.background.copy(alpha = 0.96f),
+                                MaterialTheme.colorScheme.background.copy(alpha = 0.78f),
+                                Color.Transparent
+                            )
+                        )
+                    )
+                    .statusBarsPadding()
+                    .height(26.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuickShortcutPill(
+    emoji: String,
+    label: String,
+    onClick: () -> Unit,
+    tag: String
+) {
+    val interaction = remember { MutableInteractionSource() }
+    Surface(
+        onClick = onClick,
+        interactionSource = interaction,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+        border = BorderStroke(0.9.dp, Color.White.copy(alpha = 0.14f)),
+        modifier = Modifier
+            .height(48.dp)
+            .cinarPressScale(interaction, 0.95f)
+            .testTag(tag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 13.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            CinarGlowEmoji(emoji = emoji, sizeSp = 14, glowSizeDp = 22.dp)
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onBackground,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+private fun MediaItem.isAnimeEntry(): Boolean {
+    if (type == MediaType.ANIME || malId != null || id.startsWith("jikan_")) return true
+    if (atmosphereTag.contains("أنمي", ignoreCase = true) || atmosphereTag.contains("anime", ignoreCase = true)) return true
+    return genres.any { it.contains("Anime", ignoreCase = true) || it.contains("أنمي", ignoreCase = true) }
+}
+
+private fun MediaItem.isMysteryEntry(): Boolean {
+    val keywords = listOf("Mystery", "Thriller", "Crime", "Suspense", "غموض", "إثارة", "تشويق", "جريمة")
+    if (keywords.any { k -> atmosphereTag.contains(k, ignoreCase = true) }) return true
+    return genres.any { g -> keywords.any { k -> g.contains(k, ignoreCase = true) } }
+}
+
+@Composable
+private fun ContinueWatchingRowSection(
+    progressList: List<WatchProgressEntity>,
+    allLoadedPool: List<MediaItem>,
+    accentPrimary: Color,
+    onPlayNow: (MediaItem) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SectionHeader(
+            title = CinarStrings.t("أكمل المشاهدة", "Continue Watching"),
+            subtitle = CinarStrings.t("من آخر نقطة توقفت عندها", "Pick up where you left off")
+        )
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.cinarIsolateHorizontalScroll()
+        ) {
+            items(progressList, key = { "cw_${it.mediaId}" }) { prog ->
+                val resolved = allLoadedPool.firstOrNull { it.id == prog.mediaId } ?: MediaItem(
+                    id = prog.mediaId,
+                    title = prog.title,
+                    posterUrl = prog.posterUrl,
+                    backdropUrl = prog.posterUrl,
+                    type = MediaType.entries.firstOrNull { it.name == prog.mediaType } ?: MediaType.MOVIE
+                )
+                val progressFraction = if (prog.durationMs > 0L) {
+                    (prog.positionMs.toFloat() / prog.durationMs.toFloat()).coerceIn(0.05f, 1f)
+                } else 0.12f
+
+                CinarLuxuryGlassCard(
+                    onClick = { onPlayNow(resolved) },
+                    shape = RoundedCornerShape(20.dp),
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f),
+                    accentPrimary = accentPrimary,
+                    modifier = Modifier.width(224.dp)
+                ) {
+                    Column {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(16f / 9.2f)
+                        ) {
+                            CinarArtworkImage(
+                                item = resolved,
+                                preferBackdrop = true,
+                                contentDescription = prog.title,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))
+                                        )
+                                    )
+                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = CinarPureWhite.copy(alpha = 0.94f),
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .size(40.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.Rounded.PlayArrow,
+                                        contentDescription = CinarStrings.t("استئناف", "Resume"),
+                                        tint = Color.Black,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                            if (prog.season > 0 && prog.episode > 0) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = Color.Black.copy(alpha = 0.72f),
+                                    border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.22f)),
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(8.dp)
+                                ) {
+                                    Text(
+                                        text = "S${prog.season} • E${prog.episode}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = CinarPureWhite,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                            // Progress Track
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .height(4.dp)
+                                    .background(Color.White.copy(alpha = 0.18f))
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(progressFraction)
+                                        .height(4.dp)
+                                        .background(Brush.horizontalGradient(listOf(accentPrimary, CinarOliveSoft)))
+                                )
+                            }
+                        }
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = prog.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = CinarPureWhite,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${formatTimeMs(prog.positionMs)} / ${formatTimeMs(prog.durationMs)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShowcaseCarouselSection(
+    title: String,
+    items: List<MediaItem>,
+    isArabic: Boolean,
+    accentPrimary: Color,
+    accentSecondary: Color,
+    onItemClick: (MediaItem) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SectionHeader(
+            title = title,
+            subtitle = CinarStrings.t("مختارات سينار الراقية", "CINAR Curated Showcase")
+        )
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.cinarIsolateHorizontalScroll()
+        ) {
+            items(items, key = { "sc_${it.id}" }) { item ->
+                CinarLuxuryGlassCard(
+                    onClick = { onItemClick(item) },
+                    shape = RoundedCornerShape(22.dp),
+                    accentPrimary = accentPrimary,
+                    accentSecondary = accentSecondary,
+                    modifier = Modifier
+                        .width(278.dp)
+                        .aspectRatio(16f / 9.4f)
+                ) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        CinarArtworkImage(
+                            item = item,
+                            preferBackdrop = true,
+                            contentDescription = item.title,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color.Transparent,
+                                            Color.Black.copy(alpha = 0.42f),
+                                            Color.Black.copy(alpha = 0.92f)
+                                        )
+                                    )
+                                )
+                        )
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            CinarRatingPill(item.rating)
+                            CinarMetaPill(item.type.label(isArabic), accent = accentSecondary)
+                        }
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = item.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Black,
+                                color = CinarPureWhite,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = listOfNotNull(
+                                    item.year.takeIf { it > 0 }?.toString(),
+                                    item.genres.firstOrNull()
+                                ).joinToString(" • "),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.78f),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UpcomingCalendarSection(
+    title: String,
+    subtitle: String,
+    items: List<CalendarItem>,
+    accentPrimary: Color,
+    accentSecondary: Color,
+    onOpenCalendar: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SectionHeader(
+            title = title,
+            subtitle = subtitle,
+            actionText = CinarStrings.t("التقويم", "Calendar"),
+            onActionClick = onOpenCalendar
+        )
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.cinarIsolateHorizontalScroll()
+        ) {
+            items(items.take(12), key = { "cal_${it.id}" }) { entry ->
+                CinarLuxuryGlassCard(
+                    onClick = onOpenCalendar,
+                    shape = RoundedCornerShape(20.dp),
+                    accentPrimary = accentPrimary,
+                    accentSecondary = accentSecondary,
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.84f),
+                    modifier = Modifier.width(244.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = 54.dp, height = 74.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.surface)
+                                .border(0.8.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(12.dp))
+                        ) {
+                            AsyncImage(
+                                model = entry.posterUrl,
+                                contentDescription = entry.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = accentPrimary.copy(alpha = 0.24f),
+                                border = BorderStroke(0.8.dp, accentSecondary.copy(alpha = 0.45f))
+                            ) {
+                                Text(
+                                    text = listOf(entry.airDate, entry.airTime).filter { it.isNotBlank() }.joinToString(" • "),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CinarPureWhite,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                            Text(
+                                text = entry.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = CinarPureWhite,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (entry.episodeLabel.isNotBlank()) {
+                                Text(
+                                    text = entry.episodeLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }

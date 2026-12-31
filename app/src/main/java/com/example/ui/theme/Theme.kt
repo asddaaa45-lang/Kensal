@@ -51,15 +51,15 @@ fun CINARTheme(
 ) {
     val accent = displaySettings.accentSwatch
     val bgTheme = displaySettings.backgroundTheme
-    val isMonochromeNoir = bgTheme == BackgroundTheme.MONOCHROME_NOIR
+    val isQuietNoir = bgTheme == BackgroundTheme.QUIET_OLIVE_NOIR || bgTheme == BackgroundTheme.MONOCHROME_NOIR
 
     val targetPrimary = when {
-        dynamicAccent != null && !isMonochromeNoir -> dynamicAccent
+        dynamicAccent != null && !isQuietNoir -> dynamicAccent
         else -> Color(accent.primaryHex)
     }
     val targetSecondary = Color(accent.secondaryHex)
-    val targetBg = if (accessibilityMode || isMonochromeNoir) Color(0xFF000000) else Color(bgTheme.bgHex)
-    val targetSurface = if (accessibilityMode) Color(0xFF09090C) else Color(bgTheme.surfaceHex)
+    val targetBg = if (accessibilityMode) Color(0xFF050605) else Color(bgTheme.bgHex)
+    val targetSurface = if (accessibilityMode) Color(0xFF0D0E0D) else Color(bgTheme.surfaceHex)
     val targetCard = Color(bgTheme.cardHex)
 
     val animDuration = if (reducedMotion) 120 else 360
@@ -69,72 +69,72 @@ fun CINARTheme(
     val surfaceColor by animateColorAsState(targetSurface, tween(animDuration), label = "theme_surface")
     val cardColor by animateColorAsState(targetCard, tween(animDuration), label = "theme_card")
 
-    val onPrimaryColor = if (primaryColor.luminance() > 0.42f) Color(0xFF050507) else CinarTextPrimary
-    val onSecondaryColor = if (secondaryColor.luminance() > 0.42f) Color(0xFF050507) else CinarTextPrimary
-    val elevatedCard = lerp(cardColor, Color.White, 0.06f)
-    val tintedCard = if (isMonochromeNoir) lerp(cardColor, Color.White, 0.11f) else lerp(cardColor, primaryColor, 0.14f)
+    val onPrimaryColor = if (primaryColor.luminance() > 0.42f) Color(0xFF080908) else CinarTextPrimary
+    val onSecondaryColor = if (secondaryColor.luminance() > 0.42f) Color(0xFF080908) else CinarTextPrimary
+    val elevatedCard = lerp(cardColor, CinarPureWhite, 0.055f)
+    val tintedCard = lerp(cardColor, secondaryColor, if (isQuietNoir) 0.10f else 0.13f)
 
     val colorScheme = if (darkTheme) {
         darkColorScheme(
             primary = primaryColor,
             onPrimary = onPrimaryColor,
-            primaryContainer = primaryColor.copy(alpha = if (isMonochromeNoir) 0.16f else 0.24f),
+            primaryContainer = primaryColor.copy(alpha = 0.14f),
             onPrimaryContainer = CinarTextPrimary,
             secondary = secondaryColor,
             onSecondary = onSecondaryColor,
-            secondaryContainer = secondaryColor.copy(alpha = 0.22f),
+            secondaryContainer = secondaryColor.copy(alpha = 0.24f),
             onSecondaryContainer = CinarPureWhite,
             tertiary = CinarRoyalYellow,
-            onTertiary = Color(0xFF08080A),
+            onTertiary = Color(0xFF0B0C0B),
             background = bgColor,
             onBackground = CinarTextPrimary,
             surface = surfaceColor,
             onSurface = CinarTextPrimary,
             surfaceVariant = cardColor,
-            onSurfaceVariant = if (accessibilityMode) Color(0xFFF0F0F4) else CinarTextSecondary,
+            onSurfaceVariant = if (accessibilityMode) Color(0xFFECEAE3) else CinarTextSecondary,
             surfaceContainerLowest = bgColor,
             surfaceContainerLow = surfaceColor,
             surfaceContainer = cardColor,
             surfaceContainerHigh = elevatedCard,
             surfaceContainerHighest = tintedCard,
-            outline = if (accessibilityMode) Color.White.copy(alpha = 0.72f)
-            else if (isMonochromeNoir) Color.White.copy(alpha = 0.24f) else primaryColor.copy(alpha = 0.36f),
-            outlineVariant = if (isMonochromeNoir) Color.White.copy(alpha = 0.11f) else primaryColor.copy(alpha = 0.14f),
-            error = CinarCrimson,
-            onError = Color.White
+            outline = if (accessibilityMode) CinarPureWhite.copy(alpha = 0.68f)
+            else CinarPureWhite.copy(alpha = 0.18f),
+            outlineVariant = CinarPureWhite.copy(alpha = 0.09f),
+            error = CinarDanger,
+            onError = CinarPureWhite
         )
     } else {
-        val lightPrimary = if (isMonochromeNoir) Color(0xFF08080A) else lerp(primaryColor, Color(0xFF181820), 0.50f)
+        val lightPrimary = Color(0xFF1A1C18)
         val lightSecondary = CinarCrimson
         lightColorScheme(
             primary = lightPrimary,
-            onPrimary = Color.White,
-            primaryContainer = lightPrimary.copy(alpha = 0.12f),
-            onPrimaryContainer = Color(0xFF08080A),
+            onPrimary = CinarLightBgPrimary,
+            primaryContainer = lightPrimary.copy(alpha = 0.10f),
+            onPrimaryContainer = CinarLightTextPrimary,
             secondary = lightSecondary,
-            onSecondary = Color.White,
+            onSecondary = CinarLightBgPrimary,
             secondaryContainer = lightSecondary.copy(alpha = 0.14f),
             onSecondaryContainer = CinarLightTextPrimary,
-            tertiary = Color(0xFFD9A600),
+            tertiary = CinarBronzeGold,
             background = CinarLightBgPrimary,
             onBackground = CinarLightTextPrimary,
             surface = CinarLightBgSecondary,
             onSurface = CinarLightTextPrimary,
             surfaceVariant = CinarLightCard,
             onSurfaceVariant = CinarLightTextSecondary,
-            surfaceContainerLowest = Color.White,
+            surfaceContainerLowest = Color(0xFFFAF9F5),
             surfaceContainerLow = CinarLightBgSecondary,
             surfaceContainer = CinarLightCard,
-            surfaceContainerHigh = Color(0xFFE6E6EC),
-            surfaceContainerHighest = Color(0xFFDCDCE4),
-            outline = Color(0x40000000),
+            surfaceContainerHigh = Color(0xFFDBD8CE),
+            surfaceContainerHighest = Color(0xFFD2CFC4),
+            outline = Color(0x36121311),
             outlineVariant = CinarLightBorder,
-            error = CinarCrimson,
+            error = CinarDanger,
             onError = Color.White
         )
     }
 
-    val scaleFactor = if (accessibilityMode) 1.12f else 1.0f
+    val scaleFactor = (if (accessibilityMode) 1.12f else 1.0f) * displaySettings.fontScale.coerceIn(0.85f, 1.25f)
 
     CompositionLocalProvider(
         LocalCinarReducedMotion provides reducedMotion,
@@ -153,7 +153,8 @@ fun CINARTheme(
             typography = cinarTypography(
                 scaleFactor = scaleFactor,
                 fontChoice = displaySettings.fontChoice,
-                customFontPath = displaySettings.customFontPath
+                customFontPath = displaySettings.customFontPath,
+                fontWeightBias = displaySettings.fontWeightBias
             ),
             shapes = CinarShapes,
             content = content

@@ -9,6 +9,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -47,9 +49,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -66,10 +70,12 @@ import com.example.ui.components.CinarLuxuryGlassCard
 import com.example.ui.components.CinarMetaPill
 import com.example.ui.components.GlassCircleIconButton
 import com.example.ui.components.cinarPressScale
-import com.example.ui.theme.CinarBrightGold
 import com.example.ui.theme.CinarChampagneGold
-import com.example.ui.theme.CinarGold
+import com.example.ui.theme.CinarOliveDeep
+import com.example.ui.theme.CinarOliveSoft
+import com.example.ui.theme.CinarPureWhite
 import com.example.ui.theme.CinarSuccess
+import com.example.ui.theme.CinarWarmStone
 import com.example.ui.theme.LocalCinarAccentPrimary
 import com.example.ui.theme.LocalCinarAccentSecondary
 import com.example.ui.theme.resolveSubtitleFontFamily
@@ -138,19 +144,24 @@ fun CinarSubtitleStudioScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    GlassCircleIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onBack)
+                    GlassCircleIconButton(Icons.AutoMirrored.Rounded.ArrowBack, CinarStrings.t("رجوع", "Back"), onBack)
                     Column {
-                        Text("CINAR Subtitle Studio", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black)
+                        Text(
+                            CinarStrings.t("استوديو الترجمة سينار", "CINAR Subtitle Studio"),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Black,
+                            color = CinarPureWhite
+                        )
                         Text(
                             CinarStrings.t("SRT / VTT / ASS / SSA • مزامنة ذكية دون تعويض مزدوج", "Independent engine • Single-stage timing sync"),
                             style = MaterialTheme.typography.labelSmall,
-                            color = CinarChampagneGold
+                            color = CinarWarmStone
                         )
                     }
                 }
             }
 
-            // Live Preview Box (with Arabic RTL punctuation fixer + SDH stripper)
+            // Live Cinema Frame Preview (Primary + Dual Secondary Subtitle)
             item {
                 val sampleRaw = activeTrack?.cues?.firstOrNull()?.text
                     ?: CinarStrings.t("[موسيقى] هل أنت مستعد لهذه الليلة؟", "Live CINAR Subtitle Preview.")
@@ -159,36 +170,152 @@ fun CinarSubtitleStudioScreen(
                     fixArabicPunctuation = settings.fixArabicPunctuation,
                     stripSoundDescriptions = settings.stripSoundDescriptions
                 )
+                val secondaryPreview = CinarStrings.t(
+                    "Ready for tonight's premiere?",
+                    "هل أنت مستعد لعرض الليلة؟"
+                )
                 val subFont = resolveSubtitleFontFamily(settings.fontPreset)
                 CinarLuxuryGlassCard(
-                    shape = RoundedCornerShape(22.dp),
-                    accentPrimary = accentPrimary,
-                    accentSecondary = accentSecondary,
-                    containerColor = MaterialTheme.colorScheme.background.copy(alpha = 0.88f),
-                    modifier = Modifier.fillMaxWidth().height(144.dp).padding(horizontal = 16.dp)
+                    shape = RoundedCornerShape(24.dp),
+                    accentPrimary = CinarOliveSoft,
+                    accentSecondary = CinarWarmStone,
+                    containerColor = Color(0xFF070907),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(176.dp)
+                        .padding(horizontal = 16.dp)
+                        .testTag("subtitle_live_preview")
                 ) {
                     Box(
-                        contentAlignment = Alignment.BottomCenter,
-                        modifier = Modifier.fillMaxSize().padding(
-                            bottom = 18.dp,
-                            start = if (settings.safeAreaEnabled) 22.dp else 8.dp,
-                            end = if (settings.safeAreaEnabled) 22.dp else 8.dp
-                        )
-                    ) {
-                        Surface(
-                            color = Color.Black.copy(alpha = settings.backgroundColorAlpha),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Text(
-                                text = formattedPreview,
-                                color = Color(settings.textColorHex),
-                                fontFamily = subFont,
-                                fontSize = settings.fontSizeSp.sp,
-                                lineHeight = (settings.fontSizeSp * settings.lineSpacingMultiplier).sp,
-                                textAlign = TextAlign.Center,
-                                fontWeight = if (settings.boldWeight) FontWeight.ExtraBold else FontWeight.Medium,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        CinarOliveDeep.copy(alpha = 0.48f),
+                                        Color(0xFF090B09),
+                                        Color(0xFF040504)
+                                    )
+                                )
                             )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CinarMetaPill(
+                                CinarStrings.t("معاينة حية 16:9", "LIVE 16:9"),
+                                accent = CinarChampagneGold
+                            )
+                            CinarMetaPill(
+                                settings.fontPreset,
+                                accent = CinarOliveSoft
+                            )
+                        }
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .padding(
+                                    bottom = 18.dp,
+                                    start = if (settings.safeAreaEnabled) 22.dp else 8.dp,
+                                    end = if (settings.safeAreaEnabled) 22.dp else 8.dp
+                                )
+                        ) {
+                            if (settings.dualSubEnabled) {
+                                Surface(
+                                    color = Color.Black.copy(alpha = (settings.backgroundColorAlpha * 0.78f).coerceIn(0f, 0.9f)),
+                                    shape = RoundedCornerShape(9.dp),
+                                    border = BorderStroke(0.6.dp, CinarWarmStone.copy(alpha = 0.28f))
+                                ) {
+                                    Text(
+                                        text = secondaryPreview,
+                                        color = CinarChampagneGold,
+                                        fontFamily = subFont,
+                                        fontSize = (settings.fontSizeSp * 0.76f).coerceIn(10f, 20f).sp,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                            Surface(
+                                color = Color.Black.copy(alpha = settings.backgroundColorAlpha),
+                                shape = RoundedCornerShape(10.dp),
+                                border = if (settings.outlineStrength > 0.2f) {
+                                    BorderStroke(0.8.dp, Color.White.copy(alpha = settings.outlineStrength * 0.35f))
+                                } else null
+                            ) {
+                                Text(
+                                    text = formattedPreview,
+                                    color = Color(settings.textColorHex),
+                                    fontFamily = subFont,
+                                    fontSize = settings.fontSizeSp.sp,
+                                    lineHeight = (settings.fontSizeSp * settings.lineSpacingMultiplier).sp,
+                                    textAlign = TextAlign.Center,
+                                    fontWeight = if (settings.boldWeight) FontWeight.ExtraBold else FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // One-Tap Cinema Subtitle Presets
+            item {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = CinarStrings.t("قوالب سينما جاهزة", "One-Tap Cinema Presets"),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = CinarChampagneGold
+                    )
+                    val presetOptions = listOf(
+                        Triple("calm", CinarStrings.t("سينما هادئة", "Quiet Cinema"), { s: SubtitleStyleSettings ->
+                            s.copy(fontPreset = "ElMessiri", fontSizeSp = 19f, backgroundColorAlpha = 0.45f, textColorHex = 0xFFECEAE3, boldWeight = false, dualSubEnabled = false, outlineStrength = 0.45f, safeAreaEnabled = true)
+                        }),
+                        Triple("night", CinarStrings.t("تباين ليلي", "Night Contrast"), { s: SubtitleStyleSettings ->
+                            s.copy(fontPreset = "Cairo", fontSizeSp = 21f, backgroundColorAlpha = 0.80f, textColorHex = 0xFFFFFFFF, boldWeight = true, dualSubEnabled = false, outlineStrength = 0.70f, safeAreaEnabled = true)
+                        }),
+                        Triple("classic", CinarStrings.t("عربي كلاسيكي", "Classic Arabic"), { s: SubtitleStyleSettings ->
+                            s.copy(fontPreset = "Amiri", fontSizeSp = 22f, backgroundColorAlpha = 0.35f, textColorHex = 0xFFF3CA52, boldWeight = false, dualSubEnabled = false, outlineStrength = 0.55f, fixArabicPunctuation = true)
+                        }),
+                        Triple("dual", CinarStrings.t("مزدوجة دراسية", "Dual Study"), { s: SubtitleStyleSettings ->
+                            s.copy(fontPreset = "Tajawal", fontSizeSp = 18f, backgroundColorAlpha = 0.62f, textColorHex = 0xFFECEAE3, boldWeight = true, dualSubEnabled = true, outlineStrength = 0.40f, safeAreaEnabled = true)
+                        })
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(presetOptions, key = { it.first }) { (id, label, transform) ->
+                            val inter = remember { MutableInteractionSource() }
+                            Surface(
+                                onClick = { onUpdateSettings(transform) },
+                                interactionSource = inter,
+                                shape = RoundedCornerShape(50),
+                                color = CinarOliveDeep.copy(alpha = 0.62f),
+                                border = BorderStroke(0.9.dp, CinarOliveSoft.copy(alpha = 0.48f)),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .cinarPressScale(inter, 0.94f)
+                                    .testTag("subtitle_preset_$id")
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
+                                    Text(
+                                        text = label,
+                                        color = CinarPureWhite,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -216,21 +343,28 @@ fun CinarSubtitleStudioScreen(
                                 .height(50.dp)
                                 .cinarPressScale(aiInteraction, 0.95f)
                         ) {
-                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = CinarBrightGold)
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = CinarPureWhite)
                             Spacer(Modifier.width(4.dp))
-                            Text("AI Fix", color = CinarChampagneGold)
+                            Text(CinarStrings.t("إصلاح ذكي", "AI Fix"), color = CinarPureWhite)
                         }
                     }
                     report?.let { r ->
-                        CinarLuxuryGlassCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                        CinarLuxuryGlassCard(shape = RoundedCornerShape(18.dp), accentPrimary = CinarOliveSoft, accentSecondary = CinarWarmStone, modifier = Modifier.fillMaxWidth()) {
                             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    CinarMetaPill("Format: ${r.formatDetected}", accent = accentPrimary)
-                                    CinarMetaPill("Lang: ${r.languageDetected}", accent = CinarGold)
-                                    CinarMetaPill("Quality: ${r.qualityScore}%", accent = CinarSuccess)
+                                    CinarMetaPill(CinarStrings.t("الصيغة: ${r.formatDetected}", "Format: ${r.formatDetected}"), accent = CinarOliveSoft)
+                                    CinarMetaPill(CinarStrings.t("اللغة: ${r.languageDetected}", "Lang: ${r.languageDetected}"), accent = CinarWarmStone)
+                                    CinarMetaPill(CinarStrings.t("الجودة: ${r.qualityScore}%", "Quality: ${r.qualityScore}%"), accent = CinarSuccess)
                                 }
                                 Text(r.summary, style = MaterialTheme.typography.bodyMedium)
-                                Text("Fingerprint: ${activeTrack?.fingerprint ?: "builtin"}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    CinarStrings.t(
+                                        "البصمة: ${activeTrack?.fingerprint ?: "مدمج"}",
+                                        "Fingerprint: ${activeTrack?.fingerprint ?: "builtin"}"
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                     }
@@ -259,9 +393,10 @@ fun CinarSubtitleStudioScreen(
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf(
-                                0xFFFFFFFF to CinarStrings.t("أبيض", "Ivory"),
+                                0xFFECEAE3 to CinarStrings.t("عاجي دافئ", "Warm Ivory"),
+                                0xFFFFFFFF to CinarStrings.t("أبيض نقي", "Pure White"),
                                 0xFFF3CA52 to CinarStrings.t("ذهبي", "Royal Gold"),
-                                0xFFE6A998 to CinarStrings.t("روز غولد", "Rose Gold")
+                                0xFFDAD6CC to CinarStrings.t("حجر ناعم", "Stone")
                             ).forEach { (hex, name) ->
                                 val chosen = settings.textColorHex == hex
                                 val interaction = remember { MutableInteractionSource() }
@@ -270,24 +405,30 @@ fun CinarSubtitleStudioScreen(
                                     interactionSource = interaction,
                                     shape = RoundedCornerShape(50),
                                     color = Color(hex),
-                                    border = if (chosen) BorderStroke(2.dp, accentSecondary) else null,
+                                    border = if (chosen) BorderStroke(2.2.dp, CinarOliveSoft) else BorderStroke(0.6.dp, Color.White.copy(alpha = 0.25f)),
                                     modifier = Modifier
                                         .height(48.dp)
                                         .weight(1f)
                                         .cinarPressScale(interaction, 0.94f)
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text(name, color = Color(0xFF140B02), fontWeight = FontWeight.ExtraBold, fontSize = 11.sp)
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
+                                        Text(name, color = Color(0xFF0A0B0A), fontWeight = FontWeight.ExtraBold, fontSize = 10.sp, maxLines = 1)
                                     }
                                 }
                             }
                         }
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("Offset: ${settings.offsetMs}ms", fontWeight = FontWeight.SemiBold, color = CinarChampagneGold)
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                OutlinedButton(onClick = { onOffsetChange(-500L, false) }, modifier = Modifier.height(48.dp)) { Text("-0.5s") }
-                                OutlinedButton(onClick = { onOffsetChange(0L, true) }, modifier = Modifier.height(48.dp)) { Text("0") }
-                                OutlinedButton(onClick = { onOffsetChange(500L, false) }, modifier = Modifier.height(48.dp)) { Text("+0.5s") }
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                CinarStrings.t("إزاحة التوقيت: ${settings.offsetMs}ms", "Timing Offset: ${settings.offsetMs}ms"),
+                                fontWeight = FontWeight.SemiBold,
+                                color = CinarChampagneGold
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                item { OutlinedButton(onClick = { onOffsetChange(-1000L, false) }, modifier = Modifier.height(48.dp)) { Text("-1s", color = CinarPureWhite) } }
+                                item { OutlinedButton(onClick = { onOffsetChange(-500L, false) }, modifier = Modifier.height(48.dp)) { Text("-0.5s", color = CinarPureWhite) } }
+                                item { OutlinedButton(onClick = { onOffsetChange(0L, true) }, modifier = Modifier.height(48.dp)) { Text(CinarStrings.t("تصفير", "0"), color = CinarChampagneGold) } }
+                                item { OutlinedButton(onClick = { onOffsetChange(500L, false) }, modifier = Modifier.height(48.dp)) { Text("+0.5s", color = CinarPureWhite) } }
+                                item { OutlinedButton(onClick = { onOffsetChange(1000L, false) }, modifier = Modifier.height(48.dp)) { Text("+1s", color = CinarPureWhite) } }
                             }
                         }
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -299,37 +440,43 @@ fun CinarSubtitleStudioScreen(
                             Switch(checked = settings.dualSubEnabled, onCheckedChange = { v -> onUpdateSettings { it.copy(dualSubEnabled = v) } })
                         }
                         Text(CinarStrings.t("خط الترجمة العربي", "Arabic Subtitle Font"), style = MaterialTheme.typography.labelLarge)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                            listOf("Cairo", "Tajawal", "IBMPlex", "Almarai", "Amiri").forEach { preset ->
+                        val fontPresets = listOf(
+                            "Alexandria" to CinarStrings.t("ألكسندريا", "Alexandria"),
+                            "ElMessiri" to CinarStrings.t("المسيري", "El Messiri"),
+                            "IBMPlex" to CinarStrings.t("آي بي إم", "IBM Plex"),
+                            "Cairo" to CinarStrings.t("كايرو", "Cairo"),
+                            "Tajawal" to CinarStrings.t("تجوال", "Tajawal"),
+                            "Almarai" to CinarStrings.t("المراعي", "Almarai"),
+                            "Amiri" to CinarStrings.t("أميري", "Amiri")
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            items(fontPresets, key = { it.first }) { (preset, label) ->
                                 val selected = settings.fontPreset.equals(preset, true)
                                 val fontInteraction = remember { MutableInteractionSource() }
                                 val bg by animateColorAsState(
-                                    if (selected) accentPrimary else Color.White.copy(alpha = 0.06f),
+                                    if (selected) CinarOliveDeep else Color.White.copy(alpha = 0.06f),
                                     tween(220),
                                     label = "sub_font_bg"
                                 )
-                                val textCol = if (selected) {
-                                    if (accentPrimary.luminance() > 0.48f) Color(0xFF140B02) else Color.White
-                                } else {
-                                    Color.White
-                                }
                                 Surface(
                                     onClick = { onUpdateSettings { it.copy(fontPreset = preset) } },
                                     interactionSource = fontInteraction,
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(50),
                                     color = bg,
-                                    border = BorderStroke(1.dp, if (selected) CinarChampagneGold.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.08f)),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (selected) CinarOliveSoft else Color.White.copy(alpha = 0.14f)
+                                    ),
                                     modifier = Modifier
                                         .height(48.dp)
-                                        .weight(1f)
                                         .cinarPressScale(fontInteraction, 0.94f)
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
                                         Text(
-                                            preset.take(6),
-                                            color = textCol,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 10.sp,
+                                            label,
+                                            color = if (selected) CinarPureWhite else CinarWarmStone,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            fontSize = 11.5.sp,
                                             maxLines = 1
                                         )
                                     }
@@ -377,8 +524,12 @@ fun CinarSubtitleStudioScreen(
                 Column(modifier = Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(CinarStrings.t("محول الصيغ والحفظ (SRT ↔ VTT)", "Convert, Save & Share"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        OutlinedButton(onClick = { convertedPreview = onConvertFormat("SRT") }, modifier = Modifier.weight(1f).height(48.dp)) { Text("Preview SRT") }
-                        OutlinedButton(onClick = { convertedPreview = onConvertFormat("VTT") }, modifier = Modifier.weight(1f).height(48.dp)) { Text("Preview VTT") }
+                        OutlinedButton(onClick = { convertedPreview = onConvertFormat("SRT") }, modifier = Modifier.weight(1f).height(48.dp)) {
+                            Text(CinarStrings.t("معاينة SRT", "Preview SRT"))
+                        }
+                        OutlinedButton(onClick = { convertedPreview = onConvertFormat("VTT") }, modifier = Modifier.weight(1f).height(48.dp)) {
+                            Text(CinarStrings.t("معاينة VTT", "Preview VTT"))
+                        }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         CinarGradientButton(
@@ -394,6 +545,7 @@ fun CinarSubtitleStudioScreen(
                             },
                             modifier = Modifier.weight(1f)
                         )
+                        val shareChooserTitle = CinarStrings.t("مشاركة ملف الترجمة", "Share Subtitles")
                         OutlinedButton(
                             onClick = {
                                 val data = convertedPreview.ifBlank { onConvertFormat("SRT") }
@@ -402,7 +554,7 @@ fun CinarSubtitleStudioScreen(
                                         type = "text/plain"
                                         putExtra(Intent.EXTRA_TEXT, data)
                                     }
-                                    context.startActivity(Intent.createChooser(send, "Share Subtitles"))
+                                    context.startActivity(Intent.createChooser(send, shareChooserTitle))
                                 }
                             },
                             shape = RoundedCornerShape(50),

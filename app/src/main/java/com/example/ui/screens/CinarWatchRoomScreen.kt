@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -59,7 +60,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -78,10 +81,13 @@ import com.example.ui.components.CinarLuxuryGlassCard
 import com.example.ui.components.CinarMetaPill
 import com.example.ui.components.GlassCircleIconButton
 import com.example.ui.components.cinarPressScale
-import com.example.ui.theme.CinarBrightGold
 import com.example.ui.theme.CinarChampagneGold
 import com.example.ui.theme.CinarDanger
+import com.example.ui.theme.CinarOliveDeep
+import com.example.ui.theme.CinarOliveSoft
+import com.example.ui.theme.CinarPureWhite
 import com.example.ui.theme.CinarSuccess
+import com.example.ui.theme.CinarWarmStone
 import com.example.ui.theme.LocalCinarAccentPrimary
 import com.example.ui.theme.LocalCinarAccentSecondary
 import kotlinx.coroutines.delay
@@ -109,8 +115,10 @@ fun CinarWatchRoomScreen(
     }
 
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val isHost = room != null && currentUserId != null && room.hostId == currentUserId
     val isActive = room?.status == "active"
+    val quickReactions = remember { listOf("🔥", "👏", "😂", "😮", "❤️", "🎬") }
 
     var chatInput by remember { mutableStateOf("") }
     var localPosMs by remember { mutableLongStateOf(0L) }
@@ -184,7 +192,7 @@ fun CinarWatchRoomScreen(
             ) {
                 GlassCircleIconButton(
                     icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Back",
+                    contentDescription = CinarStrings.t("رجوع", "Back"),
                     onClick = onBack,
                     modifier = Modifier.testTag("watch_room_back_button")
                 )
@@ -220,28 +228,54 @@ fun CinarWatchRoomScreen(
                         )
                     }
                 }
+                val shareRoomText = CinarStrings.t(
+                    "انضم لغرفة المشاهدة في سينار! رمز الغرفة: $roomId",
+                    "Join my CINAR Watch Party! Room code: $roomId"
+                )
+                val shareChooserTitle = CinarStrings.t("مشاركة غرفة المشاهدة", "Share Watch Party")
                 GlassCircleIconButton(
                     icon = Icons.Rounded.Share,
-                    contentDescription = "Share room code",
+                    contentDescription = CinarStrings.t("مشاركة رمز الغرفة", "Share room code"),
                     onClick = {
                         val send = Intent(Intent.ACTION_SEND).apply {
                             type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, "Join my CINAR Watch Party! Room code: $roomId")
+                            putExtra(Intent.EXTRA_TEXT, shareRoomText)
                         }
-                        context.startActivity(Intent.createChooser(send, "Share Watch Party"))
+                        context.startActivity(Intent.createChooser(send, shareChooserTitle))
                     },
                     modifier = Modifier.testTag("watch_room_share_button")
                 )
             }
 
-            // Video Player Surface with jewel rim
+            if (room == null) {
+                CinarLuxuryGlassCard(
+                    shape = RoundedCornerShape(16.dp),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    accentPrimary = accentPrimary,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = CinarStrings.t(
+                            "في انتظار بيانات الغرفة — تتطلب المزامنة السحابية الحية تفعيل السحابة وتسجيل الدخول.",
+                            "Waiting for room state — live Watch Party sync requires cloud sync & sign-in."
+                        ),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                    )
+                }
+            }
+
+            // Video Player Surface with quiet-luxury olive rim
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
                     .aspectRatio(16f / 9f)
                     .clip(RoundedCornerShape(22.dp))
-                    .border(1.2.dp, Brush.linearGradient(listOf(accentPrimary.copy(alpha = 0.55f), accentSecondary.copy(alpha = 0.35f))), RoundedCornerShape(22.dp))
+                    .border(1.2.dp, Brush.linearGradient(listOf(CinarOliveSoft.copy(alpha = 0.65f), CinarWarmStone.copy(alpha = 0.35f))), RoundedCornerShape(22.dp))
                     .background(Color.Black)
             ) {
                 AndroidView(
@@ -260,8 +294,8 @@ fun CinarWatchRoomScreen(
                 )
                 Surface(
                     shape = RoundedCornerShape(50),
-                    color = Color.Black.copy(alpha = 0.68f),
-                    border = BorderStroke(1.dp, accentPrimary.copy(alpha = 0.45f)),
+                    color = Color(0xC8090B09),
+                    border = BorderStroke(1.dp, CinarOliveSoft.copy(alpha = 0.50f)),
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(10.dp)
@@ -274,12 +308,12 @@ fun CinarWatchRoomScreen(
                         Icon(
                             Icons.Rounded.Sync,
                             contentDescription = null,
-                            tint = CinarBrightGold,
+                            tint = CinarOliveSoft,
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
                             text = if (isHost) CinarStrings.t("مضيف", "HOST") else CinarStrings.t("متزامن", "SYNCED"),
-                            color = Color.White,
+                            color = CinarPureWhite,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -302,7 +336,7 @@ fun CinarWatchRoomScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = room?.mediaTitle ?: "CINAR Stream",
+                                text = room?.mediaTitle ?: CinarStrings.t("بث سينار", "CINAR Stream"),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
@@ -327,27 +361,31 @@ fun CinarWatchRoomScreen(
                                     modifier = Modifier
                                         .cinarPressScale(playInteraction, 0.90f)
                                         .clip(CircleShape)
-                                        .background(Brush.linearGradient(listOf(accentPrimary, accentSecondary)))
+                                        .background(Brush.linearGradient(listOf(CinarOliveSoft, CinarOliveDeep)))
                                         .testTag("watch_room_play_pause_button")
                                 ) {
                                     Icon(
                                         imageVector = if (room?.playbackActive == true) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                        contentDescription = "Play/Pause",
-                                        tint = gradientTextCol
+                                        contentDescription = CinarStrings.t("تشغيل أو إيقاف مؤقت", "Play or Pause"),
+                                        tint = CinarPureWhite
                                     )
                                 }
                                 IconButton(
                                     onClick = onEndRoom,
                                     modifier = Modifier.testTag("watch_room_end_button")
                                 ) {
-                                    Icon(Icons.Rounded.StopCircle, contentDescription = "End Room", tint = CinarDanger)
+                                    Icon(
+                                        Icons.Rounded.StopCircle,
+                                        contentDescription = CinarStrings.t("إنهاء الغرفة", "End Room"),
+                                        tint = CinarDanger
+                                    )
                                 }
                             }
                         } else {
                             CinarMetaPill(
                                 if (room?.playbackActive == true) CinarStrings.t("يعمل الآن", "Playing")
                                 else CinarStrings.t("متوقف مؤقتاً", "Paused"),
-                                accent = accentPrimary
+                                accent = CinarOliveSoft
                             )
                         }
                     }
@@ -368,8 +406,9 @@ fun CinarWatchRoomScreen(
                         },
                         enabled = isHost && isActive,
                         colors = SliderDefaults.colors(
-                            thumbColor = CinarBrightGold,
-                            activeTrackColor = accentSecondary
+                            thumbColor = CinarPureWhite,
+                            activeTrackColor = CinarOliveSoft,
+                            inactiveTrackColor = CinarWarmStone.copy(alpha = 0.22f)
                         )
                     )
                 }
@@ -423,16 +462,21 @@ fun CinarWatchRoomScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start
                         ) {
+                            val bubbleShape = if (isMine) {
+                                RoundedCornerShape(topStart = 18.dp, topEnd = 6.dp, bottomStart = 18.dp, bottomEnd = 18.dp)
+                            } else {
+                                RoundedCornerShape(topStart = 6.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 18.dp)
+                            }
                             Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = if (isMine) accentSecondary.copy(alpha = 0.28f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-                                border = BorderStroke(1.dp, if (isMine) accentPrimary.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.08f))
+                                shape = bubbleShape,
+                                color = if (isMine) accentPrimary.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceContainer,
+                                border = BorderStroke(1.dp, if (isMine) accentPrimary.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                             ) {
-                                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                Column(modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp)) {
                                     Text(
                                         text = msg.senderName,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = CinarChampagneGold,
+                                        color = if (isMine) accentPrimary else accentSecondary,
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
@@ -441,6 +485,37 @@ fun CinarWatchRoomScreen(
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Quick Cinema Reaction Bar
+            if (isActive) {
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(quickReactions) { emoji ->
+                        val reactInteraction = remember { MutableInteractionSource() }
+                        Surface(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSendMessage(emoji)
+                            },
+                            interactionSource = reactInteraction,
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .cinarPressScale(reactInteraction, 0.88f)
+                                .testTag("watch_room_reaction_$emoji")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(text = emoji, fontSize = 18.sp)
                             }
                         }
                     }
@@ -461,7 +536,9 @@ fun CinarWatchRoomScreen(
                     placeholder = { Text(CinarStrings.t("اكتب رسالة...", "Write a message...")) },
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = accentPrimary,
-                        unfocusedBorderColor = accentPrimary.copy(alpha = 0.22f)
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface
                     ),
                     singleLine = true,
                     shape = RoundedCornerShape(50),
@@ -470,26 +547,36 @@ fun CinarWatchRoomScreen(
                         .testTag("watch_room_chat_input")
                 )
                 val sendInteraction = remember { MutableInteractionSource() }
+                val canSend = isActive && chatInput.isNotBlank()
                 Button(
                     onClick = {
                         val trimmed = chatInput.trim()
                         if (trimmed.isNotBlank()) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onSendMessage(trimmed)
                             chatInput = ""
                         }
                     },
                     interactionSource = sendInteraction,
-                    enabled = isActive && chatInput.isNotBlank(),
+                    enabled = canSend,
                     shape = CircleShape,
                     contentPadding = PaddingValues(0.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = accentPrimary),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CinarOliveSoft,
+                        contentColor = CinarPureWhite,
+                        disabledContainerColor = Color(0xFF1A1D19),
+                        disabledContentColor = CinarWarmStone.copy(alpha = 0.45f)
+                    ),
                     modifier = Modifier
                         .size(48.dp)
                         .cinarPressScale(sendInteraction, 0.90f)
                         .testTag("watch_room_send_button")
                 ) {
-                    val sendTint = if (accentPrimary.luminance() > 0.48f) Color(0xFF140B02) else Color.White
-                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send message", tint = sendTint)
+                    Icon(
+                        Icons.AutoMirrored.Rounded.Send,
+                        contentDescription = CinarStrings.t("إرسال الرسالة", "Send message"),
+                        tint = if (canSend) CinarPureWhite else CinarWarmStone.copy(alpha = 0.45f)
+                    )
                 }
             }
         }

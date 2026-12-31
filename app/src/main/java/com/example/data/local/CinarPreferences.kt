@@ -69,7 +69,13 @@ class CinarPreferences(private val context: Context) {
         val BG_THEME = stringPreferencesKey("display_bg_theme")
         val ACCENT_SWATCH = stringPreferencesKey("display_accent_swatch")
         val FONT_CHOICE = stringPreferencesKey("display_font_choice")
+        val FONT_MIGRATION_V2 = booleanPreferencesKey("display_font_migrated_alexandria_v2")
+        val FONT_MIGRATION_V3 = booleanPreferencesKey("display_font_migrated_playfair_v3")
+        val FONT_MIGRATION_V4 = booleanPreferencesKey("display_font_migrated_modern_v4")
+        val THEME_MIGRATION_V3 = booleanPreferencesKey("display_theme_migrated_olive_v3")
         val CUSTOM_FONT_PATH = stringPreferencesKey("display_custom_font_path")
+        val FONT_SCALE = floatPreferencesKey("display_font_scale")
+        val FONT_WEIGHT_BIAS = intPreferencesKey("display_font_weight_bias")
         val SHOW_TITLE_LOGO = booleanPreferencesKey("display_show_title_logo")
         val HIDE_SYNOPSIS_SPOILER = booleanPreferencesKey("display_hide_synopsis_spoiler")
         val HERO_ROTATE_SEC = intPreferencesKey("display_hero_rotate_sec")
@@ -90,6 +96,15 @@ class CinarPreferences(private val context: Context) {
         val POSTER_SHOW_RATINGS = booleanPreferencesKey("poster_show_ratings")
         val POSTER_MULTI_RATINGS = booleanPreferencesKey("poster_multi_ratings")
         val POSTER_DYNAMIC_TINT = booleanPreferencesKey("poster_dynamic_tint")
+        val POSTER_RATING_PLACEMENT = stringPreferencesKey("poster_rating_placement")
+        val POSTER_R_IMDB = booleanPreferencesKey("poster_r_imdb")
+        val POSTER_R_LB = booleanPreferencesKey("poster_r_lb")
+        val POSTER_R_RT_CRITICS = booleanPreferencesKey("poster_r_rt_critics")
+        val POSTER_R_RT_AUD = booleanPreferencesKey("poster_r_rt_aud")
+        val POSTER_R_MC = booleanPreferencesKey("poster_r_mc")
+        val POSTER_R_TRAKT = booleanPreferencesKey("poster_r_trakt")
+        val POSTER_R_TMDB = booleanPreferencesKey("poster_r_tmdb")
+        val POSTER_R_MAL = booleanPreferencesKey("poster_r_mal")
 
         // Player
         val DEFAULT_QUALITY = stringPreferencesKey("default_quality")
@@ -163,9 +178,23 @@ class CinarPreferences(private val context: Context) {
             (parsed + defaultHomeOrder.filterNot { it in parsed })
         }
 
-        val bgTheme = BackgroundTheme.entries.firstOrNull { it.name == prefs[Keys.BG_THEME] } ?: BackgroundTheme.MONOCHROME_NOIR
-        val accent = AccentSwatch.entries.firstOrNull { it.name == prefs[Keys.ACCENT_SWATCH] } ?: AccentSwatch.NOIR_CRIMSON_GOLD
-        val font = ArabicFontChoice.entries.firstOrNull { it.name == prefs[Keys.FONT_CHOICE] } ?: ArabicFontChoice.CAIRO
+        val migratedThemeV3 = prefs[Keys.THEME_MIGRATION_V3] ?: false
+        val bgTheme = if (!migratedThemeV3) {
+            BackgroundTheme.QUIET_OLIVE_NOIR
+        } else {
+            BackgroundTheme.entries.firstOrNull { it.name == prefs[Keys.BG_THEME] } ?: BackgroundTheme.QUIET_OLIVE_NOIR
+        }
+        val accent = if (!migratedThemeV3) {
+            AccentSwatch.OBSIDIAN_OLIVE_STONE
+        } else {
+            AccentSwatch.entries.firstOrNull { it.name == prefs[Keys.ACCENT_SWATCH] } ?: AccentSwatch.OBSIDIAN_OLIVE_STONE
+        }
+        val migratedFontV4 = prefs[Keys.FONT_MIGRATION_V4] ?: false
+        val font = if (!migratedFontV4) {
+            ArabicFontChoice.EDITORIAL_PLAYFAIR
+        } else {
+            ArabicFontChoice.entries.firstOrNull { it.name == prefs[Keys.FONT_CHOICE] } ?: ArabicFontChoice.EDITORIAL_PLAYFAIR
+        }
         val frame = PosterFrameStyle.entries.firstOrNull { it.name == prefs[Keys.POSTER_FRAME] } ?: PosterFrameStyle.GLASS
         val pSize = PosterSizePreset.entries.firstOrNull { it.name == prefs[Keys.POSTER_SIZE] } ?: PosterSizePreset.MEDIUM
         val extPlayer = ExternalPlayerChoice.entries.firstOrNull { it.name == prefs[Keys.EXTERNAL_PLAYER] } ?: ExternalPlayerChoice.BUILTIN
@@ -188,6 +217,8 @@ class CinarPreferences(private val context: Context) {
                 accentSwatch = accent,
                 fontChoice = font,
                 customFontPath = prefs[Keys.CUSTOM_FONT_PATH],
+                fontScale = prefs[Keys.FONT_SCALE] ?: 1.0f,
+                fontWeightBias = prefs[Keys.FONT_WEIGHT_BIAS] ?: 0,
                 showTitleLogo = prefs[Keys.SHOW_TITLE_LOGO] ?: true,
                 hideSynopsisSpoiler = prefs[Keys.HIDE_SYNOPSIS_SPOILER] ?: false,
                 heroAutoRotateSeconds = prefs[Keys.HERO_ROTATE_SEC] ?: 7,
@@ -207,7 +238,16 @@ class CinarPreferences(private val context: Context) {
                 preferArabicPosters = prefs[Keys.POSTER_ARABIC] ?: true,
                 showRatingsOnPoster = prefs[Keys.POSTER_SHOW_RATINGS] ?: true,
                 showMultiRatings = prefs[Keys.POSTER_MULTI_RATINGS] ?: true,
-                dynamicBackdropTint = prefs[Keys.POSTER_DYNAMIC_TINT] ?: true
+                dynamicBackdropTint = prefs[Keys.POSTER_DYNAMIC_TINT] ?: true,
+                ratingPlacement = prefs[Keys.POSTER_RATING_PLACEMENT] ?: "bottom",
+                showImdbRating = prefs[Keys.POSTER_R_IMDB] ?: true,
+                showLetterboxdRating = prefs[Keys.POSTER_R_LB] ?: true,
+                showRtCriticsRating = prefs[Keys.POSTER_R_RT_CRITICS] ?: true,
+                showRtAudienceRating = prefs[Keys.POSTER_R_RT_AUD] ?: false,
+                showMetacriticRating = prefs[Keys.POSTER_R_MC] ?: true,
+                showTraktRating = prefs[Keys.POSTER_R_TRAKT] ?: false,
+                showTmdbRating = prefs[Keys.POSTER_R_TMDB] ?: true,
+                showMalRating = prefs[Keys.POSTER_R_MAL] ?: true
             ),
             playerSettings = PlayerSettings(
                 defaultQuality = prefs[Keys.DEFAULT_QUALITY] ?: "Auto",
@@ -272,14 +312,15 @@ class CinarPreferences(private val context: Context) {
     suspend fun setThemePreset(preset: CinemaThemePreset) {
         context.cinarDataStore.edit {
             it[Keys.THEME_PRESET] = preset.name
+            it[Keys.THEME_MIGRATION_V3] = true
             when (preset) {
                 CinemaThemePreset.VIOLET_CYAN -> {
-                    it[Keys.BG_THEME] = BackgroundTheme.MONOCHROME_NOIR.name
-                    it[Keys.ACCENT_SWATCH] = AccentSwatch.NOIR_CRIMSON_GOLD.name
+                    it[Keys.BG_THEME] = BackgroundTheme.QUIET_OLIVE_NOIR.name
+                    it[Keys.ACCENT_SWATCH] = AccentSwatch.OBSIDIAN_OLIVE_STONE.name
                 }
                 CinemaThemePreset.CRIMSON_AMBER -> {
-                    it[Keys.BG_THEME] = BackgroundTheme.ROYAL_WINE.name
-                    it[Keys.ACCENT_SWATCH] = AccentSwatch.CRIMSON.name
+                    it[Keys.BG_THEME] = BackgroundTheme.OBSIDIAN.name
+                    it[Keys.ACCENT_SWATCH] = AccentSwatch.NOIR_CRIMSON_GOLD.name
                 }
                 CinemaThemePreset.EMERALD_SKY -> {
                     it[Keys.BG_THEME] = BackgroundTheme.DEEP_EMERALD.name
@@ -311,10 +352,24 @@ class CinarPreferences(private val context: Context) {
     suspend fun updateDisplaySettings(block: (DisplaySettings) -> DisplaySettings) {
         context.cinarDataStore.edit { prefs ->
             val current = DisplaySettings(
-                backgroundTheme = BackgroundTheme.entries.firstOrNull { it.name == prefs[Keys.BG_THEME] } ?: BackgroundTheme.MONOCHROME_NOIR,
-                accentSwatch = AccentSwatch.entries.firstOrNull { it.name == prefs[Keys.ACCENT_SWATCH] } ?: AccentSwatch.NOIR_CRIMSON_GOLD,
-                fontChoice = ArabicFontChoice.entries.firstOrNull { it.name == prefs[Keys.FONT_CHOICE] } ?: ArabicFontChoice.CAIRO,
+                backgroundTheme = if (prefs[Keys.THEME_MIGRATION_V3] == true) {
+                    BackgroundTheme.entries.firstOrNull { it.name == prefs[Keys.BG_THEME] } ?: BackgroundTheme.QUIET_OLIVE_NOIR
+                } else {
+                    BackgroundTheme.QUIET_OLIVE_NOIR
+                },
+                accentSwatch = if (prefs[Keys.THEME_MIGRATION_V3] == true) {
+                    AccentSwatch.entries.firstOrNull { it.name == prefs[Keys.ACCENT_SWATCH] } ?: AccentSwatch.OBSIDIAN_OLIVE_STONE
+                } else {
+                    AccentSwatch.OBSIDIAN_OLIVE_STONE
+                },
+                fontChoice = if (prefs[Keys.FONT_MIGRATION_V4] == true) {
+                    ArabicFontChoice.entries.firstOrNull { it.name == prefs[Keys.FONT_CHOICE] } ?: ArabicFontChoice.EDITORIAL_PLAYFAIR
+                } else {
+                    ArabicFontChoice.EDITORIAL_PLAYFAIR
+                },
                 customFontPath = prefs[Keys.CUSTOM_FONT_PATH],
+                fontScale = prefs[Keys.FONT_SCALE] ?: 1.0f,
+                fontWeightBias = prefs[Keys.FONT_WEIGHT_BIAS] ?: 0,
                 showTitleLogo = prefs[Keys.SHOW_TITLE_LOGO] ?: true,
                 hideSynopsisSpoiler = prefs[Keys.HIDE_SYNOPSIS_SPOILER] ?: false,
                 heroAutoRotateSeconds = prefs[Keys.HERO_ROTATE_SEC] ?: 7,
@@ -328,7 +383,13 @@ class CinarPreferences(private val context: Context) {
             prefs[Keys.BG_THEME] = next.backgroundTheme.name
             prefs[Keys.ACCENT_SWATCH] = next.accentSwatch.name
             prefs[Keys.FONT_CHOICE] = next.fontChoice.name
+            prefs[Keys.FONT_MIGRATION_V2] = true
+            prefs[Keys.FONT_MIGRATION_V3] = true
+            prefs[Keys.FONT_MIGRATION_V4] = true
+            prefs[Keys.THEME_MIGRATION_V3] = true
             if (next.customFontPath != null) prefs[Keys.CUSTOM_FONT_PATH] = next.customFontPath else prefs.remove(Keys.CUSTOM_FONT_PATH)
+            prefs[Keys.FONT_SCALE] = next.fontScale.coerceIn(0.85f, 1.25f)
+            prefs[Keys.FONT_WEIGHT_BIAS] = next.fontWeightBias.coerceIn(0, 2)
             prefs[Keys.SHOW_TITLE_LOGO] = next.showTitleLogo
             prefs[Keys.HIDE_SYNOPSIS_SPOILER] = next.hideSynopsisSpoiler
             prefs[Keys.HERO_ROTATE_SEC] = next.heroAutoRotateSeconds.coerceIn(3, 20)
@@ -352,7 +413,16 @@ class CinarPreferences(private val context: Context) {
                 preferArabicPosters = prefs[Keys.POSTER_ARABIC] ?: true,
                 showRatingsOnPoster = prefs[Keys.POSTER_SHOW_RATINGS] ?: true,
                 showMultiRatings = prefs[Keys.POSTER_MULTI_RATINGS] ?: true,
-                dynamicBackdropTint = prefs[Keys.POSTER_DYNAMIC_TINT] ?: true
+                dynamicBackdropTint = prefs[Keys.POSTER_DYNAMIC_TINT] ?: true,
+                ratingPlacement = prefs[Keys.POSTER_RATING_PLACEMENT] ?: "bottom",
+                showImdbRating = prefs[Keys.POSTER_R_IMDB] ?: true,
+                showLetterboxdRating = prefs[Keys.POSTER_R_LB] ?: true,
+                showRtCriticsRating = prefs[Keys.POSTER_R_RT_CRITICS] ?: true,
+                showRtAudienceRating = prefs[Keys.POSTER_R_RT_AUD] ?: false,
+                showMetacriticRating = prefs[Keys.POSTER_R_MC] ?: true,
+                showTraktRating = prefs[Keys.POSTER_R_TRAKT] ?: false,
+                showTmdbRating = prefs[Keys.POSTER_R_TMDB] ?: true,
+                showMalRating = prefs[Keys.POSTER_R_MAL] ?: true
             )
             val next = block(current)
             prefs[Keys.POSTER_FRAME] = next.frameStyle.name
@@ -365,6 +435,15 @@ class CinarPreferences(private val context: Context) {
             prefs[Keys.POSTER_SHOW_RATINGS] = next.showRatingsOnPoster
             prefs[Keys.POSTER_MULTI_RATINGS] = next.showMultiRatings
             prefs[Keys.POSTER_DYNAMIC_TINT] = next.dynamicBackdropTint
+            prefs[Keys.POSTER_RATING_PLACEMENT] = next.ratingPlacement
+            prefs[Keys.POSTER_R_IMDB] = next.showImdbRating
+            prefs[Keys.POSTER_R_LB] = next.showLetterboxdRating
+            prefs[Keys.POSTER_R_RT_CRITICS] = next.showRtCriticsRating
+            prefs[Keys.POSTER_R_RT_AUD] = next.showRtAudienceRating
+            prefs[Keys.POSTER_R_MC] = next.showMetacriticRating
+            prefs[Keys.POSTER_R_TRAKT] = next.showTraktRating
+            prefs[Keys.POSTER_R_TMDB] = next.showTmdbRating
+            prefs[Keys.POSTER_R_MAL] = next.showMalRating
         }
     }
 
@@ -492,6 +571,31 @@ class CinarPreferences(private val context: Context) {
 
     suspend fun resetAllPreferences() {
         context.cinarDataStore.edit { it.clear() }
+    }
+
+    suspend fun ensureAlexandriaDefaultMigration() {
+        ensureQuietLuxuryV3Migration()
+    }
+
+    suspend fun ensureQuietLuxuryV3Migration() {
+        context.cinarDataStore.edit { prefs ->
+            if (prefs[Keys.FONT_MIGRATION_V4] != true) {
+                if (prefs[Keys.FONT_CHOICE] == ArabicFontChoice.AMIRI.name ||
+                    prefs[Keys.FONT_CHOICE] == ArabicFontChoice.EDITORIAL_PLAYFAIR.name ||
+                    prefs[Keys.FONT_CHOICE].isNullOrBlank()
+                ) {
+                    prefs[Keys.FONT_CHOICE] = ArabicFontChoice.EDITORIAL_PLAYFAIR.name
+                }
+                prefs[Keys.FONT_MIGRATION_V2] = true
+                prefs[Keys.FONT_MIGRATION_V3] = true
+                prefs[Keys.FONT_MIGRATION_V4] = true
+            }
+            if (prefs[Keys.THEME_MIGRATION_V3] != true) {
+                prefs[Keys.BG_THEME] = BackgroundTheme.QUIET_OLIVE_NOIR.name
+                prefs[Keys.ACCENT_SWATCH] = AccentSwatch.OBSIDIAN_OLIVE_STONE.name
+                prefs[Keys.THEME_MIGRATION_V3] = true
+            }
+        }
     }
 
     /**

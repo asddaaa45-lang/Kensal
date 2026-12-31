@@ -50,9 +50,10 @@ import androidx.compose.ui.unit.sp
 import com.example.core.CinarStrings
 import com.example.core.MediaItem
 import com.example.core.StreamSource
-import com.example.ui.theme.CinarBrightGold
 import com.example.ui.theme.CinarChampagneGold
-import com.example.ui.theme.CinarCrimson
+import com.example.ui.theme.CinarOliveDeep
+import com.example.ui.theme.CinarOliveSoft
+import com.example.ui.theme.CinarPureWhite
 import com.example.ui.theme.LocalCinarAccentPrimary
 import com.example.ui.theme.LocalCinarAccentSecondary
 
@@ -113,7 +114,7 @@ fun CinarNoSourceSheet(
                     Icon(
                         imageVector = Icons.Rounded.LinkOff,
                         contentDescription = null,
-                        tint = CinarBrightGold,
+                        tint = CinarChampagneGold,
                         modifier = Modifier.size(24.dp)
                     )
                 }
@@ -163,7 +164,7 @@ fun CinarNoSourceSheet(
                             text = CinarStrings.t("كيف تضيف مصادر مشاهدة في دقيقة؟", "How to add streaming sources in 1 minute"),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
-                            color = CinarBrightGold
+                            color = CinarChampagneGold
                         )
                         NoSourceStepRow(
                             number = "1",
@@ -191,8 +192,8 @@ fun CinarNoSourceSheet(
                     onClick = { onOpenExternalSource(externalSources.first()) },
                     interactionSource = extInteraction,
                     shape = RoundedCornerShape(16.dp),
-                    color = CinarCrimson.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, CinarCrimson.copy(alpha = 0.45f)),
+                    color = CinarOliveDeep.copy(alpha = 0.62f),
+                    border = BorderStroke(1.dp, CinarOliveSoft.copy(alpha = 0.55f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .cinarPressScale(extInteraction, 0.97f)
@@ -202,7 +203,7 @@ fun CinarNoSourceSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(Icons.Rounded.OpenInNew, contentDescription = null, tint = CinarCrimson, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.OpenInNew, contentDescription = null, tint = CinarOliveSoft, modifier = Modifier.size(18.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 CinarStrings.t("تتوفر ${externalSources.size} مصادر خارجية / تورنت", "${externalSources.size} external/torrent source(s) found"),
@@ -253,9 +254,9 @@ fun CinarNoSourceSheet(
                         .cinarPressScale(hubInteraction, 0.95f)
                         .testTag("no_source_open_hub_btn")
                 ) {
-                    Icon(Icons.Rounded.Extension, contentDescription = null, modifier = Modifier.size(18.dp), tint = CinarBrightGold)
+                    Icon(Icons.Rounded.Extension, contentDescription = null, modifier = Modifier.size(18.dp), tint = CinarChampagneGold)
                     Spacer(Modifier.width(6.dp))
-                    Text(CinarStrings.t("مركز الإضافات", "Addon Hub"), color = CinarBrightGold, fontSize = 13.sp, maxLines = 1)
+                    Text(CinarStrings.t("مركز الإضافات", "Addon Hub"), color = CinarChampagneGold, fontSize = 13.sp, maxLines = 1)
                 }
                 OutlinedButton(
                     onClick = onDismiss,

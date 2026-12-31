@@ -30,10 +30,12 @@ data class CatalogSnapshot(
     val studios: List<StudioTile> = emptyList(),
     val topAnime: List<MediaItem>,
     val seasonalAnime: List<MediaItem>,
+    val animeMovies: List<MediaItem> = emptyList(),
     val cinemaPicks: List<MediaItem>,
     val hiddenGems: List<MediaItem>,
     val upcomingCalendar: List<CalendarItem>,
     val collections: List<CinarCollection>,
+    val studioPreviewPosters: Map<String, List<String>> = emptyMap(),
     val isLiveLoaded: Boolean,
     val isTmdbActive: Boolean = false
 )
@@ -42,242 +44,135 @@ class MediaCatalogRepository(
     private val api: MediaApiServices
 ) {
     /**
-     * Curated Open Cinema (Creative Commons / Blender Foundation) entries with verified,
-     * public, legal HLS & MP4 streams so CINAR Player works immediately out of the box.
+     * Strictly real catalog mode: zero invented/demo titles or AI-generated poster fallbacks.
+     * All movies, series, and anime come exclusively from live metadata providers.
      */
-    val openCinemaCatalog: List<MediaItem> = listOf(
-        MediaItem(
-            id = "open_sintel",
-            title = "Sintel",
-            originalTitle = "Sintel — Open Cinema",
-            synopsis = "A lonely young woman travels across unforgiving peaks and obsidian valleys searching for the lost dragon she raised, uncovering a heartbreaking truth along the horizon.",
-            type = MediaType.MOVIE,
-            posterUrl = null,
-            backdropUrl = null,
-            localBackdropRes = R.drawable.img_hero_cosmos_1798629629456,
-            rating = 8.4,
-            year = 2024,
-            runtimeMinutes = 15,
-            seasonsCount = 1,
-            ageRating = "PG-13",
-            genres = listOf("Fantasy", "Adventure", "Animation", "Sci-Fi"),
-            country = "Netherlands",
-            language = "English",
-            cast = listOf("Halina Reijn", "Thom Hoffman"),
-            director = "Colin Levy",
-            writer = "Esther Wouda",
-            status = "Released",
-            atmosphereTag = "Epic & Emotional",
-            endingStyle = "Bittersweet",
-            pacing = "Cinematic",
-            isPlayableBuiltIn = true,
-            soundtrackNote = "Orchestral score by Jan Morgenstern",
-            chapters = listOf(
-                SceneChapter("Prologue: The Peak", 0L),
-                SceneChapter("The Hatchling", 150_000L),
-                SceneChapter("Desert Crossing", 360_000L),
-                SceneChapter("Obsidian Cavern", 620_000L)
-            ),
-            directSources = listOf(
-                StreamSource(
-                    id = "sintel_hls",
-                    name = "Open Cinema Adaptive HLS",
-                    addonName = "CINAR Built-in (CC)",
-                    url = "https://d2zihajmogu5jn.cloudfront.net/sintel/master.m3u8",
-                    quality = "1080p",
-                    format = "HLS",
-                    language = "en",
-                    stabilityScore = 99,
-                    latencyMs = 85,
-                    notes = "Adaptive HLS • CloudFront CDN"
-                ),
-                StreamSource(
-                    id = "sintel_backup",
-                    name = "Open Cinema Backup HLS",
-                    addonName = "CINAR Built-in (CC)",
-                    url = "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8",
-                    quality = "1080p",
-                    format = "HLS",
-                    language = "en",
-                    stabilityScore = 98,
-                    latencyMs = 95,
-                    notes = "Mux adaptive backup stream"
-                )
-            )
-        ),
-        MediaItem(
-            id = "open_tears_of_steel",
-            title = "Tears of Steel",
-            originalTitle = "Tears of Steel — Sci-Fi Noir",
-            synopsis = "In a rain-drenched future Amsterdam, a squad of warriors and scientists attempt to rewrite a pivotal memory inside a neon-lit observatory before mechanical forces breach the perimeter.",
-            type = MediaType.MOVIE,
-            posterUrl = null,
-            backdropUrl = null,
-            localBackdropRes = R.drawable.img_hero_noir_1798629629473,
-            rating = 8.1,
-            year = 2025,
-            runtimeMinutes = 12,
-            seasonsCount = 1,
-            ageRating = "PG-13",
-            genres = listOf("Sci-Fi", "Action", "Thriller", "Mystery"),
-            country = "Netherlands",
-            language = "English",
-            cast = listOf("Derek de Lint", "Sergio Hasselbaink", "Vanja Rukavina"),
-            director = "Ian Hubert",
-            writer = "Ian Hubert",
-            status = "Released",
-            atmosphereTag = "Dark Noir & Tense",
-            endingStyle = "Bittersweet Twist",
-            pacing = "Fast-paced",
-            isPlayableBuiltIn = true,
-            soundtrackNote = "Synth-orchestral theme by Joram Letwory",
-            chapters = listOf(
-                SceneChapter("Rooftop Breach", 0L),
-                SceneChapter("Memory Bridge", 210_000L),
-                SceneChapter("The Final Signal", 480_000L)
-            ),
-            directSources = listOf(
-                StreamSource(
-                    id = "tos_hls",
-                    name = "Open Cinema Adaptive HLS",
-                    addonName = "CINAR Built-in (CC)",
-                    url = "https://demo.unified-streaming.com/k8s/features/stable/video/tears-of-steel/tears-of-steel.ism/.m3u8",
-                    quality = "1080p",
-                    format = "HLS",
-                    language = "en",
-                    stabilityScore = 98,
-                    latencyMs = 95,
-                    notes = "Primary Sci-Fi adaptive HLS stream"
-                ),
-                StreamSource(
-                    id = "tos_backup",
-                    name = "Open Cinema Backup HLS",
-                    addonName = "CINAR Built-in (CC)",
-                    url = "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8",
-                    quality = "720p",
-                    format = "HLS",
-                    language = "en",
-                    stabilityScore = 97,
-                    latencyMs = 110,
-                    notes = "Adaptive HLS fallback"
-                )
-            )
-        ),
-        MediaItem(
-            id = "open_big_buck_bunny",
-            title = "Big Buck Bunny",
-            originalTitle = "Big Buck Bunny — Animated Short",
-            synopsis = "A gentle forest giant decides to turn the tables with clever, slapstick engineering when three mischievous woodland bullies ruin a peaceful spring morning.",
-            type = MediaType.CARTOON,
-            posterUrl = null,
-            backdropUrl = null,
-            localBackdropRes = R.drawable.img_hero_anime_1798629629679,
-            rating = 7.9,
-            year = 2024,
-            runtimeMinutes = 10,
-            seasonsCount = 1,
-            ageRating = "G",
-            genres = listOf("Animation", "Comedy", "Family"),
-            country = "Netherlands",
-            language = "Universal",
-            director = "Sacha Goedegebure",
-            writer = "Sacha Goedegebure",
-            status = "Released",
-            atmosphereTag = "Warm & Playful",
-            endingStyle = "Feel-good",
-            pacing = "Brisk",
-            isPlayableBuiltIn = true,
-            chapters = listOf(
-                SceneChapter("Morning Meadow", 0L),
-                SceneChapter("The Pranksters", 160_000L),
-                SceneChapter("Forest Revenge", 340_000L)
-            ),
-            directSources = listOf(
-                StreamSource(
-                    id = "bbb_hls",
-                    name = "Open Cinema Adaptive HLS",
-                    addonName = "CINAR Built-in (CC)",
-                    url = "https://cdn.theoplayer.com/video/big_buck_bunny/big_buck_bunny.m3u8",
-                    quality = "1080p",
-                    format = "HLS",
-                    language = "Universal",
-                    stabilityScore = 99,
-                    latencyMs = 80,
-                    notes = "Ultra-stable adaptive HLS stream"
-                ),
-                StreamSource(
-                    id = "bbb_mux_backup",
-                    name = "Open Cinema Mux Backup HLS",
-                    addonName = "CINAR Built-in (CC)",
-                    url = "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8",
-                    quality = "720p",
-                    format = "HLS",
-                    language = "Universal",
-                    stabilityScore = 98,
-                    latencyMs = 90,
-                    notes = "Mux backup adaptive stream"
-                )
-            )
-        ),
-        MediaItem(
-            id = "open_elephants_dream",
-            title = "Elephants Dream",
-            originalTitle = "Elephants Dream — Surreal Anthology",
-            synopsis = "Two travelers wander inside a vast mechanical labyrinth whose shifting steel architecture reflects their contrasting memories, doubts, and hidden fears.",
-            type = MediaType.DOCUMENTARY,
-            posterUrl = null,
-            backdropUrl = null,
-            localBackdropRes = R.drawable.img_cinema_empty_1798629629943,
-            rating = 7.7,
-            year = 2023,
-            runtimeMinutes = 11,
-            seasonsCount = 1,
-            ageRating = "PG",
-            genres = listOf("Mystery", "Sci-Fi", "Animation"),
-            country = "Netherlands",
-            language = "English",
-            director = "Bassam Kurdali",
-            status = "Released",
-            atmosphereTag = "Surreal & Atmospheric",
-            endingStyle = "Open Ending",
-            pacing = "Contemplative",
-            isPlayableBuiltIn = true,
-            directSources = listOf(
-                StreamSource(
-                    id = "ed_hls",
-                    name = "Open Cinema Adaptive HLS",
-                    addonName = "CINAR Built-in (CC)",
-                    url = "https://d2zihajmogu5jn.cloudfront.net/elephantsdream/hls/ed_hd.m3u8",
-                    quality = "1080p",
-                    format = "HLS",
-                    language = "en",
-                    stabilityScore = 98,
-                    latencyMs = 95,
-                    notes = "CloudFront adaptive HLS with captions"
-                ),
-                StreamSource(
-                    id = "ed_backup",
-                    name = "Open Cinema Backup HLS",
-                    addonName = "CINAR Built-in (CC)",
-                    url = "https://cdn.theoplayer.com/video/elephants-dream/playlist.m3u8",
-                    quality = "720p",
-                    format = "HLS",
-                    language = "en",
-                    stabilityScore = 96,
-                    latencyMs = 115,
-                    notes = "Backup HLS stream"
-                )
-            )
-        )
-    )
+    val openCinemaCatalog: List<MediaItem> = emptyList()
 
     val curatedStudios: List<StudioTile> = listOf(
-        StudioTile("netflix", "Netflix", 213, 0xFFE50914, "أعمال أصلية عالمية", "Global Originals"),
-        StudioTile("hbo", "HBO", 49, 0xFFD4AF37, "دراما تلفزيونية فاخرة", "Prestige Drama"),
-        StudioTile("appletv", "Apple TV+", 2552, 0xFFE5E7EB, "إنتاجات سينمائية متقنة", "Cinema-grade TV"),
-        StudioTile("disney", "Disney+", 2739, 0xFF38BDF8, "عوالم خيالية وعائلية", "Worlds of Wonder"),
-        StudioTile("prime", "Prime Video", 1024, 0xFF00A8E1, "إثارة وخيال علمي", "Sci-Fi & Action"),
-        StudioTile("fx", "FX", 88, 0xFFDC143C, "مسلسلات جريئة ونوار", "Bold Noir Drama")
+        StudioTile(
+            id = "netflix",
+            name = "Netflix",
+            tmdbNetworkId = 213,
+            accentHex = 0xFF7A5656,
+            taglineAr = "أعمال أصلية عالمية",
+            taglineEn = "Global Originals",
+            fallbackQueries = listOf("Stranger Things", "Squid Game", "Dark", "Wednesday")
+        ),
+        StudioTile(
+            id = "hbo",
+            name = "HBO",
+            tmdbNetworkId = 49,
+            accentHex = 0xFF9E9A8F,
+            taglineAr = "دراما تلفزيونية فاخرة",
+            taglineEn = "Prestige Drama",
+            fallbackQueries = listOf("The Last of Us", "Succession", "Chernobyl", "House of the Dragon")
+        ),
+        StudioTile(
+            id = "appletv",
+            name = "Apple TV+",
+            tmdbNetworkId = 2552,
+            accentHex = 0xFFD8D5CC,
+            taglineAr = "إنتاجات سينمائية متقنة",
+            taglineEn = "Cinema-grade TV",
+            fallbackQueries = listOf("Severance", "Silo", "Ted Lasso", "Foundation")
+        ),
+        StudioTile(
+            id = "disney",
+            name = "Disney+",
+            tmdbNetworkId = 2739,
+            accentHex = 0xFF6B7C88,
+            taglineAr = "عوالم خيالية وعائلية",
+            taglineEn = "Worlds of Wonder",
+            fallbackQueries = listOf("The Mandalorian", "Andor", "Loki", "Inside Out")
+        ),
+        StudioTile(
+            id = "prime",
+            name = "Prime Video",
+            tmdbNetworkId = 1024,
+            accentHex = 0xFF5D727C,
+            taglineAr = "إثارة وخيال علمي",
+            taglineEn = "Sci-Fi & Action",
+            fallbackQueries = listOf("The Boys", "Fallout", "Invincible", "Reacher")
+        ),
+        StudioTile(
+            id = "fx",
+            name = "FX",
+            tmdbNetworkId = 88,
+            accentHex = 0xFF6E5757,
+            taglineAr = "مسلسلات جريئة ونوار",
+            taglineEn = "Bold Noir Drama",
+            fallbackQueries = listOf("Shogun", "The Bear", "Fargo", "Atlanta")
+        ),
+        StudioTile(
+            id = "a24",
+            name = "A24",
+            tmdbNetworkId = null,
+            accentHex = 0xFFECEAE3,
+            taglineAr = "سينما فنية مستقلة",
+            taglineEn = "Indie Cinema",
+            searchQuery = "A24",
+            tmdbCompanyId = 41077,
+            fallbackQueries = listOf("Everything Everywhere All at Once", "Past Lives", "Hereditary", "Ex Machina")
+        ),
+        StudioTile(
+            id = "warner",
+            name = "Warner Bros",
+            tmdbNetworkId = null,
+            accentHex = 0xFF9E9A8F,
+            taglineAr = "روائع وأضخم الإنتاجات",
+            taglineEn = "Blockbuster Icons",
+            searchQuery = "Warner Bros",
+            tmdbCompanyId = 174,
+            fallbackQueries = listOf("The Batman", "Dune", "Inception", "Interstellar")
+        ),
+        StudioTile(
+            id = "paramount",
+            name = "Paramount+",
+            tmdbNetworkId = 4330,
+            accentHex = 0xFF616E7C,
+            taglineAr = "مغامرات وسلاسل عالمية",
+            taglineEn = "Epic Franchises",
+            searchQuery = "Paramount",
+            tmdbCompanyId = 4,
+            fallbackQueries = listOf("Yellowstone", "Tulsa King", "1883", "Mission Impossible")
+        ),
+        StudioTile(
+            id = "crunchyroll",
+            name = "Crunchyroll",
+            tmdbNetworkId = null,
+            accentHex = 0xFF8C735B,
+            taglineAr = "بوابة الأنمي العالمية",
+            taglineEn = "Global Anime Hub",
+            isAnimeStudio = true,
+            searchQuery = "Solo Leveling",
+            jikanProducerId = 1468,
+            fallbackQueries = listOf("Solo Leveling", "Demon Slayer", "One Piece", "Jujutsu Kaisen")
+        ),
+        StudioTile(
+            id = "mappa",
+            name = "MAPPA",
+            tmdbNetworkId = null,
+            accentHex = 0xFF596352,
+            taglineAr = "تحريك أنمي ملحمي",
+            taglineEn = "Peak Anime Craft",
+            isAnimeStudio = true,
+            searchQuery = "Jujutsu Kaisen",
+            jikanProducerId = 569,
+            fallbackQueries = listOf("Jujutsu Kaisen", "Chainsaw Man", "Attack on Titan", "Vinland Saga")
+        ),
+        StudioTile(
+            id = "ghibli",
+            name = "Studio Ghibli",
+            tmdbNetworkId = null,
+            accentHex = 0xFF4E6856,
+            taglineAr = "روائع خالدة وساحرة",
+            taglineEn = "Timeless Classics",
+            isAnimeStudio = true,
+            searchQuery = "Spirited Away",
+            jikanProducerId = 21,
+            fallbackQueries = listOf("Spirited Away", "Princess Mononoke", "Howl's Moving Castle", "My Neighbor Totoro")
+        )
     )
 
     suspend fun loadHomeCatalog(userLibrary: List<LibraryItemEntity>): CatalogSnapshot = coroutineScope {
@@ -291,6 +186,7 @@ class MediaCatalogRepository(
         val tmdbPeopleDef = async { api.fetchTmdbTrendingPeople() }
         val showsDef = async { api.fetchPopularShows() }
         val topAnimeDef = async { api.fetchTopAnime() }
+        val topAnimeMoviesDef = async { api.fetchTopAnimeMovies() }
         val seasonalAnimeDef = async { api.fetchSeasonalAnime() }
         val calendarDef = async { api.fetchScheduleCalendar() }
 
@@ -304,6 +200,7 @@ class MediaCatalogRepository(
         val tmdbPeople = tmdbPeopleDef.await()
         val rawShows = showsDef.await()
         val rawTopAnime = topAnimeDef.await()
+        val rawTopAnimeMovies = topAnimeMoviesDef.await()
         val rawSeasonalAnime = seasonalAnimeDef.await()
         val calendar = calendarDef.await()
 
@@ -320,20 +217,33 @@ class MediaCatalogRepository(
         val enrichedTrending = (tmdbTrending + tmdbTv + rawShows)
             .distinctBy { it.id }
             .map { attachSmartMatch(it, genrePrefs) }
-        val enrichedAnime = rawTopAnime.map { attachSmartMatch(it, genrePrefs) }
-        val enrichedSeasonal = rawSeasonalAnime.map { attachSmartMatch(it, genrePrefs) }
-        val enrichedOpen = openCinemaCatalog.map { attachSmartMatch(it, genrePrefs) }
+        val enrichedAnime = rawTopAnime.filter { !it.posterUrl.isNullOrBlank() }.map { attachSmartMatch(it, genrePrefs) }
+        val enrichedAnimeMovies = rawTopAnimeMovies.filter { !it.posterUrl.isNullOrBlank() }.map { attachSmartMatch(it, genrePrefs) }
+        val enrichedSeasonal = rawSeasonalAnime.filter { !it.posterUrl.isNullOrBlank() }.map { attachSmartMatch(it, genrePrefs) }
+
+        val realArtworkPool = (enrichedMovies + enrichedTopMovies + enrichedTrending + enrichedAnime + enrichedAnimeMovies)
+            .filter { !it.posterUrl.isNullOrBlank() || !it.backdropUrl.isNullOrBlank() }
+            .distinctBy { it.id }
 
         val heroItems = buildList {
-            if (tmdbTrending.isNotEmpty()) {
-                addAll(tmdbTrending.filter { !it.backdropUrl.isNullOrBlank() }.take(5).map { attachSmartMatch(it, genrePrefs) })
+            addAll(tmdbTrending.filter { !it.backdropUrl.isNullOrBlank() }.take(5).map { attachSmartMatch(it, genrePrefs) })
+            if (size < 6) {
+                addAll(realArtworkPool.filter { !it.backdropUrl.isNullOrBlank() }.take(6 - size))
             }
-            addAll(enrichedOpen.take(2))
-            if (size < 6) addAll(enrichedTrending.take(6 - size))
-        }.distinctBy { it.id }
+            if (size < 6) {
+                addAll(realArtworkPool.take(6 - size))
+            }
+        }.distinctBy { it.id }.take(6)
+
+        val realInstantShowcase = buildList {
+            addAll(enrichedTopMovies.filter { !it.backdropUrl.isNullOrBlank() || !it.posterUrl.isNullOrBlank() }.take(6))
+            addAll(enrichedMovies.filter { !it.backdropUrl.isNullOrBlank() || !it.posterUrl.isNullOrBlank() }.take(4))
+            addAll(enrichedAnime.filter { !it.backdropUrl.isNullOrBlank() || !it.posterUrl.isNullOrBlank() }.take(4))
+            addAll(enrichedTrending.filter { !it.backdropUrl.isNullOrBlank() || !it.posterUrl.isNullOrBlank() }.take(4))
+        }.distinctBy { it.id }.take(12)
 
         val hiddenGems = (enrichedMovies + enrichedTrending + enrichedAnime)
-            .filter { it.rating in 7.6..8.9 && it.year <= 2023 }
+            .filter { it.rating in 7.6..8.9 && it.year <= 2023 && !it.posterUrl.isNullOrBlank() }
             .distinctBy { it.id }
             .take(12)
 
@@ -344,8 +254,8 @@ class MediaCatalogRepository(
                 titleEn = "Best Sci-Fi Worlds",
                 subtitleAr = "عوالم مستقبلية ومغامرات فضائية مذهلة",
                 subtitleEn = "Mind-bending cosmic futures",
-                accentHex = 0xFFD4AF37,
-                items = (enrichedMovies + enrichedOpen + enrichedTrending).filter {
+                accentHex = 0xFF9E9A8F,
+                items = (enrichedMovies + enrichedTrending + enrichedAnime).filter {
                     it.genres.any { g -> g.contains("Sci", true) || g.contains("خيال", true) }
                 }.distinctBy { it.id }.take(12)
             ),
@@ -355,7 +265,7 @@ class MediaCatalogRepository(
                 titleEn = "Top Mystery & Suspense",
                 subtitleAr = "حبكات ذكية ونهايات غير متوقعة",
                 subtitleEn = "Twisty investigations & late-night tension",
-                accentHex = 0xFFDC143C,
+                accentHex = 0xFF596352,
                 items = (enrichedMovies + enrichedTrending).filter {
                     it.genres.any { g ->
                         g.contains("Mystery", true) || g.contains("Thriller", true) ||
@@ -370,56 +280,108 @@ class MediaCatalogRepository(
                 titleEn = "Masterpiece Anime",
                 subtitleAr = "أعلى الأعمال تقييماً وحماساً",
                 subtitleEn = "Highest-rated series & arcs",
-                accentHex = 0xFFE11D48,
+                accentHex = 0xFF6E7866,
                 items = enrichedAnime.take(12)
             ),
             CinarCollection(
                 id = "col_weekend",
                 titleAr = "سهرة سينمائية فاخرة",
-                titleEn = "Royal Weekend Picks",
-                subtitleAr = "أعمال مختارة للمشاهدة الفورية وجودة عالية",
-                subtitleEn = "Instant-play showcases & top picks",
-                accentHex = 0xFFF5C518,
-                items = (enrichedOpen + enrichedMovies.take(4) + enrichedTrending.take(4)).distinctBy { it.id }
+                titleEn = "Quiet Luxury Picks",
+                subtitleAr = "أعمال حقيقية عالية التقييم لسهرتك",
+                subtitleEn = "Top-rated real picks for tonight",
+                accentHex = 0xFFDAD6CC,
+                items = (enrichedTopMovies.take(6) + enrichedTopSeries.take(6)).distinctBy { it.id }
             )
         ).filter { it.items.isNotEmpty() }
 
+        // Prioritize real upcoming movies & seasonal anime first, then filtered scripted TV episodes (ZERO news/talk shows)
         val mergedCalendar = buildList {
-            addAll(calendar)
-            if (isEmpty() && enrichedUpcoming.isNotEmpty()) {
-                enrichedUpcoming.take(10).forEachIndexed { idx, movie ->
-                    add(
-                        CalendarItem(
-                            id = "up_${movie.id}",
-                            mediaId = movie.id,
-                            title = movie.title,
-                            episodeLabel = "عرض قادم • ${movie.year}",
-                            airDate = movie.year.toString(),
-                            airTime = "قريباً",
-                            mediaType = MediaType.MOVIE,
-                            posterUrl = movie.posterUrl
-                        )
+            enrichedUpcoming.filter { !it.posterUrl.isNullOrBlank() }.take(8).forEach { movie ->
+                add(
+                    CalendarItem(
+                        id = "up_mov_${movie.id}",
+                        mediaId = movie.id,
+                        title = movie.title,
+                        episodeLabel = "فيلم قادم • ${movie.year} • ${movie.genres.firstOrNull() ?: "سينما"}",
+                        airDate = movie.year.toString(),
+                        airTime = "قريباً",
+                        mediaType = MediaType.MOVIE,
+                        posterUrl = movie.posterUrl
                     )
+                )
+            }
+            enrichedSeasonal.take(6).forEach { anime ->
+                add(
+                    CalendarItem(
+                        id = "up_ani_${anime.id}",
+                        mediaId = anime.id,
+                        title = anime.title,
+                        episodeLabel = "أنمي موسمي • ${anime.year} • ★ ${String.format("%.1f", anime.rating)}",
+                        airDate = anime.year.toString(),
+                        airTime = "يعرض الآن",
+                        mediaType = MediaType.ANIME,
+                        posterUrl = anime.posterUrl
+                    )
+                )
+            }
+            addAll(calendar.take(6))
+        }.distinctBy { it.title.lowercase() }
+
+        // Fetch 3 crisp preview posters per streaming/anime studio in parallel (with local artwork fallback)
+        val studioPreviews = curatedStudios.map { studio ->
+            async {
+                val live = runCatching {
+                    when {
+                        studio.isAnimeStudio && studio.jikanProducerId != null ->
+                            api.fetchAnimeByProducer(studio.jikanProducerId)
+                        studio.tmdbNetworkId != null ->
+                            api.fetchTmdbByNetwork(studio.tmdbNetworkId)
+                        studio.tmdbCompanyId != null ->
+                            api.fetchTmdbByCompany(studio.tmdbCompanyId)
+                        else -> emptyList()
+                    }
+                }.getOrDefault(emptyList())
+
+                val livePosters = live.mapNotNull { it.posterUrl }.distinct().take(3)
+                if (livePosters.size >= 3) {
+                    studio.id to livePosters
+                } else {
+                    val queryMatches = studio.fallbackQueries.take(3).flatMap { q ->
+                        val poolHit = realArtworkPool.filter {
+                            it.title.contains(q, true) || it.originalTitle.contains(q, true)
+                        }
+                        if (poolHit.isNotEmpty()) poolHit
+                        else if (studio.isAnimeStudio) api.searchAnime(q).take(2)
+                        else api.searchTmdbMulti(q).ifEmpty { api.searchTvMaze(q) }.take(2)
+                    }
+                    val safetyPool = if (studio.isAnimeStudio) enrichedAnime else (enrichedTrending + enrichedMovies)
+                    val combined = (live + queryMatches + safetyPool.take(3))
+                        .mapNotNull { it.posterUrl?.takeIf { u -> u.isNotBlank() } }
+                        .distinct()
+                        .take(3)
+                    studio.id to combined
                 }
             }
-        }
+        }.associate { it.await() }
 
         CatalogSnapshot(
             heroItems = heroItems,
-            trendingShows = enrichedTrending.take(20),
-            popularMovies = enrichedMovies.take(18),
-            topRatedMovies = enrichedTopMovies.take(10),
-            topRatedSeries = enrichedTopSeries.take(10),
-            upcomingMovies = enrichedUpcoming.take(15),
-            classics = enrichedClassics.take(15),
+            trendingShows = enrichedTrending.filter { !it.posterUrl.isNullOrBlank() }.take(20),
+            popularMovies = enrichedMovies.filter { !it.posterUrl.isNullOrBlank() }.take(18),
+            topRatedMovies = enrichedTopMovies.filter { !it.posterUrl.isNullOrBlank() }.take(10),
+            topRatedSeries = enrichedTopSeries.filter { !it.posterUrl.isNullOrBlank() }.take(10),
+            upcomingMovies = enrichedUpcoming.filter { !it.posterUrl.isNullOrBlank() }.take(15),
+            classics = enrichedClassics.filter { !it.posterUrl.isNullOrBlank() }.take(15),
             people = tmdbPeople,
             studios = curatedStudios,
             topAnime = enrichedAnime.take(18),
             seasonalAnime = enrichedSeasonal.take(15),
-            cinemaPicks = enrichedOpen,
+            animeMovies = enrichedAnimeMovies.take(18),
+            cinemaPicks = realInstantShowcase,
             hiddenGems = hiddenGems,
             upcomingCalendar = mergedCalendar,
             collections = collections,
+            studioPreviewPosters = studioPreviews,
             isLiveLoaded = isTmdbActive || rawShows.isNotEmpty() || rawTopAnime.isNotEmpty(),
             isTmdbActive = isTmdbActive
         )
@@ -443,19 +405,29 @@ class MediaCatalogRepository(
     }
 
     suspend fun loadEpisodesFor(item: MediaItem): List<Episode> {
-        return when {
+        val raw = when {
             item.tmdbId != null && item.type != MediaType.MOVIE -> api.fetchTmdbTvEpisodes(item.tmdbId, 1)
             item.tvMazeId != null -> api.fetchTvMazeEpisodes(item.tvMazeId)
             item.malId != null -> api.fetchAnimeEpisodes(item.malId)
             else -> emptyList()
         }
+        val fallbackArt = item.backdropUrl?.takeIf { it.isNotBlank() } ?: item.posterUrl?.takeIf { it.isNotBlank() }
+        return raw.map { ep ->
+            if (!ep.thumbnailUrl.isNullOrBlank()) ep else ep.copy(thumbnailUrl = fallbackArt)
+        }
     }
 
     suspend fun loadCastFor(item: MediaItem): List<String> {
+        return loadCastCreditsFor(item).map { it.name }
+    }
+
+    suspend fun loadCastCreditsFor(item: MediaItem): List<PersonCredit> {
         return when {
-            item.cast.isNotEmpty() -> item.cast
-            item.tmdbId != null -> api.fetchTmdbCredits(item.tmdbId, item.type == MediaType.MOVIE)
-            item.tvMazeId != null -> api.fetchTvMazeCast(item.tvMazeId)
+            item.tmdbId != null -> api.fetchTmdbCreditsDetailed(item.tmdbId, item.type == MediaType.MOVIE)
+            item.tvMazeId != null -> api.fetchTvMazeCastDetailed(item.tvMazeId)
+            item.cast.isNotEmpty() -> item.cast.mapIndexed { idx, name ->
+                PersonCredit(id = -(idx + 1), name = name, roleLabel = "Cast", profileUrl = null)
+            }
             else -> emptyList()
         }
     }
@@ -464,10 +436,79 @@ class MediaCatalogRepository(
 
     suspend fun loadNetworkWorks(networkId: Int): List<MediaItem> = api.fetchTmdbByNetwork(networkId)
 
+    suspend fun loadStudioWorks(
+        studio: StudioTile,
+        userLibrary: List<LibraryItemEntity>
+    ): List<MediaItem> = coroutineScope {
+        val genrePrefs = buildGenrePreferenceWeights(userLibrary)
+        val primaryDef = async {
+            when {
+                studio.isAnimeStudio && studio.jikanProducerId != null ->
+                    api.fetchAnimeByProducer(studio.jikanProducerId)
+                studio.tmdbNetworkId != null ->
+                    api.fetchTmdbByNetwork(studio.tmdbNetworkId)
+                studio.tmdbCompanyId != null ->
+                    api.fetchTmdbByCompany(studio.tmdbCompanyId)
+                else -> emptyList()
+            }
+        }
+        val primary = primaryDef.await()
+        if (primary.size >= 6) {
+            return@coroutineScope primary
+                .filter { !it.posterUrl.isNullOrBlank() }
+                .distinctBy { it.id }
+                .map { attachSmartMatch(it, genrePrefs) }
+        }
+
+        val fallbackDefs = studio.fallbackQueries.map { q ->
+            async {
+                if (studio.isAnimeStudio) api.searchAnime(q).take(4)
+                else (api.searchTmdbMulti(q).ifEmpty { api.searchTvMaze(q) }).take(4)
+            }
+        }
+        val combined = (primary + fallbackDefs.flatMap { it.await() })
+            .filter { !it.posterUrl.isNullOrBlank() }
+            .distinctBy { it.id }
+            .map { attachSmartMatch(it, genrePrefs) }
+
+        if (combined.isNotEmpty()) combined
+        else if (studio.isAnimeStudio) api.fetchTopAnime().map { attachSmartMatch(it, genrePrefs) }
+        else api.fetchPopularShows().take(16).map { attachSmartMatch(it, genrePrefs) }
+    }
+
     suspend fun resolveImdbId(item: MediaItem): String? {
         if (!item.imdbId.isNullOrBlank()) return item.imdbId
         val tId = item.tmdbId ?: return null
         return api.fetchTmdbExternalImdbId(tId, item.type == MediaType.MOVIE)
+    }
+
+    suspend fun resolveTrailerUrl(item: MediaItem): String? {
+        val existing = item.trailerUrl?.trim()
+        if (!existing.isNullOrBlank() && (existing.contains("youtube", ignoreCase = true) || existing.contains("youtu.be", ignoreCase = true))) {
+            return existing
+        }
+        val tmdbId = item.tmdbId
+        if (tmdbId != null) {
+            val fromTmdb = api.fetchTmdbTrailerUrl(tmdbId, item.type == MediaType.MOVIE)
+            if (!fromTmdb.isNullOrBlank()) return fromTmdb
+        }
+        if (item.type == MediaType.ANIME || item.malId != null) {
+            val animeMatch = runCatching { api.searchAnime(item.originalTitle.ifBlank { item.title }) }.getOrDefault(emptyList())
+            val yt = animeMatch.firstNotNullOfOrNull { candidate ->
+                candidate.trailerUrl?.takeIf { it.contains("youtube", true) || it.contains("youtu.be", true) }
+            }
+            if (!yt.isNullOrBlank()) return yt
+        }
+        // Final fallback: search TMDB by title if item originated from TVMaze without tmdbId
+        if (tmdbId == null && api.hasTmdbKey()) {
+            val tmdbHits = runCatching { api.searchTmdbMulti(item.originalTitle.ifBlank { item.title }) }.getOrDefault(emptyList())
+            val matched = tmdbHits.firstOrNull { it.tmdbId != null }
+            if (matched?.tmdbId != null) {
+                val fromSearch = api.fetchTmdbTrailerUrl(matched.tmdbId, matched.type == MediaType.MOVIE)
+                if (!fromSearch.isNullOrBlank()) return fromSearch
+            }
+        }
+        return existing?.takeIf { it.startsWith("http") }
     }
 
     suspend fun resolveSources(
@@ -519,9 +560,15 @@ class MediaCatalogRepository(
         season: Int = 1,
         episode: Int = 1
     ): List<com.example.data.remote.RemoteSubtitleResult> = coroutineScope {
-        val resolvedImdbId = resolveImdbId(item) ?: return@coroutineScope emptyList()
+        val resolvedImdbId = resolveImdbId(item)
         val isSeriesLike = item.type == MediaType.SERIES || item.type == MediaType.ANIME || item.type == MediaType.CARTOON
-        val lookupId = if (isSeriesLike) "$resolvedImdbId:$season:$episode" else resolvedImdbId
+        val lookupId = when {
+            !resolvedImdbId.isNullOrBlank() && isSeriesLike -> "$resolvedImdbId:$season:$episode"
+            !resolvedImdbId.isNullOrBlank() -> resolvedImdbId
+            item.tmdbId != null && isSeriesLike -> "tmdb:${item.tmdbId}:$season:$episode"
+            item.tmdbId != null -> "tmdb:${item.tmdbId}"
+            else -> item.id
+        }
         val addonType = if (item.type == MediaType.MOVIE) "movie" else "series"
 
         enabledAddons
@@ -538,12 +585,14 @@ class MediaCatalogRepository(
 
     fun filterByMood(items: List<MediaItem>, mood: MoodPreset): List<MediaItem> {
         val keywords = when (mood) {
-            MoodPreset.MYSTERY -> listOf("Mystery", "Crime", "Detective", "Thriller")
-            MoodPreset.CALM -> listOf("Drama", "Slice of Life", "Romance", "Family", "Music")
-            MoodPreset.TENSE -> listOf("Thriller", "Action", "Horror", "Suspense")
-            MoodPreset.EPIC -> listOf("Sci-Fi", "Science-Fiction", "Fantasy", "Adventure")
-            MoodPreset.NOSTALGIC -> listOf("Comedy", "Family", "Adventure", "Classic")
-            MoodPreset.DARK -> listOf("Crime", "Mystery", "Horror", "Psychological", "Thriller")
+            MoodPreset.MYSTERY -> listOf("Mystery", "Crime", "Detective", "Thriller", "غموض", "جريمة")
+            MoodPreset.CALM -> listOf("Drama", "Slice of Life", "Romance", "Family", "Music", "دراما", "عائلي", "رومانسي")
+            MoodPreset.TENSE -> listOf("Thriller", "Action", "Horror", "Suspense", "إثارة", "أكشن")
+            MoodPreset.EPIC -> listOf("Sci-Fi", "Science-Fiction", "Fantasy", "Adventure", "خيال علمي", "فانتازيا", "مغامرة")
+            MoodPreset.NOSTALGIC -> listOf("Comedy", "Family", "Adventure", "Classic", "كوميديا", "مغامرة")
+            MoodPreset.DARK -> listOf("Crime", "Mystery", "Horror", "Psychological", "Thriller", "جريمة", "غموض", "نوار")
+            MoodPreset.CRY -> listOf("Drama", "Romance", "Family", "History", "دراما", "تاريخي", "رومانسي")
+            MoodPreset.SCARY -> listOf("Horror", "Thriller", "Mystery", "رعب", "إثارة", "غموض")
         }
         val matched = items.filter { item ->
             item.genres.any { g -> keywords.any { k -> g.contains(k, ignoreCase = true) } }

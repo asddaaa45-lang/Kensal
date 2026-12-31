@@ -23,31 +23,33 @@ enum class LibraryStatus(val labelAr: String, val labelEn: String) {
 }
 
 enum class CinemaThemePreset(val labelAr: String, val labelEn: String) {
-    VIOLET_CYAN("أحادي ملكي (أبيض وأسود)", "Monochrome Noir"),
-    CRIMSON_AMBER("قرمزي متوهج", "Crimson Glow"),
-    EMERALD_SKY("زمردي داكن", "Velvet Emerald"),
-    AMBER_VIOLET("أوبسيديان ذهبي", "Obsidian Gold")
+    VIOLET_CYAN("أوبسيديان وزيتي باهت (الفاخر)", "Obsidian Olive"),
+    CRIMSON_AMBER("رمادي دافئ وحجر", "Warm Stone"),
+    EMERALD_SKY("طحلبي ليلي هادئ", "Deep Moss"),
+    AMBER_VIOLET("فحم وإسبريسو", "Smoked Espresso")
 }
 
 enum class BackgroundTheme(val labelAr: String, val labelEn: String, val bgHex: Long, val surfaceHex: Long, val cardHex: Long) {
-    MONOCHROME_NOIR("أسود وأبيض نقي", "Monochrome Noir", 0xFF000000, 0xFF0A0A0D, 0xFF141418),
-    OBSIDIAN("أوبسيديان مخملي ملكي", "Royal Velvet Obsidian", 0xFF0A0610, 0xFF140D1E, 0xFF1F142D),
-    CHARCOAL("كهرمان ليلي دافئ", "Smoked Nocturne", 0xFF0E0B14, 0xFF181322, 0xFF251D33),
-    MIDNIGHT_NAVY("ياقوت ليلي ملكي", "Midnight Sapphire", 0xFF070B1E, 0xFF0F1736, 0xFF182552),
-    ROYAL_WINE("عنّابي إمبراطوري", "Imperial Burgundy", 0xFF14050C, 0xFF240915, 0xFF340E21),
-    DEEP_EMERALD("زمرد ملكي", "Velvet Emerald", 0xFF05130E, 0xFF0A221A, 0xFF123428)
+    QUIET_OLIVE_NOIR("أوبسيديان وزيتي باهت", "Obsidian Olive Noir", 0xFF050605, 0xFF0D0E0D, 0xFF151714),
+    MONOCHROME_NOIR("أسود فحمي نقي", "Matte Charcoal Noir", 0xFF060606, 0xFF0E0E0E, 0xFF161616),
+    OBSIDIAN("أوبسيديان حجري", "Stone Obsidian", 0xFF080908, 0xFF111210, 0xFF1A1C18),
+    CHARCOAL("إسبريسو مدخّن", "Smoked Espresso", 0xFF0B0A09, 0xFF151311, 0xFF1F1C19),
+    MIDNIGHT_NAVY("أردوازي ليلي باهت", "Muted Night Slate", 0xFF07090B, 0xFF0F1216, 0xFF171C21),
+    ROYAL_WINE("برغندي رمادي باهت", "Smoked Umber", 0xFF0D0808, 0xFF181010, 0xFF231818),
+    DEEP_EMERALD("طحلبي داكن باهت", "Faded Forest Moss", 0xFF060A07, 0xFF0C140E, 0xFF141E17)
 }
 
 enum class AccentSwatch(val labelAr: String, val labelEn: String, val primaryHex: Long, val secondaryHex: Long) {
-    NOIR_CRIMSON_GOLD("أبيض وأسود (إضاءة قرمزية وذهبية)", "Noir Crimson & Gold", 0xFFFFFFFF, 0xFFFFD426),
-    ROYAL_GOLD("ذهب ملكي وياقوت", "Royal Gold & Ruby", 0xFFF2C94C, 0xFFD91C47),
-    CRIMSON("قرمزي وذهب إمبراطوري", "Imperial Crimson", 0xFFE4234E, 0xFFF5CF6B),
-    CHAMPAGNE("شامبين وروز غولد", "Champagne Silk", 0xFFF7E4AC, 0xFFD86C8C),
-    ICE_BLUE("ياقوت أزرق وذهب", "Royal Sapphire", 0xFF5A92FF, 0xFFF2C94C),
-    AMETHYST("جمشت ملكي وذهب", "Imperial Amethyst", 0xFFAA68F5, 0xFFF2C94C),
-    MINT("زمرد ملكي وذهب", "Velvet Emerald", 0xFF24C993, 0xFFF2C94C),
-    TUNGSTEN("برونز عتيق وعنّابي", "Antique Bronze", 0xFFE89843, 0xFFB8183D),
-    MONOCHROME("لؤلؤ عاجي وذهب", "Ivory Pearl", 0xFFF5EDE4, 0xFFF2C94C)
+    OBSIDIAN_OLIVE_STONE("عاجي وزيتي باهت", "Ivory & Faded Olive", 0xFFECEAE3, 0xFF596352),
+    NOIR_CRIMSON_GOLD("حجر دافئ ورمادي", "Warm Stone & Slate", 0xFFECEAE3, 0xFF9E9A8F),
+    ROYAL_GOLD("شامبين باهت وزيتي", "Muted Sand & Olive", 0xFFDAD6CC, 0xFF596352),
+    CRIMSON("عنبر مدخّن وحجر", "Smoked Umber & Stone", 0xFFCFCAC0, 0xFF6E4E4E),
+    CHAMPAGNE("كتان دافئ وباهت", "Warm Linen", 0xFFE2DDD3, 0xFF8C8A82),
+    ICE_BLUE("أردوازي ضبابي", "Fog Slate", 0xFFD3D8DC, 0xFF5B6670),
+    AMETHYST("رمادي خزامي باهت", "Muted Ash", 0xFFD6D2D8, 0xFF6A646D),
+    MINT("طحلبي وغابات باهتة", "Faded Moss", 0xFFDDE3DC, 0xFF4E6856),
+    TUNGSTEN("برونز رمادي مطفأ", "Muted Pewter", 0xFFD9D1C5, 0xFF7B7364),
+    MONOCHROME("أبيض عاجي مطفأ", "Soft Alabaster", 0xFFECEAE3, 0xFF6B6A62)
 }
 
 enum class PosterFrameStyle(val labelAr: String, val labelEn: String) {
@@ -64,11 +66,16 @@ enum class PosterSizePreset(val labelAr: String, val labelEn: String, val widthD
 }
 
 enum class ArabicFontChoice(val labelAr: String, val labelEn: String, val sampleAr: String) {
-    CAIRO("كايرو", "Cairo", "سينما تلمس الروح"),
-    TAJAWAL("تجوال", "Tajawal", "ليلة فيلم لا تُنسى"),
-    IBM_PLEX("آي بي إم بلكس", "IBM Plex Arabic", "وضوح وهندسة أنيقة"),
-    ALMARAI("المراعي", "Almarai", "قراءة مريحة وسلسة"),
-    AMIRI("أميري كلاسيكي", "Amiri", "فخامة الحرف العربي"),
+    EDITORIAL_PLAYFAIR("ألكسندريا + آي بي إم (فاخر هادئ)", "Alexandria + IBM Plex", "فخامة عصرية هادئة"),
+    EL_MESSIRI("المسيري + آي بي إم (فاخر ناعم)", "El Messiri Luxury", "أناقة سينمائية راقية"),
+    IBM_PLEX("آي بي إم بلكس", "IBM Plex Arabic", "هندسة حديثة صافية"),
+    READEX_PRO("ريدكس برو معاصر", "Readex Pro", "وضوح معاصر مريح"),
+    ALEXANDRIA("ألكسندريا هندسي", "Alexandria", "تصميم معماري أنيق"),
+    CAIRO("كايرو متوازن", "Cairo", "سينما تلمس الروح"),
+    RUBIK("روبيك ناعم", "Rubik", "بساطة وأناقة ناعمة"),
+    TAJAWAL("تجوال خفيف", "Tajawal", "ليلة فيلم لا تُنسى"),
+    ALMARAI("المراعي صافي", "Almarai", "قراءة مريحة وسلسة"),
+    AMIRI("أميري كلاسيكي (اختياري)", "Amiri Classic", "طابع كلاسيكي تقليدي"),
     CUSTOM("خط مخصص", "Custom Font", "ملف الخط من جهازك")
 }
 
@@ -86,7 +93,9 @@ enum class MoodPreset(val id: String, val labelAr: String, val labelEn: String, 
     TENSE("tense", "يشدّ أعصابك", "Edge of Seat", "high-tension thriller, adrenaline, gripping pacing"),
     EPIC("epic", "يودّيك بعيد", "Epic Worlds", "grand worldbuilding, sci-fi adventure, wonder"),
     NOSTALGIC("nostalgic", "يضحّكك ويريّحك", "Warm & Witty", "warm comedy, nostalgia, feel-good classic"),
-    DARK("dark", "ظلام ونوار", "Dark Noir", "neo-noir, moral ambiguity, moody cinematography")
+    DARK("dark", "ظلام ونوار", "Dark Noir", "neo-noir, moral ambiguity, moody cinematography"),
+    CRY("cry", "يبكّيك", "Heartfelt", "moving emotional drama, touching character depth"),
+    SCARY("scary", "يخوّفك", "Eerie & Chilling", "psychological horror, haunted atmosphere, slow dread")
 }
 
 enum class SubtitleFormat { SRT, VTT, ASS, SSA }
@@ -145,7 +154,12 @@ data class StudioTile(
     val tmdbNetworkId: Int? = null,
     val accentHex: Long,
     val taglineAr: String,
-    val taglineEn: String
+    val taglineEn: String,
+    val isAnimeStudio: Boolean = false,
+    val searchQuery: String = name,
+    val tmdbCompanyId: Int? = null,
+    val jikanProducerId: Int? = null,
+    val fallbackQueries: List<String> = emptyList()
 )
 
 data class Episode(
@@ -278,14 +292,25 @@ data class PosterStyleSettings(
     val preferArabicPosters: Boolean = true,
     val showRatingsOnPoster: Boolean = true,
     val showMultiRatings: Boolean = true,
-    val dynamicBackdropTint: Boolean = true
+    val dynamicBackdropTint: Boolean = true,
+    val ratingPlacement: String = "bottom",
+    val showImdbRating: Boolean = true,
+    val showLetterboxdRating: Boolean = true,
+    val showRtCriticsRating: Boolean = true,
+    val showRtAudienceRating: Boolean = false,
+    val showMetacriticRating: Boolean = true,
+    val showTraktRating: Boolean = false,
+    val showTmdbRating: Boolean = true,
+    val showMalRating: Boolean = true
 )
 
 data class DisplaySettings(
-    val backgroundTheme: BackgroundTheme = BackgroundTheme.MONOCHROME_NOIR,
-    val accentSwatch: AccentSwatch = AccentSwatch.NOIR_CRIMSON_GOLD,
-    val fontChoice: ArabicFontChoice = ArabicFontChoice.CAIRO,
+    val backgroundTheme: BackgroundTheme = BackgroundTheme.QUIET_OLIVE_NOIR,
+    val accentSwatch: AccentSwatch = AccentSwatch.OBSIDIAN_OLIVE_STONE,
+    val fontChoice: ArabicFontChoice = ArabicFontChoice.EDITORIAL_PLAYFAIR,
     val customFontPath: String? = null,
+    val fontScale: Float = 1.0f,
+    val fontWeightBias: Int = 0,
     val showTitleLogo: Boolean = true,
     val hideSynopsisSpoiler: Boolean = false,
     val heroAutoRotateSeconds: Int = 7,
@@ -298,9 +323,28 @@ data class DisplaySettings(
 
 enum class RealAvatarCategory(val labelAr: String, val labelEn: String, val emoji: String) {
     ALL("الكل", "All", "✨"),
-    ACTOR("ممثلين", "Actors", "🎬"),
-    ANIME("أنمي", "Anime", "⚡"),
-    GAME("ألعاب", "Games", "🎮")
+    ACTOR("الأفلام والمسلسلات", "Movies & TV", "🎬"),
+    ANIME("الأنمي", "Anime", "⚡")
+}
+
+enum class AnimeFranchise(
+    val id: String,
+    val labelAr: String,
+    val labelEn: String,
+    val searchTerm: String,
+    val anilistMediaId: Int
+) {
+    DEMON_SLAYER("demon_slayer", "قاتل الشياطين", "Demon Slayer", "Kimetsu no Yaiba", 101922),
+    ATTACK_ON_TITAN("aot", "هجوم العمالقة", "Attack on Titan", "Shingeki no Kyojin", 16498),
+    JUJUTSU_KAISEN("jjk", "جوجوتسو كايسن", "Jujutsu Kaisen", "Jujutsu Kaisen", 113415),
+    ONE_PIECE("one_piece", "ون بيس", "One Piece", "One Piece", 21),
+    NARUTO("naruto", "ناروتو", "Naruto", "Naruto", 20),
+    HUNTER_X_HUNTER("hxh", "القناص", "Hunter x Hunter", "Hunter x Hunter", 11061),
+    DEATH_NOTE("death_note", "مذكرة الموت", "Death Note", "Death Note", 1535),
+    SOLO_LEVELING("solo_leveling", "سولو ليفلينج", "Solo Leveling", "Solo Leveling", 151807),
+    CHAINSAW_MAN("csm", "رجل المنشار", "Chainsaw Man", "Chainsaw Man", 127230),
+    DRAGON_BALL("dragon_ball", "دراغون بول", "Dragon Ball", "Dragon Ball Z", 813),
+    BLEACH("bleach", "بليتش", "Bleach", "Bleach", 269)
 }
 
 data class RealAvatarOption(
@@ -308,7 +352,8 @@ data class RealAvatarOption(
     val name: String,
     val category: RealAvatarCategory,
     val imageUrl: String,
-    val subtitle: String = ""
+    val subtitle: String = "",
+    val franchiseId: String = ""
 )
 
 data class FeatureFlags(

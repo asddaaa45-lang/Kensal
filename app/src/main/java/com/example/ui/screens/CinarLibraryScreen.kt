@@ -84,18 +84,19 @@ import com.example.data.local.SceneBookmarkEntity
 import com.example.ui.components.CinarAmbientBackground
 import com.example.ui.components.CinarGlowEmoji
 import com.example.ui.components.CinarGlowIcon
+import com.example.ui.components.CinarGoalApertureRing
 import com.example.ui.components.CinarLuxuryGlassCard
 import com.example.ui.components.CinarMetaPill
 import com.example.ui.components.CinarSmartEmptyState
 import com.example.ui.components.cinarPressScale
 import com.example.ui.components.cinarShimmerSweep
-import com.example.ui.theme.CinarBrightGold
 import com.example.ui.theme.CinarChampagneGold
-import com.example.ui.theme.CinarCrimson
-import com.example.ui.theme.CinarGold
+import com.example.ui.theme.CinarOliveDeep
+import com.example.ui.theme.CinarOliveMuted
+import com.example.ui.theme.CinarOliveSoft
 import com.example.ui.theme.CinarPureWhite
-import com.example.ui.theme.CinarRoyalYellow
 import com.example.ui.theme.CinarSuccess
+import com.example.ui.theme.CinarWarmStone
 import com.example.ui.theme.LocalCinarAccentPrimary
 import com.example.ui.theme.LocalCinarAccentSecondary
 import com.example.ui.theme.LocalCinarReducedMotion
@@ -151,6 +152,25 @@ fun CinarLibraryScreen(
 
     val watchedCount = items.count { it.listStatus == LibraryStatus.WATCHED.name }
     val countriesCount = items.map { it.country }.filter { it.isNotBlank() }.distinct().size
+    val moviesCount = remember(items) { items.count { it.mediaType == MediaType.MOVIE.name } }
+    val seriesCount = remember(items) { items.count { it.mediaType == MediaType.SERIES.name } }
+    val animeCount = remember(items) { items.count { it.mediaType == MediaType.ANIME.name } }
+    val completionPct = remember(items.size, watchedCount) {
+        if (items.isEmpty()) 0 else ((watchedCount * 100f) / items.size).toInt().coerceIn(0, 100)
+    }
+    val avgPersonalRating = remember(items) {
+        val rated = items.mapNotNull { it.personalRating }
+        if (rated.isEmpty()) null else rated.average()
+    }
+    val topFormatLabel = remember(moviesCount, seriesCount, animeCount) {
+        when {
+            moviesCount == 0 && seriesCount == 0 && animeCount == 0 -> null
+            moviesCount >= seriesCount && moviesCount >= animeCount -> "MOVIE"
+            seriesCount >= animeCount -> "SERIES"
+            else -> "ANIME"
+        }
+    }
+    val exportBackupTitle = CinarStrings.t("تصدير نسخة سينار الاحتياطية", "Export CINAR Backup JSON")
     val goalProgress = (watchedCount.toFloat() / watchGoalMonthly.coerceAtLeast(1)).coerceIn(0f, 1f)
     val animatedGoalProgress by animateFloatAsState(
         targetValue = goalProgress,
@@ -182,10 +202,15 @@ fun CinarLibraryScreen(
                     }
                     Row {
                         IconButton(onClick = { posterWallMode = !posterWallMode }) {
-                            CinarGlowIcon(if (posterWallMode) Icons.Rounded.ViewList else Icons.Rounded.GridView, contentDescription = "Toggle Poster Wall", tint = MaterialTheme.colorScheme.onBackground, iconSize = 22.dp)
+                            CinarGlowIcon(
+                                if (posterWallMode) Icons.Rounded.ViewList else Icons.Rounded.GridView,
+                                contentDescription = CinarStrings.t("تبديل عرض الملصقات", "Toggle Poster Wall"),
+                                tint = MaterialTheme.colorScheme.onBackground,
+                                iconSize = 22.dp
+                            )
                         }
                         IconButton(onClick = onCleanDuplicates) {
-                            Icon(Icons.Rounded.CleaningServices, contentDescription = "Clean Duplicates")
+                            Icon(Icons.Rounded.CleaningServices, contentDescription = CinarStrings.t("تنظيف المكررات", "Clean Duplicates"))
                         }
                         IconButton(onClick = {
                             val json = onExportBackupJson()
@@ -193,9 +218,9 @@ fun CinarLibraryScreen(
                                 type = "text/plain"
                                 putExtra(Intent.EXTRA_TEXT, json)
                             }
-                            context.startActivity(Intent.createChooser(send, "Export CINAR Backup JSON"))
+                            context.startActivity(Intent.createChooser(send, exportBackupTitle))
                         }) {
-                            Icon(Icons.Rounded.IosShare, contentDescription = "Backup Export")
+                            Icon(Icons.Rounded.IosShare, contentDescription = CinarStrings.t("تصدير نسخة احتياطية", "Backup Export"))
                         }
                     }
                 }
@@ -215,38 +240,167 @@ fun CinarLibraryScreen(
                             .padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
+                        val onCard = MaterialTheme.colorScheme.onSurface
+                        val onCardMuted = MaterialTheme.colorScheme.onSurfaceVariant
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            StatBlock(CinarStrings.t("المحفوظات", "Saved"), "${items.size}", CinarPureWhite)
-                            StatBlock(CinarStrings.t("المشاهَد", "Watched"), "$watchedCount", CinarRoyalYellow)
-                            StatBlock(CinarStrings.t("الدول", "Countries"), "$countriesCount", CinarPureWhite)
-                            StatBlock(CinarStrings.t("اللحظات", "Moments"), "${bookmarks.size}", CinarCrimson)
+                            StatBlock(CinarStrings.t("المحفوظات", "Saved"), "${items.size}", onCard)
+                            StatBlock(CinarStrings.t("المشاهَد", "Watched"), "$watchedCount", accentPrimary)
+                            StatBlock(CinarStrings.t("الدول", "Countries"), "$countriesCount", onCard)
+                            StatBlock(CinarStrings.t("اللحظات", "Moments"), "${bookmarks.size}", accentSecondary)
                         }
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(CinarStrings.t("هدف المشاهدة الشهري", "Monthly Watch Goal"), style = MaterialTheme.typography.labelLarge)
-                                Text("$watchedCount / $watchGoalMonthly", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.Bold)
-                            }
-                            LinearProgressIndicator(
-                                progress = { animatedGoalProgress },
-                                color = CinarPureWhite,
-                                trackColor = Color.White.copy(alpha = 0.14f),
-                                modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(50))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            CinarGoalApertureRing(
+                                progress = goalProgress,
+                                watchedCount = watchedCount,
+                                goalCount = watchGoalMonthly,
+                                sizeDp = 76.dp
                             )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(CinarStrings.t("هدف المشاهدة الشهري", "Monthly Watch Goal"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = onCard)
+                                    Text("$watchedCount / $watchGoalMonthly", style = MaterialTheme.typography.labelMedium, color = onCard, fontWeight = FontWeight.Bold)
+                                }
+                                LinearProgressIndicator(
+                                    progress = { animatedGoalProgress },
+                                    color = accentPrimary,
+                                    trackColor = onCard.copy(alpha = 0.12f),
+                                    modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(50))
+                                )
+                                Text(
+                                    text = if (watchedCount >= watchGoalMonthly) CinarStrings.t("حققت هدف هذا الشهر!", "Monthly goal achieved!")
+                                    else CinarStrings.t("متبقي ${(watchGoalMonthly - watchedCount).coerceAtLeast(0)} أعمال لهدفك", "${(watchGoalMonthly - watchedCount).coerceAtLeast(0)} titles to goal"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = onCardMuted
+                                )
+                            }
+                        }
+                        // Media Breakdown Strip (Movies • Series • Anime)
+                        if (items.isNotEmpty()) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                val chipBg = MaterialTheme.colorScheme.surfaceContainer
+                                val chipBorder = accentPrimary.copy(alpha = 0.34f)
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = chipBg,
+                                    border = BorderStroke(0.8.dp, chipBorder)
+                                ) {
+                                    Text(
+                                        text = CinarStrings.t("أفلام $moviesCount", "Movies $moviesCount"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = onCard,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = chipBg,
+                                    border = BorderStroke(0.8.dp, chipBorder)
+                                ) {
+                                    Text(
+                                        text = CinarStrings.t("مسلسلات $seriesCount", "Series $seriesCount"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = onCard,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = chipBg,
+                                    border = BorderStroke(0.8.dp, chipBorder)
+                                ) {
+                                    Text(
+                                        text = CinarStrings.t("أنمي $animeCount", "Anime $animeCount"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = onCard,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = accentPrimary.copy(alpha = 0.16f),
+                                    border = BorderStroke(0.8.dp, accentPrimary.copy(alpha = 0.40f))
+                                ) {
+                                    Text(
+                                        text = CinarStrings.t("إكمال $completionPct%", "Completion $completionPct%"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = onCard,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                                avgPersonalRating?.let { avg ->
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = accentSecondary.copy(alpha = 0.18f),
+                                        border = BorderStroke(0.8.dp, accentSecondary.copy(alpha = 0.44f))
+                                    ) {
+                                        Text(
+                                            text = CinarStrings.t(
+                                                "متوسط تقييمك ★ ${String.format("%.1f", avg)}",
+                                                "Avg Rating ★ ${String.format("%.1f", avg)}"
+                                            ),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = onCard,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                }
+                                topFormatLabel?.let { fmt ->
+                                    val fmtText = when (fmt) {
+                                        "MOVIE" -> CinarStrings.t("ميلك: الأفلام", "Top: Movies")
+                                        "SERIES" -> CinarStrings.t("ميلك: المسلسلات", "Top: Series")
+                                        else -> CinarStrings.t("ميلك: الأنمي", "Top: Anime")
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = chipBg,
+                                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                    ) {
+                                        Text(
+                                            text = fmtText,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = onCardMuted,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
                         // Badges / Trophies row
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            CinarGlowIcon(Icons.Rounded.EmojiEvents, contentDescription = null, tint = CinarRoyalYellow, iconSize = 18.dp)
-                            if (items.size >= 5) CinarMetaPill("Collector ★", accent = CinarRoyalYellow)
-                            if (watchedCount >= 1) CinarMetaPill("Cinephile", accent = CinarPureWhite)
-                            if (countriesCount >= 2) CinarMetaPill("World Explorer", accent = CinarPureWhite)
-                            if (items.isEmpty()) Text(CinarStrings.t("أضف أعمالاً لفتح الشارات!", "Save titles to unlock trophies!"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CinarGlowIcon(Icons.Rounded.EmojiEvents, contentDescription = null, tint = accentPrimary, iconSize = 18.dp)
+                            if (items.size >= 5) CinarMetaPill(CinarStrings.t("جامع الروائع ★", "Collector ★"), accent = accentSecondary)
+                            if (watchedCount >= 1) CinarMetaPill(CinarStrings.t("عاشق السينما", "Cinephile"), accent = onCard)
+                            if (countriesCount >= 2) CinarMetaPill(CinarStrings.t("مسافر العوالم", "World Explorer"), accent = accentPrimary)
+                            if (animeCount >= 2) CinarMetaPill(CinarStrings.t("أوتاكو الأنمي", "Anime Otaku"), accent = accentPrimary)
+                            if (items.isEmpty()) Text(CinarStrings.t("أضف أعمالاً لفتح الشارات!", "Save titles to unlock trophies!"), style = MaterialTheme.typography.labelSmall, color = onCardMuted)
                         }
                     }
                 }
             }
 
-            // Status Filter Pills
+            // Status Filter Pills with live counts
             item {
+                val countsByStatus = remember(items) {
+                    items.groupingBy { it.listStatus }.eachCount()
+                }
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
                         val active = selectedStatus == null
@@ -257,16 +411,21 @@ fun CinarLibraryScreen(
                             interactionSource = interaction,
                             shape = RoundedCornerShape(50),
                             color = bg,
-                            border = BorderStroke(1.dp, if (active) CinarPureWhite else Color.White.copy(alpha = 0.18f)),
+                            border = BorderStroke(1.dp, if (active) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                             modifier = Modifier.height(48.dp).cinarPressScale(interaction, 0.94f)
                         ) {
                             Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 16.dp)) {
-                                Text(CinarStrings.t("الكل", "All"), color = if (active) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.onBackground, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
+                                Text(
+                                    "${CinarStrings.t("الكل", "All")} (${items.size})",
+                                    color = if (active) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.onBackground,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                )
                             }
                         }
                     }
                     items(LibraryStatus.entries) { status ->
                         val active = selectedStatus == status
+                        val count = countsByStatus[status.name] ?: 0
                         val interaction = remember { MutableInteractionSource() }
                         val bg by animateColorAsState(if (active) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.surfaceVariant, tween(200), label = "lib_st_bg")
                         Surface(
@@ -274,11 +433,15 @@ fun CinarLibraryScreen(
                             interactionSource = interaction,
                             shape = RoundedCornerShape(50),
                             color = bg,
-                            border = BorderStroke(1.dp, if (active) CinarPureWhite else Color.White.copy(alpha = 0.18f)),
+                            border = BorderStroke(1.dp, if (active) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                             modifier = Modifier.height(48.dp).cinarPressScale(interaction, 0.94f)
                         ) {
                             Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 16.dp)) {
-                                Text(CinarStrings.t(status.labelAr, status.labelEn), color = if (active) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.onBackground, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
+                                Text(
+                                    "${CinarStrings.t(status.labelAr, status.labelEn)} ($count)",
+                                    color = if (active) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.onBackground,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                )
                             }
                         }
                     }
@@ -295,7 +458,7 @@ fun CinarLibraryScreen(
                     Text(CinarStrings.t("القوائم المخصصة", "Custom Lists"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     OutlinedButton(
                         onClick = { showCreateListDialog = true },
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.30f)),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
                         modifier = Modifier.testTag("create_list_button")
                     ) {
                         CinarGlowIcon(Icons.Rounded.Add, contentDescription = null, iconSize = 16.dp, tint = MaterialTheme.colorScheme.onBackground)
@@ -315,7 +478,7 @@ fun CinarLibraryScreen(
                                 interactionSource = interaction,
                                 shape = RoundedCornerShape(16.dp),
                                 color = if (selectedListId == null) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.surfaceVariant,
-                                border = BorderStroke(1.dp, if (selectedListId == null) CinarPureWhite else Color.White.copy(alpha = 0.14f)),
+                                border = BorderStroke(1.dp, if (selectedListId == null) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                                 modifier = Modifier.height(48.dp).cinarPressScale(interaction, 0.95f)
                             ) {
                                 Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
@@ -336,7 +499,7 @@ fun CinarLibraryScreen(
                                 interactionSource = interaction,
                                 shape = RoundedCornerShape(16.dp),
                                 color = if (active) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.surfaceVariant,
-                                border = BorderStroke(1.dp, if (active) CinarPureWhite else Color.White.copy(alpha = 0.14f)),
+                                border = BorderStroke(1.dp, if (active) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                                 modifier = Modifier.height(48.dp).cinarPressScale(interaction, 0.95f)
                             ) {
                                 Row(modifier = Modifier.padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -345,7 +508,12 @@ fun CinarLibraryScreen(
                                         if (selectedListId == list.id) selectedListId = null
                                         onDeleteList(list.id)
                                     }) {
-                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete list", modifier = Modifier.size(18.dp), tint = Color.White)
+                                        Icon(
+                                            Icons.Rounded.DeleteOutline,
+                                            contentDescription = CinarStrings.t("حذف القائمة", "Delete list"),
+                                            modifier = Modifier.size(18.dp),
+                                            tint = if (active) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
                                 }
                             }
@@ -420,11 +588,10 @@ fun CinarLibraryScreen(
                                             .border(1.dp, accentPrimary.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
                                             .clickable(interactionSource = interaction, indication = null) { onItemOpen(entity.toMediaItem()) }
                                     ) {
-                                        AsyncImage(
-                                            model = entity.posterUrl ?: R.drawable.img_hero_cosmos_1798629629456,
+                                        com.example.ui.components.CinarArtworkImage(
+                                            item = entity.toMediaItem(),
+                                            preferBackdrop = false,
                                             contentDescription = entity.title,
-                                            error = painterResource(R.drawable.img_cinema_empty_1798629629943),
-                                            contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize()
                                         )
                                         Box(
@@ -450,11 +617,10 @@ fun CinarLibraryScreen(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
                     ) {
                         Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            AsyncImage(
-                                model = entity.posterUrl ?: R.drawable.img_hero_cosmos_1798629629456,
+                            com.example.ui.components.CinarArtworkImage(
+                                item = entity.toMediaItem(),
+                                preferBackdrop = false,
                                 contentDescription = entity.title,
-                                error = painterResource(R.drawable.img_cinema_empty_1798629629943),
-                                contentScale = ContentScale.Crop,
                                 modifier = Modifier
                                     .size(width = 58.dp, height = 84.dp)
                                     .clip(RoundedCornerShape(12.dp))
@@ -467,7 +633,7 @@ fun CinarLibraryScreen(
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                     st?.let { CinarMetaPill(CinarStrings.t(it.labelAr, it.labelEn), accent = accentPrimary) }
                                     entity.personalRating?.let { pr ->
-                                        CinarMetaPill("★ ${String.format("%.1f", pr)}", accent = CinarGold)
+                                        CinarMetaPill("★ ${String.format("%.1f", pr)}", accent = CinarChampagneGold)
                                     }
                                 }
                                 if (entity.journalNote.isNotBlank()) {
@@ -475,10 +641,10 @@ fun CinarLibraryScreen(
                                 }
                             }
                             IconButton(onClick = { editingItem = entity }) {
-                                Icon(Icons.Rounded.Edit, contentDescription = "Edit list, rating & note", tint = accentPrimary)
+                                Icon(Icons.Rounded.Edit, contentDescription = CinarStrings.t("تعديل القائمة والتقييم والملاحظة", "Edit list, rating & note"), tint = accentPrimary)
                             }
                             IconButton(onClick = { onRemoveItem(entity.mediaId) }) {
-                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove")
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = CinarStrings.t("إزالة", "Remove"))
                             }
                         }
                     }
@@ -501,7 +667,7 @@ fun CinarLibraryScreen(
                                         Text(bm.label, style = MaterialTheme.typography.bodyMedium)
                                     }
                                     IconButton(onClick = { onDeleteBookmark(bm.id) }) {
-                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete bookmark")
+                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = CinarStrings.t("حذف اللحظة", "Delete bookmark"))
                                     }
                                 }
                             }
@@ -556,7 +722,11 @@ fun CinarLibraryScreen(
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         LibraryStatus.entries.forEach { st ->
                             val active = pickedStatus == st.name
-                            val chipFg = if (active && accentPrimary.luminance() > 0.44f) Color(0xFF140C02) else Color.White
+                            val chipFg = if (active) {
+                                if (accentPrimary.luminance() > 0.44f) Color(0xFF140C02) else Color.White
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
                             Surface(
                                 onClick = { pickedStatus = st.name },
                                 shape = RoundedCornerShape(50),
@@ -597,7 +767,7 @@ fun CinarLibraryScreen(
                             }
                         }
                     }
-                    Text("★ ${String.format("%.1f", myRating)}", color = CinarGold, fontWeight = FontWeight.Bold)
+                    Text("★ ${String.format("%.1f", myRating)}", color = CinarChampagneGold, fontWeight = FontWeight.Bold)
                     Slider(value = myRating, onValueChange = { myRating = it }, valueRange = 1f..10f)
                     OutlinedTextField(
                         value = note,

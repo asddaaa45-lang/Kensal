@@ -16,6 +16,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,6 +25,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -42,6 +45,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -63,25 +67,28 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.example.core.AnimeFranchise
 import com.example.core.CinarStrings
 import com.example.core.RealAvatarCategory
 import com.example.core.RealAvatarOption
-import com.example.ui.theme.CinarCrimson
+import com.example.ui.theme.CinarChampagneGold
+import com.example.ui.theme.CinarOliveMuted
+import com.example.ui.theme.CinarOliveSoft
 import com.example.ui.theme.CinarPureWhite
-import com.example.ui.theme.CinarRoyalYellow
+import com.example.ui.theme.CinarWarmStone
 import com.example.ui.theme.LocalCinarIconGlowCrimson
 import com.example.ui.theme.LocalCinarIconGlowYellow
 import kotlinx.coroutines.delay
 
 private val builtInMonochromeEmblems = listOf(
-    "avatar_nuvio_royal" to ("شعار ملكي" to "Royal Crest"),
-    "avatar_nuvio_crimson" to ("شعار قرمزي" to "Crimson Crest"),
-    "avatar_nuvio_gold" to ("شعار نجمي" to "Star Crest")
+    "avatar_nuvio_royal" to ("شعار أوبسيديان" to "Obsidian Crest"),
+    "avatar_nuvio_crimson" to ("شعار زيتي" to "Olive Crest"),
+    "avatar_nuvio_gold" to ("شعار حجر دافئ" to "Warm Stone Crest")
 )
 
 /**
- * Interactive real-photo avatar picker (Actors, Anime Characters, Game Heroes, Gallery Album,
- * and offline Monochrome crests). Zero AI-generated portraits.
+ * Interactive real-photo avatar picker organized independently per Anime franchise
+ * plus Movies & TV stars, zero-permission Photo Picker, and offline CINAR crests.
  */
 @Composable
 fun CinarRealAvatarPicker(
@@ -96,12 +103,16 @@ fun CinarRealAvatarPicker(
     onPickPhotoUri: (Uri?) -> Unit,
     onSelectRemoteAvatar: (RealAvatarOption) -> Unit,
     onSelectBuiltInEmblem: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    franchiseAvatars: Map<String, List<RealAvatarOption>> = emptyMap(),
+    loadingFranchiseId: String? = null,
+    onLoadFranchise: (AnimeFranchise) -> Unit = {},
+    onPreloadFranchises: () -> Unit = {}
 ) {
     var selectedCategory by remember { mutableStateOf(RealAvatarCategory.ALL) }
+    var selectedFranchise by remember { mutableStateOf<AnimeFranchise?>(null) }
     var searchQuery by remember { mutableStateOf("") }
     var showAllItems by remember { mutableStateOf(false) }
-    val context = LocalContext.current
 
     val yellowGlow = LocalCinarIconGlowYellow.current
     val crimsonGlow = LocalCinarIconGlowCrimson.current
@@ -114,9 +125,20 @@ fun CinarRealAvatarPicker(
         }
     }
 
-    LaunchedEffect(selectedCategory, searchQuery) {
-        if (searchQuery.isNotBlank()) delay(350)
-        onLoadAvatars(selectedCategory, searchQuery)
+    LaunchedEffect(Unit) {
+        onPreloadFranchises()
+    }
+
+    LaunchedEffect(selectedCategory, selectedFranchise, searchQuery) {
+        if (searchQuery.isNotBlank()) {
+            delay(350)
+            val searchCat = if (selectedFranchise != null) RealAvatarCategory.ANIME else selectedCategory
+            onLoadAvatars(searchCat, searchQuery)
+        } else if (selectedFranchise != null) {
+            onLoadFranchise(selectedFranchise!!)
+        } else {
+            onLoadAvatars(selectedCategory, "")
+        }
     }
 
     Column(
@@ -191,8 +213,8 @@ fun CinarRealAvatarPicker(
                 }
                 Text(
                     text = CinarStrings.t(
-                        "صور حقيقية للممثلين وشخصيات الأنمي والألعاب (بدون صور ذكاء اصطناعي)",
-                        "Real actor, anime & game photos — zero AI-generated faces"
+                        "شخصيات كل أنمي مستقلة + نجوم الأفلام والمسلسلات (بدون ذكاء اصطناعي)",
+                        "Dedicated anime collections + Movies & TV stars — zero AI faces"
                     ),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -200,73 +222,62 @@ fun CinarRealAvatarPicker(
             }
         }
 
-        // Category Filter Pills
-        val categories = remember {
-            listOf(
-                Triple(RealAvatarCategory.ALL, "✨", "الكل" to "All"),
-                Triple(RealAvatarCategory.ACTOR, "🎬", "ممثلين" to "Actors"),
-                Triple(RealAvatarCategory.ANIME, "⚡", "أنمي" to "Anime"),
-                Triple(RealAvatarCategory.GAME, "🎮", "ألعاب" to "Games")
-            )
-        }
+        // Independent Tab Strip: All, Movies & TV, then each Anime Franchise separately
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            categories.forEach { (cat, emoji, labels) ->
-                val isSelected = selectedCategory == cat
-                val bg by animateColorAsState(
-                    targetValue = if (isSelected) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
-                    animationSpec = tween(200),
-                    label = "avatar_cat_bg_${cat.name}"
-                )
-                val fg = if (isSelected) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.onBackground
-                val interaction = remember { MutableInteractionSource() }
-                Surface(
-                    onClick = {
-                        selectedCategory = cat
-                        showAllItems = false
-                    },
-                    interactionSource = interaction,
-                    shape = RoundedCornerShape(50),
-                    color = bg,
-                    border = BorderStroke(
-                        1.dp,
-                        if (isSelected) CinarPureWhite else Color.White.copy(alpha = 0.16f)
-                    ),
-                    modifier = Modifier
-                        .height(48.dp)
-                        .cinarPressScale(interaction, 0.95f)
-                        .testTag("avatar_category_${cat.name.lowercase()}")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        CinarGlowEmoji(emoji = emoji, sizeSp = 15, glowSizeDp = 24.dp, tint = fg)
-                        Text(
-                            text = CinarStrings.t(labels.first, labels.second),
-                            color = fg,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Medium
-                        )
-                    }
+            AvatarFilterTabPill(
+                emoji = "✨",
+                label = CinarStrings.t("الكل", "All"),
+                isSelected = selectedFranchise == null && selectedCategory == RealAvatarCategory.ALL,
+                tag = "avatar_category_all",
+                onClick = {
+                    selectedFranchise = null
+                    selectedCategory = RealAvatarCategory.ALL
+                    searchQuery = ""
+                    showAllItems = false
                 }
+            )
+            AvatarFilterTabPill(
+                emoji = "🎬",
+                label = CinarStrings.t("الأفلام والمسلسلات", "Movies & TV"),
+                isSelected = selectedFranchise == null && selectedCategory == RealAvatarCategory.ACTOR,
+                tag = "avatar_category_actor",
+                onClick = {
+                    selectedFranchise = null
+                    selectedCategory = RealAvatarCategory.ACTOR
+                    searchQuery = ""
+                    showAllItems = false
+                }
+            )
+            AnimeFranchise.entries.forEach { franchise ->
+                AvatarFilterTabPill(
+                    emoji = "⚡",
+                    label = CinarStrings.t(franchise.labelAr, franchise.labelEn),
+                    isSelected = selectedFranchise == franchise,
+                    tag = "avatar_franchise_${franchise.id}",
+                    onClick = {
+                        selectedFranchise = franchise
+                        selectedCategory = RealAvatarCategory.ANIME
+                        searchQuery = ""
+                        showAllItems = false
+                    }
+                )
             }
         }
 
-        // Instant Search Field for Actors / Anime / Game Heroes
+        // Instant Search Field
         OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it.take(40) },
             placeholder = {
                 Text(
                     CinarStrings.t(
-                        "ابحث عن ممثل، شخصية أنمي، أو بطل ألعاب...",
-                        "Search actor, anime character, or game hero..."
+                        "ابحث عن شخصية أنمي أو نجم فيلم أو مسلسل...",
+                        "Search anime character or movie/TV star..."
                     ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -290,9 +301,14 @@ fun CinarRealAvatarPicker(
             singleLine = true,
             shape = RoundedCornerShape(18.dp),
             colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = CinarPureWhite,
-                unfocusedBorderColor = Color.White.copy(alpha = 0.18f),
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                focusedBorderColor = CinarOliveSoft,
+                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                cursorColor = CinarOliveSoft,
+                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.62f),
                 unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
             ),
             modifier = Modifier
@@ -300,13 +316,12 @@ fun CinarRealAvatarPicker(
                 .testTag("avatar_search_input")
         )
 
-        // Quick Popular Character Chips per Category
-        val quickPicks = remember(selectedCategory) {
-            when (selectedCategory) {
-                RealAvatarCategory.ANIME -> listOf("Gojo", "Luffy", "Levi", "Killua", "Naruto", "Zoro", "Eren", "Tanjiro", "Goku")
-                RealAvatarCategory.GAME -> listOf("Link", "Mario", "Cloud", "Snake", "Sonic", "Ryu", "Arcane", "Witcher")
-                RealAvatarCategory.ACTOR -> listOf("Keanu", "Cillian", "Ana de Armas", "Zendaya", "Tom Hardy")
-                RealAvatarCategory.ALL -> listOf("Gojo", "Luffy", "Link", "Levi", "Arcane", "Keanu")
+        // Quick Popular Search Chips (Anime + Movies & TV only)
+        val quickPicks = remember(selectedCategory, selectedFranchise) {
+            when {
+                selectedFranchise != null -> listOf("Gojo", "Tanjiro", "Levi", "Luffy", "Naruto", "Killua", "Light")
+                selectedCategory == RealAvatarCategory.ACTOR -> listOf("Keanu", "Cillian", "Ana de Armas", "Zendaya", "Tom Hardy", "Bryan Cranston")
+                else -> listOf("Gojo", "Tanjiro", "Levi", "Luffy", "Naruto", "Killua", "Light", "Keanu", "Cillian", "Zendaya")
             }
         }
         Row(
@@ -320,14 +335,17 @@ fun CinarRealAvatarPicker(
                 Surface(
                     onClick = { searchQuery = if (isPresetActive) "" else preset },
                     shape = RoundedCornerShape(50),
-                    color = if (isPresetActive) CinarPureWhite else Color(0xFF141419),
-                    border = BorderStroke(1.dp, if (isPresetActive) CinarPureWhite else Color.White.copy(alpha = 0.16f)),
+                    color = if (isPresetActive) Color(0xFF232B20) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.86f),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isPresetActive) CinarOliveSoft else MaterialTheme.colorScheme.outlineVariant
+                    ),
                     modifier = Modifier.height(48.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
                         Text(
                             text = preset,
-                            color = if (isPresetActive) Color.Black else CinarPureWhite,
+                            color = if (isPresetActive) CinarPureWhite else MaterialTheme.colorScheme.onSurface,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -336,178 +354,198 @@ fun CinarRealAvatarPicker(
             }
         }
 
-        val categoryFilteredAvatars = remember(realAvatars, selectedCategory) {
-            if (selectedCategory == RealAvatarCategory.ALL) realAvatars
-            else realAvatars.filter { it.category == selectedCategory }
-        }
-
-        // Real Avatars 3-Column Non-Nested Grid
-        if (isLoading && categoryFilteredAvatars.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(140.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CircularProgressIndicator(color = CinarPureWhite, strokeWidth = 2.dp, modifier = Modifier.size(28.dp))
-                    Text(
-                        text = CinarStrings.t("جاري جلب الصور الحقيقية...", "Fetching real photos..."),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+        // Main Content Area
+        when {
+            // 1. Instant Search Grid
+            searchQuery.isNotBlank() -> {
+                val results = remember(realAvatars, selectedCategory, selectedFranchise) {
+                    when {
+                        selectedFranchise != null -> realAvatars.filter { it.category == RealAvatarCategory.ANIME }
+                        selectedCategory == RealAvatarCategory.ACTOR -> realAvatars.filter { it.category == RealAvatarCategory.ACTOR }
+                        else -> realAvatars
+                    }
                 }
+                AvatarGridSection(
+                    items = results,
+                    isLoading = isLoading,
+                    showAllItems = showAllItems,
+                    pickedPhotoUri = pickedPhotoUri,
+                    selectedRemoteUrl = selectedRemoteUrl,
+                    onToggleShowAll = { showAllItems = !showAllItems },
+                    onRetry = {
+                        val searchCat = if (selectedFranchise != null) RealAvatarCategory.ANIME else selectedCategory
+                        onLoadAvatars(searchCat, searchQuery)
+                    },
+                    onSelectOption = { opt ->
+                        onPickPhotoUri(null)
+                        onSelectRemoteAvatar(opt)
+                    }
+                )
             }
-        } else if (categoryFilteredAvatars.isEmpty()) {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
+
+            // 2. Specific Independent Anime Franchise Grid
+            selectedFranchise != null -> {
+                val franchise = selectedFranchise!!
+                val itemsForFranchise = franchiseAvatars[franchise.id].orEmpty()
+                val isFranchiseLoading = loadingFranchiseId == franchise.id
                 Row(
-                    modifier = Modifier.padding(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(
-                        text = CinarStrings.t(
-                            "لم نعثر على صور مطابقة. جرّب اسماً آخر أو اختر من الشعارات بالأسفل.",
-                            "No matches found. Try another name or pick a crest below."
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(onClick = { onLoadAvatars(selectedCategory, searchQuery) }) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = CinarStrings.t("تحديث", "Retry"), tint = CinarPureWhite)
-                    }
-                }
-            }
-        } else {
-            val visibleList = remember(categoryFilteredAvatars, showAllItems) {
-                if (showAllItems) categoryFilteredAvatars.take(27) else categoryFilteredAvatars.take(9)
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                visibleList.chunked(3).forEach { rowItems ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        rowItems.forEach { option ->
-                            val isChosen = pickedPhotoUri == null && selectedRemoteUrl == option.imageUrl
-                            val itemInteraction = remember { MutableInteractionSource() }
-                            val badgeEmoji = when (option.category) {
-                                RealAvatarCategory.ACTOR -> "🎬"
-                                RealAvatarCategory.ANIME -> "⚡"
-                                RealAvatarCategory.GAME -> "🎮"
-                                RealAvatarCategory.ALL -> "✨"
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(18.dp),
-                                color = if (isChosen) Color.White.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.56f),
-                                border = BorderStroke(
-                                    if (isChosen) 1.8.dp else 1.dp,
-                                    if (isChosen) CinarPureWhite else Color.White.copy(alpha = 0.12f)
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .cinarPressScale(itemInteraction, 0.95f)
-                                    .clickable(
-                                        interactionSource = itemInteraction,
-                                        indication = LocalIndication.current
-                                    ) {
-                                        onPickPhotoUri(null)
-                                        onSelectRemoteAvatar(option)
-                                    }
-                                    .testTag("real_avatar_${option.id}")
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(8.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        val imgReq = remember(option.imageUrl) {
-                                            ImageRequest.Builder(context)
-                                                .data(option.imageUrl)
-                                                .crossfade(true)
-                                                .build()
-                                        }
-                                        AsyncImage(
-                                            model = imgReq,
-                                            contentDescription = option.name,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier
-                                                .size(66.dp)
-                                                .clip(CircleShape)
-                                                .background(Color(0xFF1A1A22))
-                                                .border(
-                                                    if (isChosen) 2.dp else 1.dp,
-                                                    if (isChosen) Brush.sweepGradient(listOf(CinarPureWhite, CinarRoyalYellow, CinarCrimson, CinarPureWhite))
-                                                    else Brush.linearGradient(listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.12f))),
-                                                    CircleShape
-                                                )
-                                        )
-                                        Box(modifier = Modifier.align(Alignment.BottomStart)) {
-                                            CinarGlowEmoji(emoji = badgeEmoji, sizeSp = 11, glowSizeDp = 20.dp)
-                                        }
-                                        if (isChosen) {
-                                            Surface(
-                                                shape = CircleShape,
-                                                color = CinarPureWhite,
-                                                modifier = Modifier.align(Alignment.BottomEnd).size(20.dp)
-                                            ) {
-                                                Box(contentAlignment = Alignment.Center) {
-                                                    Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.Black, modifier = Modifier.size(13.dp))
-                                                }
-                                            }
-                                        }
-                                    }
-                                    Text(
-                                        text = option.name,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = if (isChosen) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onBackground,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        textAlign = TextAlign.Center
-                                    )
-                                    if (option.subtitle.isNotBlank()) {
-                                        Text(
-                                            text = option.subtitle,
-                                            fontSize = 10.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            textAlign = TextAlign.Center
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        repeat(3 - rowItems.size) {
-                            Spacer(Modifier.weight(1f))
-                        }
-                    }
-                }
-
-                if (categoryFilteredAvatars.size > 9) {
-                    OutlinedButton(
-                        onClick = { showAllItems = !showAllItems },
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
-                        shape = RoundedCornerShape(50),
-                        modifier = Modifier.fillMaxWidth().height(48.dp)
-                    ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        CinarGlowEmoji(emoji = "⚡", sizeSp = 15, glowSizeDp = 24.dp)
                         Text(
-                            text = if (showAllItems) {
-                                CinarStrings.t("عرض أقل", "Show Fewer")
-                            } else {
-                                CinarStrings.t("عرض المزيد (${categoryFilteredAvatars.size})", "Show More (${categoryFilteredAvatars.size})")
-                            },
-                            color = MaterialTheme.colorScheme.onBackground,
-                            fontWeight = FontWeight.Bold
+                            text = CinarStrings.t(franchise.labelAr, franchise.labelEn),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onBackground
                         )
+                    }
+                    if (itemsForFranchise.isNotEmpty()) {
+                        Text(
+                            text = "${itemsForFranchise.size} ${CinarStrings.t("شخصية", "characters")}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                AvatarGridSection(
+                    items = itemsForFranchise,
+                    isLoading = isFranchiseLoading,
+                    showAllItems = showAllItems,
+                    pickedPhotoUri = pickedPhotoUri,
+                    selectedRemoteUrl = selectedRemoteUrl,
+                    onToggleShowAll = { showAllItems = !showAllItems },
+                    onRetry = { onLoadFranchise(franchise) },
+                    onSelectOption = { opt ->
+                        onPickPhotoUri(null)
+                        onSelectRemoteAvatar(opt)
+                    }
+                )
+            }
+
+            // 3. Movies & TV Stars Dedicated Grid
+            selectedCategory == RealAvatarCategory.ACTOR -> {
+                val actors = remember(realAvatars) {
+                    realAvatars.filter { it.category == RealAvatarCategory.ACTOR }
+                }
+                AvatarGridSection(
+                    items = actors,
+                    isLoading = isLoading,
+                    showAllItems = showAllItems,
+                    pickedPhotoUri = pickedPhotoUri,
+                    selectedRemoteUrl = selectedRemoteUrl,
+                    onToggleShowAll = { showAllItems = !showAllItems },
+                    onRetry = { onLoadAvatars(RealAvatarCategory.ACTOR, "") },
+                    onSelectOption = { opt ->
+                        onPickPhotoUri(null)
+                        onSelectRemoteAvatar(opt)
+                    }
+                )
+            }
+
+            // 4. ALL Tab: Grouped Horizontal Rows — Movies & TV + Independent Row per Anime Franchise
+            else -> {
+                val actors = remember(realAvatars) {
+                    realAvatars.filter { it.category == RealAvatarCategory.ACTOR }
+                }
+                val loadedFranchises = remember(franchiseAvatars) {
+                    AnimeFranchise.entries.filter { !franchiseAvatars[it.id].isNullOrEmpty() }
+                }
+                val isInitialEmpty = actors.isEmpty() && loadedFranchises.isEmpty()
+
+                if (isInitialEmpty && (isLoading || loadingFranchiseId != null)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(140.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                color = CinarPureWhite,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(28.dp)
+                            )
+                            Text(
+                                text = CinarStrings.t("جاري تحميل المجموعات...", "Loading collections..."),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                } else if (isInitialEmpty) {
+                    AvatarEmptyRetryCard(
+                        onRetry = {
+                            onLoadAvatars(RealAvatarCategory.ALL, "")
+                            onPreloadFranchises()
+                        }
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        if (actors.isNotEmpty()) {
+                            AvatarHorizontalCollectionRow(
+                                emoji = "🎬",
+                                title = CinarStrings.t("نجوم الأفلام والمسلسلات", "Movies & TV Stars"),
+                                items = actors,
+                                pickedPhotoUri = pickedPhotoUri,
+                                selectedRemoteUrl = selectedRemoteUrl,
+                                onSeeAll = {
+                                    selectedFranchise = null
+                                    selectedCategory = RealAvatarCategory.ACTOR
+                                    showAllItems = false
+                                },
+                                onSelectOption = { opt ->
+                                    onPickPhotoUri(null)
+                                    onSelectRemoteAvatar(opt)
+                                }
+                            )
+                        }
+
+                        loadedFranchises.forEach { franchise ->
+                            val list = franchiseAvatars[franchise.id].orEmpty()
+                            if (list.isNotEmpty()) {
+                                AvatarHorizontalCollectionRow(
+                                    emoji = "⚡",
+                                    title = CinarStrings.t(franchise.labelAr, franchise.labelEn),
+                                    items = list,
+                                    pickedPhotoUri = pickedPhotoUri,
+                                    selectedRemoteUrl = selectedRemoteUrl,
+                                    onSeeAll = {
+                                        selectedFranchise = franchise
+                                        selectedCategory = RealAvatarCategory.ANIME
+                                        showAllItems = false
+                                    },
+                                    onSelectOption = { opt ->
+                                        onPickPhotoUri(null)
+                                        onSelectRemoteAvatar(opt)
+                                    }
+                                )
+                            }
+                        }
+
+                        if (loadedFranchises.size < AnimeFranchise.entries.size && loadingFranchiseId != null) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    color = CinarChampagneGold,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = CinarStrings.t("جاري تحميل بقية الأنميات...", "Loading more anime..."),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -529,7 +567,10 @@ fun CinarRealAvatarPicker(
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = if (isChosen) Color.White.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.50f),
-                    border = BorderStroke(if (isChosen) 1.5.dp else 1.dp, if (isChosen) CinarPureWhite else Color.White.copy(alpha = 0.12f)),
+                    border = BorderStroke(
+                        if (isChosen) 1.5.dp else 1.dp,
+                        if (isChosen) CinarPureWhite else Color.White.copy(alpha = 0.12f)
+                    ),
                     modifier = Modifier
                         .weight(1f)
                         .height(54.dp)
@@ -563,6 +604,331 @@ fun CinarRealAvatarPicker(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AvatarFilterTabPill(
+    emoji: String,
+    label: String,
+    isSelected: Boolean,
+    tag: String,
+    onClick: () -> Unit
+) {
+    val bg by animateColorAsState(
+        targetValue = if (isSelected) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+        animationSpec = tween(200),
+        label = "avatar_tab_bg_$tag"
+    )
+    val fg = if (isSelected) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.onBackground
+    val interaction = remember { MutableInteractionSource() }
+    Surface(
+        onClick = onClick,
+        interactionSource = interaction,
+        shape = RoundedCornerShape(50),
+        color = bg,
+        border = BorderStroke(
+            1.dp,
+            if (isSelected) CinarPureWhite else Color.White.copy(alpha = 0.16f)
+        ),
+        modifier = Modifier
+            .height(48.dp)
+            .cinarPressScale(interaction, 0.95f)
+            .testTag(tag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            CinarGlowEmoji(emoji = emoji, sizeSp = 14, glowSizeDp = 22.dp, tint = fg)
+            Text(
+                text = label,
+                color = fg,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Medium,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun AvatarHorizontalCollectionRow(
+    emoji: String,
+    title: String,
+    items: List<RealAvatarOption>,
+    pickedPhotoUri: Uri?,
+    selectedRemoteUrl: String?,
+    onSeeAll: () -> Unit,
+    onSelectOption: (RealAvatarOption) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                CinarGlowEmoji(emoji = emoji, sizeSp = 15, glowSizeDp = 24.dp)
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Text(
+                text = CinarStrings.t("عرض الكل", "See All"),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = CinarChampagneGold,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(onClick = onSeeAll)
+                    .padding(horizontal = 8.dp, vertical = 12.dp)
+            )
+        }
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(end = 6.dp),
+            modifier = Modifier.cinarIsolateHorizontalScroll()
+        ) {
+            items(items.take(12), key = { it.id }) { option ->
+                RealAvatarOptionCard(
+                    option = option,
+                    isChosen = pickedPhotoUri == null && selectedRemoteUrl == option.imageUrl,
+                    onClick = { onSelectOption(option) },
+                    modifier = Modifier.width(106.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AvatarGridSection(
+    items: List<RealAvatarOption>,
+    isLoading: Boolean,
+    showAllItems: Boolean,
+    pickedPhotoUri: Uri?,
+    selectedRemoteUrl: String?,
+    onToggleShowAll: () -> Unit,
+    onRetry: () -> Unit,
+    onSelectOption: (RealAvatarOption) -> Unit
+) {
+    if (isLoading && items.isEmpty()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(140.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CircularProgressIndicator(
+                    color = CinarPureWhite,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(28.dp)
+                )
+                Text(
+                    text = CinarStrings.t("جاري جلب الصور الحقيقية...", "Fetching real photos..."),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    } else if (items.isEmpty()) {
+        AvatarEmptyRetryCard(onRetry = onRetry)
+    } else {
+        val visibleList = remember(items, showAllItems) {
+            if (showAllItems) items.take(27) else items.take(9)
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            visibleList.chunked(3).forEach { rowItems ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    rowItems.forEach { option ->
+                        RealAvatarOptionCard(
+                            option = option,
+                            isChosen = pickedPhotoUri == null && selectedRemoteUrl == option.imageUrl,
+                            onClick = { onSelectOption(option) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    repeat(3 - rowItems.size) {
+                        Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+
+            if (items.size > 9) {
+                OutlinedButton(
+                    onClick = onToggleShowAll,
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                ) {
+                    Text(
+                        text = if (showAllItems) {
+                            CinarStrings.t("عرض أقل", "Show Fewer")
+                        } else {
+                            CinarStrings.t("عرض المزيد (${items.size})", "Show More (${items.size})")
+                        },
+                        color = MaterialTheme.colorScheme.onBackground,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AvatarEmptyRetryCard(onRetry: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = CinarStrings.t(
+                    "لم نعثر على صور مطابقة. جرّب اسماً آخر أو اختر من الشعارات بالأسفل.",
+                    "No matches found. Try another name or pick a crest below."
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(onClick = onRetry) {
+                Icon(
+                    Icons.Rounded.Refresh,
+                    contentDescription = CinarStrings.t("تحديث", "Retry"),
+                    tint = MaterialTheme.colorScheme.onBackground
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RealAvatarOptionCard(
+    option: RealAvatarOption,
+    isChosen: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val itemInteraction = remember { MutableInteractionSource() }
+    val badgeEmoji = when (option.category) {
+        RealAvatarCategory.ACTOR -> "🎬"
+        RealAvatarCategory.ANIME -> "⚡"
+        RealAvatarCategory.ALL -> "✨"
+    }
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = if (isChosen) Color.White.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.56f),
+        border = BorderStroke(
+            if (isChosen) 1.8.dp else 1.dp,
+            if (isChosen) CinarPureWhite else Color.White.copy(alpha = 0.12f)
+        ),
+        modifier = modifier
+            .cinarPressScale(itemInteraction, 0.95f)
+            .clickable(
+                interactionSource = itemInteraction,
+                indication = LocalIndication.current,
+                onClick = onClick
+            )
+            .testTag("real_avatar_${option.id}")
+    ) {
+        Column(
+            modifier = Modifier.padding(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                val imgReq = remember(option.imageUrl) {
+                    ImageRequest.Builder(context)
+                        .data(option.imageUrl)
+                        .crossfade(true)
+                        .build()
+                }
+                AsyncImage(
+                    model = imgReq,
+                    contentDescription = option.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(66.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surface)
+                        .border(
+                            if (isChosen) 2.dp else 1.dp,
+                            if (isChosen) Brush.sweepGradient(
+                                listOf(CinarPureWhite, CinarWarmStone, CinarOliveSoft, CinarPureWhite)
+                            )
+                            else Brush.linearGradient(
+                                listOf(Color.White.copy(alpha = 0.24f), CinarOliveMuted.copy(alpha = 0.20f))
+                            ),
+                            CircleShape
+                        )
+                )
+                Box(modifier = Modifier.align(Alignment.BottomStart)) {
+                    CinarGlowEmoji(emoji = badgeEmoji, sizeSp = 11, glowSizeDp = 20.dp)
+                }
+                if (isChosen) {
+                    Surface(
+                        shape = CircleShape,
+                        color = CinarPureWhite,
+                        modifier = Modifier.align(Alignment.BottomEnd).size(20.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = Color.Black,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                    }
+                }
+            }
+            Text(
+                text = option.name,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (isChosen) FontWeight.ExtraBold else FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
+            if (option.subtitle.isNotBlank()) {
+                Text(
+                    text = option.subtitle,
+                    fontSize = 10.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
+                )
             }
         }
     }

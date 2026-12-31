@@ -10,11 +10,11 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
-import com.example.R
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
@@ -55,7 +55,7 @@ fun handleFirestoreError(exception: Throwable, operationType: OperationType, pat
         ?: causes.firstOrNull { it !is CancellationException }
         ?: exception
 
-    val currentUser = Firebase.auth.currentUser
+    val currentUser = runCatching { Firebase.auth.currentUser }.getOrNull()
     val providerInfoList = currentUser?.providerData?.map { provider ->
         JSONObject().apply {
             put("providerId", provider.providerId)
@@ -167,22 +167,45 @@ data class CloudProgressItem(
 
 class FirebaseSyncRepository(context: Context) {
     private val appContext = context.applicationContext
-    private val db: FirebaseFirestore = FirebaseFirestore.getInstance(
-        appContext.getString(R.string.firestore_database_id)
-    )
-    private val auth: FirebaseAuth = Firebase.auth
+    private val isFirebaseInitialized: Boolean
+        get() = runCatching { FirebaseApp.getApps(appContext).isNotEmpty() }.getOrDefault(false)
 
-    val currentUser: FirebaseUser? get() = auth.currentUser
+    private val dbOrNull: FirebaseFirestore?
+        get() = if (!isFirebaseInitialized) null else runCatching {
+            val dbIdRes = appContext.resources.getIdentifier("firestore_database_id", "string", appContext.packageName)
+            if (dbIdRes != 0) {
+                FirebaseFirestore.getInstance(appContext.getString(dbIdRes))
+            } else {
+                FirebaseFirestore.getInstance()
+            }
+        }.getOrNull()
+
+    private val authOrNull: FirebaseAuth?
+        get() = if (!isFirebaseInitialized) null else runCatching { Firebase.auth }.getOrNull()
+
+    private fun requireDb(): FirebaseFirestore =
+        dbOrNull ?: throw IllegalStateException("Firebase is not configured. Add app/google-services.json to enable cloud sync.")
+
+    val currentUser: FirebaseUser? get() = authOrNull?.currentUser
 
     private fun requireUserId(): String =
-        auth.currentUser?.uid ?: throw IllegalStateException("Please sign in with Google to use cloud sync and social features.")
+        currentUser?.uid ?: throw IllegalStateException("Please sign in with Google to use cloud sync and social features.")
 
     suspend fun signInWithGoogle(context: Context): Result<FirebaseUser> {
+        val auth = authOrNull
+            ?: return Result.failure(IllegalStateException("Firebase is not configured. Add app/google-services.json to enable Google Sign-In."))
         val activity = context.findActivity()
             ?: return Result.failure(IllegalStateException("Unable to launch Google Sign-In without an Activity context."))
         val clientId = try {
-            context.getString(R.string.default_web_client_id)
+            val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
+            if (resId == 0) {
+                return Result.failure(IllegalStateException("Google Sign-In configuration missing (add app/google-services.json)."))
+            }
+            context.getString(resId)
         } catch (_: Exception) {
+            return Result.failure(IllegalStateException("Google Sign-In configuration missing."))
+        }
+        if (clientId.isBlank()) {
             return Result.failure(IllegalStateException("Google Sign-In configuration missing."))
         }
         val credentialManager = CredentialManager.create(context)
@@ -218,7 +241,7 @@ class FirebaseSyncRepository(context: Context) {
             } catch (e: Exception) {
                 Log.w("Auth", "Failed to clear credential state: ${e.message}")
             } finally {
-                auth.signOut()
+                authOrNull?.signOut()
             }
         }
     }
@@ -226,7 +249,7 @@ class FirebaseSyncRepository(context: Context) {
     private suspend fun ensureUserProfile(user: FirebaseUser): Result<Unit> {
         val path = "users/${user.uid}"
         return try {
-            val docRef = db.collection("users").document(user.uid)
+            val docRef = requireDb().collection("users").document(user.uid)
             val snap = docRef.get().await()
             if (!snap.exists()) {
                 val payload = mapOf(
@@ -264,7 +287,7 @@ class FirebaseSyncRepository(context: Context) {
             val uid = requireUserId()
             val safeId = sanitizeId(mediaId)
             path = "users/$uid/library/$safeId"
-            val docRef = db.collection("users").document(uid).collection("library").document(safeId)
+            val docRef = requireDb().collection("users").document(uid).collection("library").document(safeId)
             val existing = docRef.get().await()
             if (existing.exists()) {
                 val updates = mapOf(
@@ -309,7 +332,7 @@ class FirebaseSyncRepository(context: Context) {
             val uid = requireUserId()
             val safeId = sanitizeId(mediaId)
             path = "users/$uid/library/$safeId"
-            db.collection("users").document(uid).collection("library").document(safeId).delete().await()
+            requireDb().collection("users").document(uid).collection("library").document(safeId).delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -324,7 +347,7 @@ class FirebaseSyncRepository(context: Context) {
         return try {
             val uid = requireUserId()
             path = "users/$uid/library"
-            val snap = db.collection("users").document(uid).collection("library").get().await()
+            val snap = requireDb().collection("users").document(uid).collection("library").get().await()
             val items = snap.toObjects(CloudLibraryItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
             Result.success(items)
         } catch (e: CancellationException) {
@@ -348,7 +371,7 @@ class FirebaseSyncRepository(context: Context) {
             val uid = requireUserId()
             val safeId = sanitizeId(mediaId)
             path = "users/$uid/progress/$safeId"
-            val docRef = db.collection("users").document(uid).collection("progress").document(safeId)
+            val docRef = requireDb().collection("users").document(uid).collection("progress").document(safeId)
             val existing = docRef.get().await()
             val clampedPos = positionMs.coerceAtLeast(0L)
             val clampedDur = durationMs.coerceAtLeast(0L)
@@ -394,7 +417,7 @@ class FirebaseSyncRepository(context: Context) {
         return try {
             val uid = requireUserId()
             path = "users/$uid/progress"
-            val snap = db.collection("users").document(uid).collection("progress").get().await()
+            val snap = requireDb().collection("users").document(uid).collection("progress").get().await()
             val items = snap.toObjects(CloudProgressItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
             Result.success(items)
         } catch (e: CancellationException) {
@@ -406,7 +429,9 @@ class FirebaseSyncRepository(context: Context) {
     }
 
     fun observeMyWatchRooms(): Flow<List<WatchRoomModel>> = flow {
-        val uid = auth.currentUser?.uid ?: run {
+        val db = dbOrNull
+        val uid = currentUser?.uid
+        if (db == null || uid == null) {
             emit(emptyList())
             return@flow
         }
@@ -419,7 +444,7 @@ class FirebaseSyncRepository(context: Context) {
                 .catch { error ->
                     val fsErr = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
                     if (fsErr == null && error is CancellationException) throw error
-                    if (auth.currentUser?.uid == uid) {
+                    if (currentUser?.uid == uid) {
                         handleFirestoreError(fsErr ?: error, OperationType.LIST, path)
                     }
                     throw error
@@ -428,7 +453,9 @@ class FirebaseSyncRepository(context: Context) {
     }
 
     fun observeWatchRoom(roomId: String): Flow<WatchRoomModel?> = flow {
-        val uid = auth.currentUser?.uid ?: run {
+        val db = dbOrNull
+        val uid = currentUser?.uid
+        if (db == null || uid == null) {
             emit(null)
             return@flow
         }
@@ -444,7 +471,7 @@ class FirebaseSyncRepository(context: Context) {
                 .catch { error ->
                     val fsErr = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
                     if (fsErr == null && error is CancellationException) throw error
-                    if (auth.currentUser?.uid == uid) {
+                    if (currentUser?.uid == uid) {
                         handleFirestoreError(fsErr ?: error, OperationType.GET, path)
                     }
                     throw error
@@ -453,7 +480,9 @@ class FirebaseSyncRepository(context: Context) {
     }
 
     fun observeRoomMessages(roomId: String): Flow<List<RoomMessageModel>> = flow {
-        val uid = auth.currentUser?.uid ?: run {
+        val db = dbOrNull
+        val uid = currentUser?.uid
+        if (db == null || uid == null) {
             emit(emptyList())
             return@flow
         }
@@ -470,7 +499,7 @@ class FirebaseSyncRepository(context: Context) {
                 .catch { error ->
                     val fsErr = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
                     if (fsErr == null && error is CancellationException) throw error
-                    if (auth.currentUser?.uid == uid) {
+                    if (currentUser?.uid == uid) {
                         handleFirestoreError(fsErr ?: error, OperationType.LIST, path)
                     }
                     throw error
@@ -502,7 +531,7 @@ class FirebaseSyncRepository(context: Context) {
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            db.collection("watchRooms").document(code).set(payload).await()
+            requireDb().collection("watchRooms").document(code).set(payload).await()
             Result.success(code)
         } catch (e: CancellationException) {
             throw e
@@ -517,7 +546,7 @@ class FirebaseSyncRepository(context: Context) {
         val path = "watchRooms/$clean"
         return try {
             val uid = requireUserId()
-            val docRef = db.collection("watchRooms").document(clean)
+            val docRef = requireDb().collection("watchRooms").document(clean)
             val snap = docRef.get().await()
             if (!snap.exists()) return Result.failure(IllegalArgumentException("Room not found."))
             val members = (snap.get("memberUids") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
@@ -546,7 +575,7 @@ class FirebaseSyncRepository(context: Context) {
         val path = "watchRooms/$clean"
         return try {
             requireUserId()
-            db.collection("watchRooms").document(clean).update(
+            requireDb().collection("watchRooms").document(clean).update(
                 mapOf(
                     "playbackActive" to playbackActive,
                     "positionMs" to positionMs.coerceAtLeast(0L),
@@ -567,7 +596,7 @@ class FirebaseSyncRepository(context: Context) {
         val path = "watchRooms/$clean"
         return try {
             requireUserId()
-            db.collection("watchRooms").document(clean).update(
+            requireDb().collection("watchRooms").document(clean).update(
                 mapOf(
                     "status" to "ended",
                     "playbackActive" to false,
@@ -588,7 +617,7 @@ class FirebaseSyncRepository(context: Context) {
         val path = "watchRooms/$clean/messages"
         return try {
             val uid = requireUserId()
-            val senderName = (auth.currentUser?.displayName ?: "Viewer").take(60)
+            val senderName = (currentUser?.displayName ?: "Viewer").take(60)
             val safeMembers = if (uid in memberUids) memberUids else (memberUids + uid)
             val payload = mapOf(
                 "senderId" to uid,
@@ -597,7 +626,7 @@ class FirebaseSyncRepository(context: Context) {
                 "memberUids" to safeMembers.distinct().take(20),
                 "createdAt" to FieldValue.serverTimestamp()
             )
-            db.collection("watchRooms").document(clean).collection("messages").add(payload).await()
+            requireDb().collection("watchRooms").document(clean).collection("messages").add(payload).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -608,7 +637,9 @@ class FirebaseSyncRepository(context: Context) {
     }
 
     fun observePublicReviews(): Flow<List<CommunityReviewModel>> = flow {
-        val uid = auth.currentUser?.uid ?: run {
+        val db = dbOrNull
+        val uid = currentUser?.uid
+        if (db == null || uid == null) {
             emit(emptyList())
             return@flow
         }
@@ -623,7 +654,7 @@ class FirebaseSyncRepository(context: Context) {
                 .catch { error ->
                     val fsErr = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
                     if (fsErr == null && error is CancellationException) throw error
-                    if (auth.currentUser?.uid == uid) {
+                    if (currentUser?.uid == uid) {
                         handleFirestoreError(fsErr ?: error, OperationType.LIST, "reviews")
                     }
                     throw error
@@ -643,7 +674,7 @@ class FirebaseSyncRepository(context: Context) {
             val uid = requireUserId()
             val payload = mapOf(
                 "userId" to uid,
-                "authorName" to (auth.currentUser?.displayName ?: "CINAR Member").take(60),
+                "authorName" to (currentUser?.displayName ?: "CINAR Member").take(60),
                 "mediaId" to sanitizeId(mediaId),
                 "mediaTitle" to mediaTitle.take(200),
                 "rating" to rating.coerceIn(0.0, 10.0),
@@ -653,7 +684,7 @@ class FirebaseSyncRepository(context: Context) {
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            db.collection("reviews").add(payload).await()
+            requireDb().collection("reviews").add(payload).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -673,7 +704,7 @@ class FirebaseSyncRepository(context: Context) {
         val path = "reviews/$clean"
         return try {
             requireUserId()
-            db.collection("reviews").document(clean).update(
+            requireDb().collection("reviews").document(clean).update(
                 mapOf(
                     "rating" to rating.coerceIn(0.0, 10.0),
                     "content" to content.trim().take(2000),
@@ -695,7 +726,7 @@ class FirebaseSyncRepository(context: Context) {
         val path = "reviews/$clean"
         return try {
             requireUserId()
-            db.collection("reviews").document(clean).delete().await()
+            requireDb().collection("reviews").document(clean).delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

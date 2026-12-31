@@ -1,6 +1,7 @@
 package com.example
 
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -9,6 +10,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -17,10 +19,14 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.scale
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -39,6 +45,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.PagerSnapDistance
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -67,16 +77,27 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -86,21 +107,30 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import coil.Coil
+import coil.ImageLoader
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
 import com.example.core.BackgroundTheme
 import com.example.core.CinarStrings
 import com.example.core.LibraryStatus
 import com.example.core.LocalIsArabic
 import com.example.core.configureAppCheck
+import com.example.data.local.UserProfileEntity
 import com.example.ui.CinarViewModel
 import com.example.ui.components.CinarArtworkImage
+import com.example.ui.components.CinarCrestLogo
 import com.example.ui.components.CinarGlowIcon
 import com.example.ui.components.CinarGradientButton
 import com.example.ui.components.CinarMetaPill
 import com.example.ui.components.CinarNoSourceSheet
+import com.example.ui.components.CinarProfileAvatar
 import com.example.ui.components.CinarRatingPill
 import com.example.ui.components.CinarSpotlightOverlay
+import com.example.ui.components.CinarTrailerSheet
 import com.example.ui.components.GlassCircleIconButton
 import com.example.ui.components.cinarPressScale
+import com.example.ui.components.cinarRoyalGlowText
 import com.example.ui.components.cinarShimmerSweep
 import com.example.ui.screens.CinarAddonGuideScreen
 import com.example.ui.screens.CinarAddonHubScreen
@@ -113,6 +143,7 @@ import com.example.ui.screens.CinarImportCenterScreen
 import com.example.ui.screens.CinarLanguageInfoScreen
 import com.example.ui.screens.CinarLibraryScreen
 import com.example.ui.screens.CinarMoodScreen
+import com.example.ui.screens.CinarNetworkHubScreen
 import com.example.ui.screens.CinarOnboardingScreen
 import com.example.ui.screens.CinarPlayerScreen
 import com.example.ui.screens.CinarPosterLabScreen
@@ -136,6 +167,10 @@ import com.example.ui.theme.LocalCinarIconGlowCrimson
 import com.example.ui.theme.LocalCinarIconGlowYellow
 import com.example.ui.theme.LocalCinarReducedMotion
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.absoluteValue
+import kotlin.math.sin
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -144,7 +179,26 @@ class MainActivity : ComponentActivity() {
         // STEP 1: Mandatory App Check init with launch intent BEFORE Compose UI, ViewModels, or Firebase calls
         configureAppCheck(this, intent)
 
-        // STEP 2: Full-bleed edge-to-edge display
+        // STEP 2: Fast shared Coil image loader (memory + 120MB disk cache + calm crossfade)
+        Coil.setImageLoader {
+            ImageLoader.Builder(applicationContext)
+                .memoryCache {
+                    MemoryCache.Builder(applicationContext)
+                        .maxSizePercent(0.25)
+                        .build()
+                }
+                .diskCache {
+                    DiskCache.Builder()
+                        .directory(cacheDir.resolve("cinar_img_cache"))
+                        .maxSizeBytes(120L * 1024L * 1024L)
+                        .build()
+                }
+                .crossfade(220)
+                .respectCacheHeaders(false)
+                .build()
+        }
+
+        // STEP 3: Full-bleed edge-to-edge display
         enableEdgeToEdge()
 
         setContent {
@@ -192,6 +246,7 @@ private sealed interface OverlayRoute {
     data object SetupCode : OverlayRoute
     data object ImportCenter : OverlayRoute
     data object LanguageInfo : OverlayRoute
+    data class NetworkHub(val studioId: String) : OverlayRoute
     data class DiscoverFull(val initialSubTab: String = "explore") : OverlayRoute
 }
 
@@ -216,6 +271,7 @@ private fun CinarAppRoot(vm: CinarViewModel) {
     val searchQuery by vm.searchQuery.collectAsStateWithLifecycle()
     val searchResults by vm.searchResults.collectAsStateWithLifecycle()
     val searchHistory by vm.searchHistory.collectAsStateWithLifecycle()
+    val networkHubState by vm.networkHubState.collectAsStateWithLifecycle()
     val selectedMood by vm.selectedMood.collectAsStateWithLifecycle()
     val quickPreviewItem by vm.quickPreviewItem.collectAsStateWithLifecycle()
     val playerSession by vm.playerSession.collectAsStateWithLifecycle()
@@ -228,7 +284,12 @@ private fun CinarAppRoot(vm: CinarViewModel) {
     val aiStreamState by vm.aiStreamingState.collectAsStateWithLifecycle()
     val blindPickState by vm.blindPickState.collectAsStateWithLifecycle()
     val quizState by vm.quizState.collectAsStateWithLifecycle()
+    val aiDeepMode by vm.aiDeepMode.collectAsStateWithLifecycle()
+    val isAiStreaming by vm.isAiStreaming.collectAsStateWithLifecycle()
     val addonInspectionState by vm.addonInspectionState.collectAsStateWithLifecycle()
+    val bulkImportState by vm.bulkImportState.collectAsStateWithLifecycle()
+    val addonCatalogPreviewTitle by vm.addonCatalogPreviewTitle.collectAsStateWithLifecycle()
+    val addonCatalogPreviewState by vm.addonCatalogPreviewState.collectAsStateWithLifecycle()
     val networkHealth by vm.networkHealth.collectAsStateWithLifecycle()
     val firebaseUser by vm.firebaseUser.collectAsStateWithLifecycle()
     val watchRooms by vm.watchRooms.collectAsStateWithLifecycle()
@@ -237,22 +298,71 @@ private fun CinarAppRoot(vm: CinarViewModel) {
     val roomMessages by vm.roomMessages.collectAsStateWithLifecycle()
     val detailInsightsState by vm.detailInsightsState.collectAsStateWithLifecycle()
     val noSourceAlert by vm.noSourceAlert.collectAsStateWithLifecycle()
+    val showTrailerSheet by vm.showTrailerSheet.collectAsStateWithLifecycle()
+    val trailerTitle by vm.trailerTitle.collectAsStateWithLifecycle()
+    val trailerState by vm.trailerState.collectAsStateWithLifecycle()
     val blindPickMedia by vm.blindPickMedia.collectAsStateWithLifecycle()
     val toastMessage by vm.toastMessage.collectAsStateWithLifecycle()
     val realAvatars by vm.realAvatars.collectAsStateWithLifecycle()
     val realAvatarsLoading by vm.realAvatarsLoading.collectAsStateWithLifecycle()
+    val franchiseAvatars by vm.franchiseAvatars.collectAsStateWithLifecycle()
+    val loadingFranchiseId by vm.loadingFranchiseId.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableStateOf(MainTab.HOME) }
+    val tabPagerState = rememberPagerState(
+        initialPage = MainTab.HOME.ordinal,
+        pageCount = { MainTab.entries.size }
+    )
+    val tabScope = rememberCoroutineScope()
+    val navigateToTab: (MainTab) -> Unit = { target ->
+        currentTab = target
+        tabScope.launch {
+            if (tabPagerState.currentPage != target.ordinal) {
+                if (settings.reducedMotion) {
+                    tabPagerState.scrollToPage(target.ordinal)
+                } else {
+                    tabPagerState.animateScrollToPage(
+                        page = target.ordinal,
+                        animationSpec = spring(
+                            dampingRatio = 0.86f,
+                            stiffness = Spring.StiffnessMediumLow
+                        )
+                    )
+                }
+            }
+        }
+    }
     var overlay by remember { mutableStateOf<OverlayRoute>(OverlayRoute.None) }
     var onboardingDismissedThisSession by remember { mutableStateOf(false) }
     var profilesLoaded by remember { mutableStateOf(false) }
     var showSpotlight by remember { mutableStateOf(false) }
     var showSplash by remember { mutableStateOf(settings.displaySettings.openingAnimationEnabled && !settings.reducedMotion) }
+    var enteringProfile by remember { mutableStateOf<UserProfileEntity?>(null) }
+
+    val rootHaptic = LocalHapticFeedback.current
+    LaunchedEffect(tabPagerState.settledPage) {
+        val settledTab = MainTab.entries[tabPagerState.settledPage]
+        if (currentTab != settledTab) {
+            currentTab = settledTab
+            rootHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+    }
+
+    BackHandler(enabled = overlay is OverlayRoute.None && currentTab != MainTab.HOME) {
+        navigateToTab(MainTab.HOME)
+    }
 
     LaunchedEffect(Unit) {
         if (showSplash) {
-            delay(1050)
+            delay(1250)
             showSplash = false
+        }
+    }
+
+    LaunchedEffect(enteringProfile) {
+        if (enteringProfile != null) {
+            delay(if (settings.reducedMotion) 250 else 860)
+            enteringProfile = null
         }
     }
 
@@ -268,31 +378,44 @@ private fun CinarAppRoot(vm: CinarViewModel) {
     }
 
     if ((!settings.onboardingCompleted || (profilesLoaded && profiles.isEmpty())) && !onboardingDismissedThisSession) {
-        CinarOnboardingScreen(
-            initialArabic = settings.isArabic,
-            initialGoal = settings.watchGoalMonthly,
-            realAvatars = realAvatars,
-            realAvatarsLoading = realAvatarsLoading,
-            onLoadRealAvatars = { cat, q -> vm.loadRealAvatars(cat, q) },
-            onLanguageChange = { vm.setArabic(it) },
-            onFinishSelfProfile = { name, user, bio, avatarRes, photoUri, remoteUrl, pin, kids, genres, isAr, goal ->
-                onboardingDismissedThisSession = true
-                vm.completeSelfProfileAndOnboarding(
-                    displayName = name,
-                    username = user,
-                    bio = bio,
-                    avatarResName = avatarRes,
-                    pickedPhotoUri = photoUri,
-                    avatarRemoteUrl = remoteUrl,
-                    pinCode = pin,
-                    isKidsMode = kids,
-                    genres = genres,
-                    isArabic = isAr,
-                    monthlyGoal = goal
-                )
-                showSpotlight = true
-            }
-        )
+        Box(modifier = Modifier.fillMaxSize()) {
+            CinarOnboardingScreen(
+                initialArabic = settings.isArabic,
+                initialGoal = settings.watchGoalMonthly,
+                realAvatars = realAvatars,
+                realAvatarsLoading = realAvatarsLoading,
+                onLoadRealAvatars = { cat, q -> vm.loadRealAvatars(cat, q) },
+                onLanguageChange = { vm.setArabic(it) },
+                onFinishSelfProfile = { name, user, bio, avatarRes, photoUri, remoteUrl, pin, kids, genres, isAr, goal ->
+                    onboardingDismissedThisSession = true
+                    vm.completeSelfProfileAndOnboarding(
+                        displayName = name,
+                        username = user,
+                        bio = bio,
+                        avatarResName = avatarRes,
+                        pickedPhotoUri = photoUri,
+                        avatarRemoteUrl = remoteUrl,
+                        pinCode = pin,
+                        isKidsMode = kids,
+                        genres = genres,
+                        isArabic = isAr,
+                        monthlyGoal = goal
+                    )
+                    showSpotlight = true
+                },
+                franchiseAvatars = franchiseAvatars,
+                loadingFranchiseId = loadingFranchiseId,
+                onLoadFranchise = { fr -> vm.loadFranchiseAvatars(fr) },
+                onPreloadFranchises = { vm.preloadTopFranchises() },
+                featuredPosters = (homeState.heroItems + homeState.popularMovies + homeState.trendingShows + homeState.topAnime)
+                    .distinctBy { it.id }
+                    .take(10)
+            )
+            CinarOpeningRevealOverlay(
+                visible = showSplash,
+                onDismiss = { showSplash = false }
+            )
+        }
         return
     }
 
@@ -340,7 +463,8 @@ private fun CinarAppRoot(vm: CinarViewModel) {
             },
             onOpenExternalPlayer = { url, title ->
                 vm.openExternalPlayer(context, url, title, settings.playerSettings.externalPlayer)
-            }
+            },
+            onUpdatePlayerSettings = { vm.updatePlayerSettings(it) }
         )
         return
     }
@@ -354,8 +478,12 @@ private fun CinarAppRoot(vm: CinarViewModel) {
             bottomBar = {
                 if (!useRail && overlay is OverlayRoute.None) {
                     FloatingCinarBottomBar(
-                        currentTab = currentTab,
-                        onSelectTab = { currentTab = it }
+                        currentTab = MainTab.entries[tabPagerState.targetPage],
+                        pagerPositionProvider = {
+                            (tabPagerState.currentPage + tabPagerState.currentPageOffsetFraction)
+                                .coerceIn(0f, (MainTab.entries.size - 1).toFloat())
+                        },
+                        onSelectTab = navigateToTab
                     )
                 }
             }
@@ -366,10 +494,11 @@ private fun CinarAppRoot(vm: CinarViewModel) {
                         containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
                     ) {
                         Spacer(Modifier.height(24.dp))
+                        val railTab = MainTab.entries[tabPagerState.targetPage]
                         MainTab.entries.forEach { tab ->
                             NavigationRailItem(
-                                selected = currentTab == tab,
-                                onClick = { currentTab = tab },
+                                selected = railTab == tab,
+                                onClick = { navigateToTab(tab) },
                                 icon = { Icon(tab.icon, contentDescription = tab.labelEn) },
                                 label = { Text(CinarStrings.t(tab.labelAr, tab.labelEn)) }
                             )
@@ -402,12 +531,18 @@ private fun CinarAppRoot(vm: CinarViewModel) {
                                 onBack = { overlay = OverlayRoute.None },
                                 onSelectProfile = { profile ->
                                     vm.switchProfile(profile)
+                                    enteringProfile = profile
                                     overlay = OverlayRoute.None
+                                    navigateToTab(MainTab.HOME)
                                 },
                                 onSaveProfile = { existingId, name, user, bio, res, uri, remoteUrl, pin, kids, genres, goal ->
                                     vm.saveProfile(existingId, name, user, bio, res, uri, remoteUrl, pin, kids, genres, goal)
                                 },
-                                onDeleteProfile = { vm.deleteProfile(it) }
+                                onDeleteProfile = { vm.deleteProfile(it) },
+                                franchiseAvatars = franchiseAvatars,
+                                loadingFranchiseId = loadingFranchiseId,
+                                onLoadFranchise = { fr -> vm.loadFranchiseAvatars(fr) },
+                                onPreloadFranchises = { vm.preloadTopFranchises() }
                             )
                         }
 
@@ -424,12 +559,20 @@ private fun CinarAppRoot(vm: CinarViewModel) {
                                 currentUserId = firebaseUser?.uid,
                                 spoilerFilterEnabled = settings.featureFlags.enableSpoilerFilter,
                                 isSignedIn = firebaseUser != null,
+                                isFirebaseAiActive = vm.isFirebaseAiActive,
                                 addonsCount = addons.size,
                                 hideSynopsisSpoiler = settings.displaySettings.hideSynopsisSpoiler,
                                 externalPlayerChoice = settings.playerSettings.externalPlayer,
                                 onOpenAddonGuide = { overlay = OverlayRoute.AddonGuide },
+                                onOpenTrailer = { item -> vm.openTrailer(item) },
                                 onOpenExternalUrl = { url, title ->
                                     vm.openExternalPlayer(context, url, title, settings.playerSettings.externalPlayer)
+                                },
+                                onRefreshSources = { s, e -> vm.refreshSourcesForDetail(s, e) },
+                                onPersonClick = { person ->
+                                    overlay = OverlayRoute.None
+                                    currentTab = MainTab.SEARCH
+                                    if (person.id > 0) vm.openPersonWorks(person) else vm.performSearch(person.name)
                                 },
                                 onBack = {
                                     if (!vm.popDetail()) {
@@ -484,7 +627,15 @@ private fun CinarAppRoot(vm: CinarViewModel) {
                                 blindPickState = blindPickState,
                                 quizState = quizState,
                                 blindPickMedia = blindPickMedia,
+                                isDeepMode = aiDeepMode,
+                                isStreaming = isAiStreaming,
+                                isFirebaseAiActive = vm.isFirebaseAiActive,
+                                onToggleDeepMode = { vm.setAiDeepMode(it) },
+                                onStopStream = { vm.cancelAiStream() },
+                                onRetryLast = { vm.retryLastAiPrompt() },
                                 onItemClick = { item -> vm.openDetails(item); overlay = OverlayRoute.Detail },
+                                onWatchNow = { item -> vm.preparePlayer(item) },
+                                onOpenTrailer = { item -> vm.openTrailer(item) },
                                 onBack = { overlay = OverlayRoute.None },
                                 onSendPrompt = { p, m -> vm.sendAiPrompt(p, m) },
                                 onRequestBlindPick = { vm.requestBlindPick(it) },
@@ -497,10 +648,24 @@ private fun CinarAppRoot(vm: CinarViewModel) {
                             CinarAddonHubScreen(
                                 addons = addons,
                                 inspectionState = addonInspectionState,
+                                bulkImportState = bulkImportState,
+                                catalogPreviewTitle = addonCatalogPreviewTitle,
+                                catalogPreviewState = addonCatalogPreviewState,
+                                parseCatalogs = { vm.parseAddonCatalogs(it) },
                                 onBack = { overlay = OverlayRoute.None },
                                 onOpenGuide = { overlay = OverlayRoute.AddonGuide },
                                 onInspectUrl = { vm.inspectAddonUrl(it) },
                                 onInstallInspected = { vm.installInspectedAddon(it) },
+                                onBulkImport = { vm.importAddonsBulk(it) },
+                                onSyncStremioAuthKey = { vm.syncStremioByAuthKey(it) },
+                                onSyncStremioLogin = { email, pass -> vm.syncStremioByLogin(email, pass) },
+                                onResetBulkImport = { vm.resetBulkImportState() },
+                                onPreviewCatalog = { addon, cat -> vm.loadAddonCatalogPreview(addon, cat) },
+                                onDismissCatalogPreview = { vm.clearAddonCatalogPreview() },
+                                onOpenCatalogItem = { media ->
+                                    vm.openDetails(media)
+                                    overlay = OverlayRoute.Detail
+                                },
                                 onToggleEnabled = { vm.toggleAddonEnabled(it) },
                                 onDelete = { vm.deleteAddon(it) },
                                 onMovePriority = { a, up -> vm.moveAddonPriority(a, up) },
@@ -598,6 +763,20 @@ private fun CinarAppRoot(vm: CinarViewModel) {
                             )
                         }
 
+                        is OverlayRoute.NetworkHub -> {
+                            CinarNetworkHubScreen(
+                                hubState = networkHubState,
+                                allStudios = homeState.studios,
+                                studioPreviewPosters = homeState.studioPreviewPosters,
+                                onSelectStudio = { studio -> vm.openNetworkHub(studio) },
+                                onRetryStudio = { studio -> vm.openNetworkHub(studio, forceRefresh = true) },
+                                onItemClick = { item -> vm.openDetails(item); overlay = OverlayRoute.Detail },
+                                onItemLongClick = { item -> vm.openQuickPreview(item) },
+                                onPlayNow = { item -> vm.preparePlayer(item) },
+                                onBack = { overlay = OverlayRoute.None }
+                            )
+                        }
+
                         is OverlayRoute.DiscoverFull -> {
                             BackHandler { overlay = OverlayRoute.None }
                             Box(modifier = Modifier.fillMaxSize()) {
@@ -638,17 +817,51 @@ private fun CinarAppRoot(vm: CinarViewModel) {
                             }
                         }
 
-                        is OverlayRoute.None -> AnimatedContent(
-                            targetState = currentTab,
-                            transitionSpec = {
-                                if (settings.reducedMotion) {
-                                    fadeIn(tween(100)) togetherWith fadeOut(tween(90))
-                                } else {
-                                    (fadeIn(tween(220)) + scaleIn(tween(220), initialScale = 0.99f)) togetherWith fadeOut(tween(160))
-                                }
-                            },
-                            label = "tab_transition"
-                        ) { activeTab ->
+                        is OverlayRoute.None -> {
+                            val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+                            val pagerFling = PagerDefaults.flingBehavior(
+                                state = tabPagerState,
+                                pagerSnapDistance = PagerSnapDistance.atMost(1),
+                                snapPositionalThreshold = 0.44f,
+                                snapAnimationSpec = spring(
+                                    dampingRatio = 0.86f,
+                                    stiffness = 360f
+                                )
+                            )
+                            HorizontalPager(
+                                state = tabPagerState,
+                                beyondViewportPageCount = 1,
+                                flingBehavior = pagerFling,
+                                key = { MainTab.entries[it].route },
+                                modifier = Modifier.fillMaxSize()
+                            ) { page ->
+                            val activeTab = MainTab.entries[page]
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        if (!settings.reducedMotion) {
+                                            val signedOffset = (tabPagerState.currentPage - page) + tabPagerState.currentPageOffsetFraction
+                                            val absOffset = signedOffset.absoluteValue.coerceIn(0f, 1f)
+                                            val smoothEase = absOffset * absOffset
+                                            val dirSign = if (isRtl) -1f else 1f
+                                            val depthScale = 1f - 0.045f * absOffset
+                                            cameraDistance = 16f * density
+                                            scaleX = depthScale
+                                            scaleY = depthScale
+                                            rotationY = (signedOffset * -3.6f * dirSign).coerceIn(-4.2f, 4.2f)
+                                            translationX = signedOffset * size.width * 0.075f * dirSign
+                                            translationY = 10f * smoothEase * density
+                                            alpha = (1f - 0.30f * smoothEase).coerceIn(0.64f, 1f)
+                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                                val blurPx = 16f * absOffset * density
+                                                renderEffect = if (blurPx > 0.6f) {
+                                                    BlurEffect(blurPx, blurPx, TileMode.Decal)
+                                                } else null
+                                            }
+                                        }
+                                    }
+                            ) {
                             when (activeTab) {
                                 MainTab.HOME -> CinarHomeScreen(
                                 state = homeState,
@@ -666,17 +879,26 @@ private fun CinarAppRoot(vm: CinarViewModel) {
                                 onAddWatchlist = { item, status -> vm.saveToLibrary(item, status) },
                                 onPersonClick = { person ->
                                     vm.openPersonWorks(person)
-                                    currentTab = MainTab.SEARCH
+                                    navigateToTab(MainTab.SEARCH)
                                 },
                                 onStudioClick = { studio ->
-                                    vm.openStudioWorks(studio)
-                                    currentTab = MainTab.SEARCH
+                                    vm.openNetworkHub(studio)
+                                    overlay = OverlayRoute.NetworkHub(studio.id)
                                 },
                                 onOpenAiHub = { overlay = OverlayRoute.AiStudio("ask") },
-                                onOpenCommandCenter = { currentTab = MainTab.SETTINGS },
+                                onOpenCommandCenter = { navigateToTab(MainTab.SETTINGS) },
                                 onOpenNotifications = { overlay = OverlayRoute.DiscoverFull("calendar") },
                                 onOpenSwipe = { overlay = OverlayRoute.DiscoverFull("swipe") },
                                 onOpenCalendar = { overlay = OverlayRoute.DiscoverFull("calendar") },
+                                onOpenTrailer = { item -> vm.openTrailer(item) },
+                                onOpenVibe = { vibe ->
+                                    overlay = OverlayRoute.AiStudio("ask")
+                                    vm.sendAiPrompt(
+                                        if (settings.isArabic) "رشّح لي ٥ أفلام أو مسلسلات بأجواء «$vibe» مع نبذة سريعة وسبب الاختيار."
+                                        else "Recommend 5 standout movies or series matching this vibe: $vibe, with concise reasons.",
+                                        "CINAR VIBE"
+                                    )
+                                },
                                 onRetry = { vm.loadCatalog() }
                             )
 
@@ -724,7 +946,7 @@ private fun CinarAppRoot(vm: CinarViewModel) {
                                 onDeleteBookmark = { vm.deleteBookmark(it) },
                                 onCleanDuplicates = { vm.cleanLibraryDuplicates() },
                                 onExportBackupJson = { vm.exportLibraryBackupJson() },
-                                onOpenDiscover = { currentTab = MainTab.MOOD }
+                                onOpenDiscover = { navigateToTab(MainTab.MOOD) }
                             )
 
                             MainTab.SETTINGS -> CinarSettingsScreen(
@@ -762,6 +984,34 @@ private fun CinarAppRoot(vm: CinarViewModel) {
                                 onFactoryReset = { vm.factoryReset() }
                             )
                             }
+                            if (!settings.reducedMotion) {
+                                // Dreamy frosted haze veil during swipe (enhances Android 12+ blur & provides fallback on older APIs)
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer {
+                                            val absOffset = ((tabPagerState.currentPage - page) + tabPagerState.currentPageOffsetFraction)
+                                                .absoluteValue
+                                                .coerceIn(0f, 1f)
+                                            alpha = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                                0.22f * absOffset * absOffset
+                                            } else {
+                                                0.42f * absOffset
+                                            }
+                                        }
+                                        .background(
+                                            Brush.verticalGradient(
+                                                listOf(
+                                                    Color(0xFF0B0D0B),
+                                                    Color(0xFF141813),
+                                                    Color(0xFF080908)
+                                                )
+                                            )
+                                        )
+                                )
+                            }
+                            }
+                        }
                         }
                         }
                     }
@@ -875,6 +1125,20 @@ private fun CinarAppRoot(vm: CinarViewModel) {
             )
         }
 
+        // Official In-App YouTube Trailer Viewer Sheet
+        CinarTrailerSheet(
+            visible = showTrailerSheet,
+            title = trailerTitle,
+            trailerState = trailerState,
+            onDismiss = { vm.dismissTrailer() },
+            onOpenExternal = { url ->
+                runCatching {
+                    val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
+                    context.startActivity(intent)
+                }
+            }
+        )
+
         // Interactive Replayable Spotlight Walkthrough Overlay
         if (showSpotlight && !showSplash) {
             CinarSpotlightOverlay(
@@ -891,74 +1155,128 @@ private fun CinarAppRoot(vm: CinarViewModel) {
         }
 
         // Luxury Obsidian Opening Reveal (skippable on tap)
-        AnimatedVisibility(
+        CinarOpeningRevealOverlay(
             visible = showSplash,
-            enter = fadeIn(tween(180)),
-            exit = fadeOut(tween(420))
-        ) {
-            val splashCrimson = LocalCinarIconGlowCrimson.current
-            val splashYellow = LocalCinarIconGlowYellow.current
-            var emblemEntered by remember { mutableStateOf(false) }
-            LaunchedEffect(Unit) { emblemEntered = true }
-            val emblemScale by animateFloatAsState(
-                targetValue = if (emblemEntered) 1f else 0.84f,
-                animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessLow),
-                label = "splash_scale"
+            onDismiss = { showSplash = false }
+        )
+
+        // Cinematic Profile Entry Transition Overlay
+        CinarProfileEntryOverlay(
+            profile = enteringProfile,
+            onDismiss = { enteringProfile = null }
+        )
+    }
+}
+
+@Composable
+private fun CinarProfileEntryOverlay(
+    profile: UserProfileEntity?,
+    onDismiss: () -> Unit
+) {
+    AnimatedVisibility(
+        visible = profile != null,
+        enter = fadeIn(tween(180)) + scaleIn(tween(340, easing = FastOutSlowInEasing), initialScale = 0.90f),
+        exit = fadeOut(tween(320))
+    ) {
+        profile?.let { active ->
+            var animateIn by remember(active.id) { mutableStateOf(false) }
+            LaunchedEffect(active.id) { animateIn = true }
+
+            val avatarScale by animateFloatAsState(
+                targetValue = if (animateIn) 1.0f else 0.72f,
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+                label = "profile_entry_scale"
             )
+            val orbitSweep by animateFloatAsState(
+                targetValue = if (animateIn) 1f else 0f,
+                animationSpec = tween(durationMillis = 720, easing = FastOutSlowInEasing),
+                label = "profile_entry_orbit"
+            )
+            val textAlpha by animateFloatAsState(
+                targetValue = if (animateIn) 1f else 0f,
+                animationSpec = tween(durationMillis = 420, delayMillis = 120),
+                label = "profile_entry_text"
+            )
+            val oliveGlow = Color(0xFF6E7866)
+            val stoneGlow = Color(0xFF9E9A8F)
+
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background)
+                    .background(Color(0xF6050605))
                     .background(
                         Brush.radialGradient(
                             colors = listOf(
-                                splashCrimson.copy(alpha = 0.16f),
-                                splashYellow.copy(alpha = 0.08f),
+                                oliveGlow.copy(alpha = 0.24f * orbitSweep),
+                                stoneGlow.copy(alpha = 0.09f * orbitSweep),
                                 Color.Transparent
                             ),
-                            radius = 760f
+                            radius = 780f
                         )
                     )
-                    .clickable { showSplash = false },
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onDismiss
+                    ),
                 contentAlignment = Alignment.Center
             ) {
+                Canvas(modifier = Modifier.size(210.dp)) {
+                    val cx = size.width / 2f
+                    val cy = size.height / 2f
+                    val rOuter = (size.minDimension / 2f) * (0.68f + 0.22f * orbitSweep)
+                    val rInner = (size.minDimension / 2f) * 0.58f
+                    drawCircle(
+                        color = stoneGlow.copy(alpha = 0.16f * (1f - orbitSweep * 0.3f)),
+                        radius = rOuter,
+                        style = Stroke(width = 1.dp.toPx())
+                    )
+                    drawArc(
+                        color = oliveGlow.copy(alpha = 0.78f),
+                        startAngle = -85f + orbitSweep * 150f,
+                        sweepAngle = 92f,
+                        useCenter = false,
+                        topLeft = Offset(cx - rInner, cy - rInner),
+                        size = Size(rInner * 2f, rInner * 2f),
+                        style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round)
+                    )
+                    drawArc(
+                        color = stoneGlow.copy(alpha = 0.65f),
+                        startAngle = 95f + orbitSweep * 130f,
+                        sweepAngle = 76f,
+                        useCenter = false,
+                        topLeft = Offset(cx - rInner, cy - rInner),
+                        size = Size(rInner * 2f, rInner * 2f),
+                        style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round)
+                    )
+                }
+
                 Column(
-                    modifier = Modifier.scale(emblemScale),
+                    modifier = Modifier.scale(avatarScale),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(86.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFF0B0B0F))
-                            .border(
-                                2.dp,
-                                Brush.sweepGradient(listOf(CinarPureWhite, splashYellow, splashCrimson, CinarPureWhite)),
-                                CircleShape
-                            )
-                            .cinarShimmerSweep(alpha = 0.18f, durationMillis = 1600),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CinarGlowIcon(
-                            imageVector = Icons.Rounded.AutoAwesome,
-                            contentDescription = null,
-                            tint = CinarPureWhite,
-                            iconSize = 38.dp
-                        )
-                    }
-                    Text(
-                        text = "CINAR",
-                        fontSize = 42.sp,
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = 8.sp,
-                        color = MaterialTheme.colorScheme.onBackground
+                    CinarProfileAvatar(
+                        avatarResName = active.avatarResName,
+                        avatarFilePath = active.avatarFilePath,
+                        avatarRemoteUrl = active.avatarRemoteUrl,
+                        contentDescription = active.displayName,
+                        sizeDp = 104.dp,
+                        borderWidth = 2.2.dp,
+                        glowRing = true
                     )
                     Text(
-                        text = "سينار • السينما بالأبيض والأسود",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = CinarStrings.t("أهلاً، ${active.displayName}", "Welcome, ${active.displayName}"),
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = CinarPureWhite,
+                        modifier = Modifier.alpha(textAlpha)
+                    )
+                    Text(
+                        text = CinarStrings.t("جاري تجهيز تجربتك السينمائية...", "Preparing your cinema space..."),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = stoneGlow,
+                        modifier = Modifier.alpha(textAlpha)
                     )
                 }
             }
@@ -966,21 +1284,168 @@ private fun CinarAppRoot(vm: CinarViewModel) {
     }
 }
 
+@Composable
+private fun CinarOpeningRevealOverlay(
+    visible: Boolean,
+    onDismiss: () -> Unit
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(140)),
+        exit = fadeOut(tween(380))
+    ) {
+        val splashOlive = LocalCinarIconGlowCrimson.current
+        val splashStone = LocalCinarIconGlowYellow.current
+        var entered by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) { entered = true }
+
+        val emblemScale by animateFloatAsState(
+            targetValue = if (entered) 1f else 0.78f,
+            animationSpec = spring(dampingRatio = 0.70f, stiffness = Spring.StiffnessMediumLow),
+            label = "splash_scale"
+        )
+        val apertureProgress by animateFloatAsState(
+            targetValue = if (entered) 1f else 0f,
+            animationSpec = tween(durationMillis = 820, easing = FastOutSlowInEasing),
+            label = "splash_aperture"
+        )
+        val textAlpha by animateFloatAsState(
+            targetValue = if (entered) 1f else 0f,
+            animationSpec = tween(durationMillis = 520, delayMillis = 160, easing = FastOutSlowInEasing),
+            label = "splash_text_alpha"
+        )
+        val wordSpacing by animateFloatAsState(
+            targetValue = if (entered) 10f else 18f,
+            animationSpec = tween(durationMillis = 720, delayMillis = 120, easing = FastOutSlowInEasing),
+            label = "splash_letter_spacing"
+        )
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            splashOlive.copy(alpha = 0.18f * apertureProgress),
+                            splashStone.copy(alpha = 0.08f * apertureProgress),
+                            Color.Transparent
+                        ),
+                        radius = 840f
+                    )
+                )
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            // Precision animated cinema-aperture orbit rings behind crest
+            Canvas(modifier = Modifier.size(240.dp)) {
+                val cx = size.width / 2f
+                val cy = size.height / 2f
+                val outerR = (size.minDimension / 2f) * (0.72f + 0.26f * apertureProgress)
+                val innerR = (size.minDimension / 2f) * 0.56f
+                drawCircle(
+                    color = splashStone.copy(alpha = 0.16f * (1f - apertureProgress * 0.35f)),
+                    radius = outerR,
+                    style = Stroke(width = 1.dp.toPx())
+                )
+                drawArc(
+                    color = splashStone.copy(alpha = 0.58f),
+                    startAngle = -90f + apertureProgress * 125f,
+                    sweepAngle = 72f,
+                    useCenter = false,
+                    topLeft = Offset(cx - innerR, cy - innerR),
+                    size = Size(innerR * 2f, innerR * 2f),
+                    style = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round)
+                )
+                drawArc(
+                    color = splashOlive.copy(alpha = 0.68f),
+                    startAngle = 90f - apertureProgress * 110f,
+                    sweepAngle = 86f,
+                    useCenter = false,
+                    topLeft = Offset(cx - innerR, cy - innerR),
+                    size = Size(innerR * 2f, innerR * 2f),
+                    style = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round)
+                )
+            }
+
+            Column(
+                modifier = Modifier.scale(emblemScale),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                CinarCrestLogo(
+                    sizeDp = 110.dp,
+                    showGlowRing = true,
+                    ringWidth = 2.dp,
+                    modifier = Modifier.cinarShimmerSweep(alpha = 0.18f, durationMillis = 1500)
+                )
+                Text(
+                    text = "CINAR",
+                    style = cinarRoyalGlowText(
+                        MaterialTheme.typography.displayLarge.copy(
+                            fontSize = 44.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = wordSpacing.sp
+                        ),
+                        crimsonAlpha = 0.32f,
+                        blurRadius = 12f
+                    ),
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.alpha(textAlpha)
+                )
+                Text(
+                    text = "سينار • فخامة السينما الهادئة",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = CinarRoyalYellow,
+                    modifier = Modifier.alpha(textAlpha)
+                )
+            }
+        }
+    }
+}
+
 /**
- * Monochrome Noir Floating Pill Navigation Bar with subtle Crimson & Royal Yellow icon glow.
+ * Obsidian-Olive Floating Pill Navigation Bar with continuous liquid-glass sliding indicator
+ * that glides in lockstep with HorizontalPager finger drags (full RTL support).
  */
 @Composable
 private fun FloatingCinarBottomBar(
     currentTab: MainTab,
+    pagerPositionProvider: () -> Float = { currentTab.ordinal.toFloat() },
     onSelectTab: (MainTab) -> Unit
 ) {
     val accentPrimary = LocalCinarAccentPrimary.current
     val accentSecondary = LocalCinarAccentSecondary.current
     val reducedMotion = LocalCinarReducedMotion.current
     val display = LocalCinarDisplaySettings.current
-    val isNoir = display.backgroundTheme == BackgroundTheme.MONOCHROME_NOIR
-    val activeMidLuminance = lerp(accentSecondary, accentPrimary, 0.5f).luminance()
-    val activeForeground = if (isNoir) MaterialTheme.colorScheme.background else if (activeMidLuminance > 0.44f) Color(0xFF0A0A0D) else Color.White
+    val haptic = LocalHapticFeedback.current
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val density = LocalDensity.current
+    val isNoir = display.backgroundTheme == BackgroundTheme.QUIET_OLIVE_NOIR ||
+        display.backgroundTheme == BackgroundTheme.MONOCHROME_NOIR
+    val oliveGlow = Color(0xFF8E9C82)
+    val stoneGlow = Color(0xFFB3AEA2)
+    val tabCount = MainTab.entries.size
+
+    val pillBgBrush = if (isNoir) {
+        Brush.horizontalGradient(listOf(Color(0xFF2B3327), Color(0xFF1B2118)))
+    } else {
+        Brush.horizontalGradient(
+            listOf(
+                accentSecondary.copy(alpha = 0.50f),
+                accentPrimary.copy(alpha = 0.24f)
+            )
+        )
+    }
+    val pillBorderBrush = if (isNoir) {
+        Brush.horizontalGradient(listOf(oliveGlow.copy(alpha = 0.85f), CinarPureWhite.copy(alpha = 0.45f)))
+    } else {
+        Brush.horizontalGradient(listOf(accentPrimary.copy(alpha = 0.72f), accentSecondary.copy(alpha = 0.55f)))
+    }
 
     Box(
         modifier = Modifier
@@ -990,90 +1455,150 @@ private fun FloatingCinarBottomBar(
         contentAlignment = Alignment.Center
     ) {
         Surface(
-            shape = RoundedCornerShape(32.dp),
-            color = if (isNoir) MaterialTheme.colorScheme.surface.copy(alpha = 0.96f) else MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+            shape = RoundedCornerShape(30.dp),
+            color = Color(0xF60B0D0B),
             border = BorderStroke(
                 1.dp,
-                if (isNoir) Color.White.copy(alpha = 0.16f) else accentPrimary.copy(alpha = 0.36f)
+                Brush.horizontalGradient(
+                    listOf(
+                        oliveGlow.copy(alpha = 0.36f),
+                        CinarPureWhite.copy(alpha = 0.16f),
+                        stoneGlow.copy(alpha = 0.30f)
+                    )
+                )
             ),
-            shadowElevation = 20.dp,
+            shadowElevation = 22.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Row(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.04f), Color.Transparent)))
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceAround,
-                verticalAlignment = Alignment.CenterVertically
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                oliveGlow.copy(alpha = 0.08f),
+                                Color.White.copy(alpha = 0.02f),
+                                Color.Transparent
+                            )
+                        )
+                    )
+                    .padding(horizontal = 6.dp, vertical = 6.dp)
             ) {
-                MainTab.entries.forEach { tab ->
-                    val selected = currentTab == tab
-                    val activeBrush = if (isNoir) {
-                        Brush.horizontalGradient(listOf(MaterialTheme.colorScheme.onBackground, MaterialTheme.colorScheme.onBackground))
-                    } else {
-                        Brush.horizontalGradient(listOf(accentSecondary, accentPrimary))
-                    }
-                    val interaction = remember { MutableInteractionSource() }
-                    val pillScale by animateFloatAsState(
-                        targetValue = if (selected && !reducedMotion) 1.03f else 0.97f,
-                        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-                        label = "nav_pill_scale"
-                    )
-                    val horizontalPad by animateDpAsState(
-                        targetValue = if (selected) 14.dp else 10.dp,
-                        animationSpec = tween(if (reducedMotion) 80 else 220),
-                        label = "nav_pad"
-                    )
-                    val itemTint by animateColorAsState(
-                        targetValue = if (selected) activeForeground else MaterialTheme.colorScheme.onSurfaceVariant,
-                        animationSpec = tween(if (reducedMotion) 80 else 220),
-                        label = "nav_tint"
-                    )
+                val slotWidth = maxWidth / tabCount
+                val slotWidthPx = with(density) { slotWidth.toPx() }
+                val dirSign = if (isRtl) -1f else 1f
 
+                // Continuous finger-tracked liquid-glass pill indicator behind the active tab
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .width(slotWidth)
+                        .height(52.dp)
+                        .graphicsLayer {
+                            val pos = pagerPositionProvider()
+                            val frac = (pos - pos.toInt()).absoluteValue
+                            val wave = sin(frac * PI).toFloat()
+                            val elasticStretch = if (reducedMotion) 1f else 1f + 0.14f * wave
+                            translationX = dirSign * slotWidthPx * pos
+                            scaleX = elasticStretch
+                            scaleY = if (reducedMotion) 1f else 1f - 0.04f * wave
+                            if (!reducedMotion && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                val motionBlurX = 6f * wave * density.density
+                                renderEffect = if (motionBlurX > 0.6f) {
+                                    BlurEffect(motionBlurX, 0.8f * wave * density.density, TileMode.Decal)
+                                } else null
+                            }
+                        }
+                        .padding(horizontal = 2.dp)
+                        .clip(RoundedCornerShape(23.dp))
+                        .background(pillBgBrush)
+                        .border(1.dp, pillBorderBrush, RoundedCornerShape(23.dp))
+                ) {
+                    // Subtle luminous bottom accent bar riding directly on the sliding pill
                     Box(
                         modifier = Modifier
-                            .scale(pillScale)
-                            .cinarPressScale(interaction, 0.93f)
-                            .height(50.dp)
-                            .clip(RoundedCornerShape(24.dp))
-                            .then(
-                                if (selected) Modifier
-                                    .background(activeBrush)
-                                    .border(0.8.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(24.dp))
-                                else Modifier
-                            )
-                            .clickable(interactionSource = interaction, indication = null) { onSelectTab(tab) }
-                            .padding(horizontal = horizontalPad)
-                            .testTag("nav_tab_${tab.route}"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 4.dp)
+                            .width(18.dp)
+                            .height(2.5.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(if (isNoir) oliveGlow else accentPrimary)
+                    )
+                }
+
+                // Foreground tab items responding continuously to pill proximity
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    MainTab.entries.forEachIndexed { index, tab ->
+                        val selected = currentTab == tab
+                        val interaction = remember { MutableInteractionSource() }
+                        val itemScale by animateFloatAsState(
+                            targetValue = if (selected && !reducedMotion) 1.04f else 0.96f,
+                            animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+                            label = "nav_item_scale"
+                        )
+                        val iconTint by animateColorAsState(
+                            targetValue = if (selected) CinarPureWhite else CinarPureWhite.copy(alpha = 0.62f),
+                            animationSpec = tween(if (reducedMotion) 80 else 200),
+                            label = "nav_tint"
+                        )
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(52.dp)
+                                .cinarPressScale(interaction, 0.92f)
+                                .clip(RoundedCornerShape(23.dp))
+                                .clickable(interactionSource = interaction, indication = null) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelectTab(tab)
+                                }
+                                .graphicsLayer {
+                                    if (!reducedMotion) {
+                                        val dist = (pagerPositionProvider() - index).absoluteValue.coerceIn(0f, 1f)
+                                        val proximity = 1f - dist
+                                        scaleX = 0.94f + 0.08f * proximity
+                                        scaleY = 0.94f + 0.08f * proximity
+                                        translationY = -2.2f * proximity * density.density
+                                        alpha = 0.68f + 0.32f * proximity
+                                    } else {
+                                        scaleX = itemScale
+                                        scaleY = itemScale
+                                    }
+                                }
+                                .testTag("nav_tab_${tab.route}"),
+                            contentAlignment = Alignment.Center
                         ) {
-                            if (selected) {
-                                CinarGlowIcon(
-                                    imageVector = tab.icon,
-                                    contentDescription = tab.labelEn,
-                                    tint = itemTint,
-                                    iconSize = 21.dp
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = tab.icon,
-                                    contentDescription = tab.labelEn,
-                                    tint = itemTint,
-                                    modifier = Modifier.size(21.dp)
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                modifier = Modifier.padding(bottom = 3.dp)
+                            ) {
+                                if (selected) {
+                                    CinarGlowIcon(
+                                        imageVector = tab.icon,
+                                        contentDescription = tab.labelEn,
+                                        tint = iconTint,
+                                        iconSize = 20.dp
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = tab.icon,
+                                        contentDescription = tab.labelEn,
+                                        tint = iconTint,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Text(
+                                    text = CinarStrings.t(tab.labelAr, tab.labelEn),
+                                    fontSize = 10.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = iconTint,
+                                    maxLines = 1
                                 )
                             }
-                            Text(
-                                text = CinarStrings.t(tab.labelAr, tab.labelEn),
-                                fontSize = 10.sp,
-                                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
-                                color = itemTint,
-                                maxLines = 1
-                            )
                         }
                     }
                 }

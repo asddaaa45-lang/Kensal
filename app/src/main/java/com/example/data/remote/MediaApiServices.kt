@@ -2,6 +2,7 @@ package com.example.data.remote
 
 import com.example.BuildConfig
 import com.example.core.AddonInspectionResult
+import com.example.core.AnimeFranchise
 import com.example.core.CalendarItem
 import com.example.core.Episode
 import com.example.core.MediaItem
@@ -10,10 +11,12 @@ import com.example.core.PersonCredit
 import com.example.core.RealAvatarCategory
 import com.example.core.RealAvatarOption
 import com.example.core.StreamSource
+import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -45,11 +48,35 @@ data class RemoteSubtitleResult(
     val addonName: String
 )
 
+data class AddonCatalogRef(
+    val type: String,
+    val id: String,
+    val name: String
+)
+
+data class BulkAddonImportResult(
+    val totalFound: Int,
+    val installed: Int,
+    val updated: Int,
+    val failed: Int,
+    val totalCatalogs: Int,
+    val failedUrls: List<String> = emptyList()
+)
+
+data class ParsedBulkAddonInput(
+    val inlineManifests: List<AddonInspectionResult> = emptyList(),
+    val urlsToInspect: List<String> = emptyList()
+)
+
 class MediaApiServices {
     val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(18, TimeUnit.SECONDS)
+        .connectionPool(ConnectionPool(10, 5, TimeUnit.MINUTES))
+        .connectTimeout(9, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .writeTimeout(10, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
         .followRedirects(true)
+        .followSslRedirects(true)
         .build()
 
     @Volatile
@@ -200,7 +227,7 @@ class MediaApiServices {
         list
     }.getOrDefault(emptyList())
 
-    // ---- Real Non-AI Profile Avatars (Actors via TMDB • Anime via AniList GraphQL • Game Heroes) ----
+    // ---- Real Non-AI Profile Avatars (Movies & TV Stars via TMDB • Independent Anime Franchises via AniList GraphQL) ----
     suspend fun fetchRealActorAvatars(query: String? = null): List<RealAvatarOption> = runCatching {
         if (!hasTmdbKey()) return@runCatching emptyList()
         val url = if (query.isNullOrBlank()) {
@@ -336,146 +363,58 @@ class MediaApiServices {
         list
     }.getOrDefault(emptyList())
 
-    suspend fun fetchRealGameAvatars(query: String? = null): List<RealAvatarOption> = runCatching {
-        val q = query?.trim().orEmpty()
-        val list = coroutineScope {
-            // Fast targeted queries rather than downloading the full 2MB Amiibo catalog
-            val amiiboJobs = if (q.isBlank()) {
-                listOf("The Legend of Zelda", "Final Fantasy", "Street Fighter", "Metal Gear Solid", "Sonic the Hedgehog", "Super Mario", "Metroid", "Kingdom Hearts")
-                    .map { series ->
-                        async {
-                            runCatching {
-                                val raw = getJsonString("https://www.amiiboapi.com/api/amiibo/?gameseries=${URLEncoder.encode(series, "UTF-8")}")
-                                val arr = JSONObject(raw).optJSONArray("amiibo") ?: return@runCatching emptyList<RealAvatarOption>()
-                                val sub = mutableListOf<RealAvatarOption>()
-                                val seen = HashSet<String>()
-                                for (i in 0 until arr.length()) {
-                                    if (sub.size >= 4) break
-                                    val obj = arr.getJSONObject(i)
-                                    val charName = obj.optString("character").takeIf { it.isNotBlank() } ?: continue
-                                    if (!seen.add(charName.lowercase(Locale.ROOT))) continue
-                                    val image = obj.optString("image").takeIf { it.startsWith("http") } ?: continue
-                                    sub.add(
-                                        RealAvatarOption(
-                                            id = "game_${obj.optString("head")}_${obj.optString("tail")}",
-                                            name = charName,
-                                            category = RealAvatarCategory.GAME,
-                                            imageUrl = image,
-                                            subtitle = obj.optString("gameSeries").ifBlank { "عالم الألعاب" }
-                                        )
-                                    )
-                                }
-                                sub
-                            }.getOrDefault(emptyList())
-                        }
-                    }
-            } else {
-                listOf(
-                    async {
-                        runCatching {
-                            val encoded = URLEncoder.encode(q, "UTF-8")
-                            val raw = getJsonString("https://www.amiiboapi.com/api/amiibo/?name=$encoded")
-                            val arr = JSONObject(raw).optJSONArray("amiibo") ?: return@runCatching emptyList<RealAvatarOption>()
-                            val sub = mutableListOf<RealAvatarOption>()
-                            val seen = HashSet<String>()
-                            for (i in 0 until minOf(arr.length(), 16)) {
-                                val obj = arr.getJSONObject(i)
-                                val charName = obj.optString("character").takeIf { it.isNotBlank() } ?: continue
-                                if (!seen.add(charName.lowercase(Locale.ROOT))) continue
-                                val image = obj.optString("image").takeIf { it.startsWith("http") } ?: continue
-                                sub.add(
-                                    RealAvatarOption(
-                                        id = "game_${obj.optString("head")}_${obj.optString("tail")}",
-                                        name = charName,
-                                        category = RealAvatarCategory.GAME,
-                                        imageUrl = image,
-                                        subtitle = obj.optString("gameSeries").ifBlank { "عالم الألعاب" }
-                                    )
-                                )
-                            }
-                            sub
-                        }.getOrDefault(emptyList())
-                    }
-                )
-            }
-
-            // Plus TMDB iconic game franchises & adaptations (Arcane, The Last of Us, Fallout, Witcher, Sonic, Mario, Resident Evil)
-            val tmdbJob = async {
-                if (!hasTmdbKey()) return@async emptyList<RealAvatarOption>()
-                val queries = if (q.isBlank()) listOf("Arcane", "The Last of Us", "Fallout", "The Witcher", "Resident Evil", "Sonic") else listOf(q)
-                queries.flatMap { tq ->
-                    runCatching {
-                        val encoded = URLEncoder.encode(tq, "UTF-8")
-                        val raw = getJsonString("https://api.themoviedb.org/3/search/multi?api_key=$tmdbApiKey&language=ar-SA&include_adult=false&query=$encoded")
-                        val results = JSONObject(raw).optJSONArray("results") ?: return@runCatching emptyList<RealAvatarOption>()
-                        val sub = mutableListOf<RealAvatarOption>()
-                        for (i in 0 until minOf(results.length(), 3)) {
-                            val obj = results.getJSONObject(i)
-                            val imgPath = obj.optString("poster_path").takeIf { it.isNotBlank() && it != "null" }
-                                ?: obj.optString("profile_path").takeIf { it.isNotBlank() && it != "null" }
-                                ?: continue
-                            val name = obj.optString("title").ifBlank { obj.optString("name") }.takeIf { it.isNotBlank() } ?: continue
-                            sub.add(
-                                RealAvatarOption(
-                                    id = "game_tmdb_${obj.optInt("id")}",
-                                    name = name,
-                                    category = RealAvatarCategory.GAME,
-                                    imageUrl = "https://image.tmdb.org/t/p/w342$imgPath",
-                                    subtitle = "ألعاب ومقتبسات"
-                                )
-                            )
-                        }
-                        sub
-                    }.getOrDefault(emptyList())
+    suspend fun fetchAnimeFranchiseCharacters(
+        franchise: AnimeFranchise,
+        limit: Int = 12
+    ): List<RealAvatarOption> = runCatching {
+        val byIdGql = """
+            query (${"$"}id: Int, ${"$"}perPage: Int) {
+              Media(id: ${"$"}id, type: ANIME) {
+                title { english romaji }
+                characters(sort: [FAVOURITES_DESC, ROLE], perPage: ${"$"}perPage) {
+                  nodes {
+                    id
+                    name { full }
+                    image { large }
+                  }
                 }
+              }
             }
-
-            // Plus AniList iconic game-anime characters (Cyberpunk Edgerunners, Castlevania, Persona, NieR, Fate, Pokemon)
-            val aniGameJob = async {
-                runCatching {
-                    val searchTerm = if (q.isBlank()) "Persona" else q
-                    val gql = """
-                        query (${"$"}s: String) {
-                          Page(page: 1, perPage: 10) {
-                            characters(search: ${"$"}s, sort: [FAVOURITES_DESC]) {
-                              id
-                              name { full }
-                              image { large }
-                              media(perPage: 1) { nodes { title { english romaji } } }
-                            }
-                          }
-                        }
-                    """.trimIndent()
-                    val body = JSONObject().put("query", gql).put("variables", JSONObject().put("s", searchTerm)).toString()
-                    val chars = JSONObject(postJsonString("https://graphql.anilist.co", body))
-                        .optJSONObject("data")?.optJSONObject("Page")?.optJSONArray("characters")
-                        ?: return@runCatching emptyList<RealAvatarOption>()
-                    val sub = mutableListOf<RealAvatarOption>()
-                    for (i in 0 until chars.length()) {
-                        val c = chars.getJSONObject(i)
-                        val id = c.optInt("id", -1)
-                        val name = c.optJSONObject("name")?.optString("full")?.takeIf { it.isNotBlank() } ?: continue
-                        val img = c.optJSONObject("image")?.optString("large")?.takeIf { it.startsWith("http") && !it.contains("default.jpg") } ?: continue
-                        val title = c.optJSONObject("media")?.optJSONArray("nodes")?.optJSONObject(0)
-                            ?.optJSONObject("title")?.let { it.optString("english").ifBlank { it.optString("romaji") } }
-                            .orEmpty()
-                        sub.add(
-                            RealAvatarOption(
-                                id = "game_ani_$id",
-                                name = name,
-                                category = RealAvatarCategory.GAME,
-                                imageUrl = img,
-                                subtitle = title.ifBlank { "عالم الألعاب" }
-                            )
-                        )
-                    }
-                    sub
-                }.getOrDefault(emptyList())
-            }
-
-            (amiiboJobs.flatMap { it.await() } + tmdbJob.await() + aniGameJob.await())
+        """.trimIndent()
+        val payload = JSONObject()
+            .put("query", byIdGql)
+            .put("variables", JSONObject().put("id", franchise.anilistMediaId).put("perPage", limit))
+        val raw = postJsonString("https://graphql.anilist.co", payload.toString())
+        val nodes = JSONObject(raw)
+            .optJSONObject("data")
+            ?.optJSONObject("Media")
+            ?.optJSONObject("characters")
+            ?.optJSONArray("nodes")
+            ?: JSONArray()
+        val out = mutableListOf<RealAvatarOption>()
+        for (i in 0 until nodes.length()) {
+            val c = nodes.getJSONObject(i)
+            val id = c.optInt("id", -1)
+            val fullName = c.optJSONObject("name")?.optString("full")?.takeIf { it.isNotBlank() } ?: continue
+            val img = c.optJSONObject("image")?.optString("large")
+                ?.takeIf { it.startsWith("http") && !it.contains("default.jpg") } ?: continue
+            out.add(
+                RealAvatarOption(
+                    id = "fr_${franchise.id}_$id",
+                    name = fullName,
+                    category = RealAvatarCategory.ANIME,
+                    imageUrl = img,
+                    subtitle = franchise.labelEn,
+                    franchiseId = franchise.id
+                )
+            )
         }
-        list.distinctBy { it.name.lowercase(Locale.ROOT) }.take(28)
+        if (out.isNotEmpty()) return@runCatching out
+
+        // Fallback to AniList search if media ID lookup returns empty
+        fetchRealAnimeAvatars(franchise.searchTerm).map {
+            it.copy(franchiseId = franchise.id, subtitle = franchise.labelEn)
+        }.take(limit)
     }.getOrDefault(emptyList())
 
     suspend fun fetchTmdbPersonWorks(personId: Int): List<MediaItem> = runCatching {
@@ -501,6 +440,31 @@ class MediaApiServices {
         parseTmdbList(raw, forcedType = MediaType.SERIES)
     }.getOrDefault(emptyList())
 
+    suspend fun fetchTmdbByCompany(companyId: Int): List<MediaItem> = coroutineScope {
+        if (!hasTmdbKey()) return@coroutineScope emptyList()
+        val moviesDef = async {
+            runCatching {
+                val raw = getJsonString(
+                    "https://api.themoviedb.org/3/discover/movie?api_key=$tmdbApiKey&language=ar-SA" +
+                        "&with_companies=$companyId&sort_by=popularity.desc"
+                )
+                parseTmdbList(raw, forcedType = MediaType.MOVIE)
+            }.getOrDefault(emptyList())
+        }
+        val tvDef = async {
+            runCatching {
+                val raw = getJsonString(
+                    "https://api.themoviedb.org/3/discover/tv?api_key=$tmdbApiKey&language=ar-SA" +
+                        "&with_companies=$companyId&sort_by=popularity.desc"
+                )
+                parseTmdbList(raw, forcedType = MediaType.SERIES)
+            }.getOrDefault(emptyList())
+        }
+        (moviesDef.await() + tvDef.await())
+            .distinctBy { it.id }
+            .sortedByDescending { it.rating }
+    }
+
     suspend fun searchTmdbMulti(query: String): List<MediaItem> = runCatching {
         if (!hasTmdbKey()) return@runCatching emptyList()
         val encoded = URLEncoder.encode(query.trim(), "UTF-8")
@@ -508,17 +472,32 @@ class MediaApiServices {
         parseTmdbList(raw)
     }.getOrDefault(emptyList())
 
-    suspend fun fetchTmdbCredits(tmdbId: Int, isMovie: Boolean): List<String> = runCatching {
+    suspend fun fetchTmdbCredits(tmdbId: Int, isMovie: Boolean): List<String> =
+        fetchTmdbCreditsDetailed(tmdbId, isMovie).map { it.name }
+
+    suspend fun fetchTmdbCreditsDetailed(tmdbId: Int, isMovie: Boolean): List<PersonCredit> = runCatching {
         if (!hasTmdbKey()) return@runCatching emptyList()
         val kind = if (isMovie) "movie" else "tv"
         val raw = getJsonString("https://api.themoviedb.org/3/$kind/$tmdbId/credits?api_key=$tmdbApiKey&language=ar-SA")
         val cast = JSONObject(raw).optJSONArray("cast") ?: return@runCatching emptyList()
-        val names = mutableListOf<String>()
-        for (i in 0 until minOf(cast.length(), 12)) {
-            val n = cast.getJSONObject(i).optString("name")
-            if (n.isNotBlank()) names.add(n)
+        val list = mutableListOf<PersonCredit>()
+        for (i in 0 until minOf(cast.length(), 14)) {
+            val obj = cast.getJSONObject(i)
+            val name = obj.optString("name")
+            if (name.isBlank()) continue
+            val id = obj.optInt("id", -1)
+            val profile = obj.optString("profile_path").takeIf { it.isNotBlank() && it != "null" }
+            val role = obj.optString("character").ifBlank { "ممثل" }
+            list.add(
+                PersonCredit(
+                    id = id,
+                    name = name,
+                    roleLabel = role,
+                    profileUrl = profile?.let { "https://image.tmdb.org/t/p/w342$it" }
+                )
+            )
         }
-        names
+        list
     }.getOrDefault(emptyList())
 
     suspend fun fetchTmdbExternalImdbId(tmdbId: Int, isMovie: Boolean): String? = runCatching {
@@ -528,26 +507,115 @@ class MediaApiServices {
         JSONObject(raw).optString("imdb_id").takeIf { it.startsWith("tt") }
     }.getOrNull()
 
+    suspend fun fetchTmdbTrailerUrl(tmdbId: Int, isMovie: Boolean): String? = runCatching {
+        if (!hasTmdbKey()) return@runCatching null
+        val kind = if (isMovie) "movie" else "tv"
+
+        fun pickYouTubeUrl(json: String): String? {
+            val results = JSONObject(json).optJSONArray("results") ?: return null
+            var officialTrailerKey: String? = null
+            var anyTrailerKey: String? = null
+            var teaserKey: String? = null
+            for (i in 0 until results.length()) {
+                val obj = results.optJSONObject(i) ?: continue
+                if (!obj.optString("site").equals("YouTube", ignoreCase = true)) continue
+                val key = obj.optString("key").takeIf { it.isNotBlank() } ?: continue
+                val type = obj.optString("type")
+                val official = obj.optBoolean("official", false)
+                if (type.equals("Trailer", ignoreCase = true) && official) {
+                    officialTrailerKey = key
+                    break
+                } else if (type.equals("Trailer", ignoreCase = true) && anyTrailerKey == null) {
+                    anyTrailerKey = key
+                } else if (type.equals("Teaser", ignoreCase = true) && teaserKey == null) {
+                    teaserKey = key
+                }
+            }
+            val chosen = officialTrailerKey ?: anyTrailerKey ?: teaserKey ?: return null
+            return "https://www.youtube.com/watch?v=$chosen"
+        }
+
+        val arJson = runCatching {
+            getJsonString("https://api.themoviedb.org/3/$kind/$tmdbId/videos?api_key=$tmdbApiKey&language=ar-SA")
+        }.getOrNull()
+        val arPick = arJson?.let { pickYouTubeUrl(it) }
+        if (!arPick.isNullOrBlank()) return@runCatching arPick
+
+        val enJson = runCatching {
+            getJsonString("https://api.themoviedb.org/3/$kind/$tmdbId/videos?api_key=$tmdbApiKey&language=en-US")
+        }.getOrNull()
+        enJson?.let { pickYouTubeUrl(it) }
+    }.getOrNull()
+
     suspend fun fetchTmdbTvEpisodes(tmdbId: Int, season: Int = 1): List<Episode> = runCatching {
         if (!hasTmdbKey()) return@runCatching emptyList()
-        val raw = getJsonString("https://api.themoviedb.org/3/tv/$tmdbId/season/$season?api_key=$tmdbApiKey&language=ar-SA")
-        val eps = JSONObject(raw).optJSONArray("episodes") ?: return@runCatching emptyList()
+        val arRaw = runCatching {
+            getJsonString("https://api.themoviedb.org/3/tv/$tmdbId/season/$season?api_key=$tmdbApiKey&language=ar-SA")
+        }.getOrNull()
+        val arEps = arRaw?.let { JSONObject(it).optJSONArray("episodes") }
+
+        val needsEnFallback = arEps == null || arEps.length() == 0 || (0 until minOf(arEps.length(), 15)).any { idx ->
+            val obj = arEps.getJSONObject(idx)
+            val s = obj.optString("still_path")
+            val ov = obj.optString("overview")
+            s.isBlank() || s == "null" || ov.isBlank()
+        }
+        val enMap = if (needsEnFallback) {
+            runCatching {
+                val enRaw = getJsonString("https://api.themoviedb.org/3/tv/$tmdbId/season/$season?api_key=$tmdbApiKey&language=en-US")
+                val enArr = JSONObject(enRaw).optJSONArray("episodes") ?: return@runCatching emptyMap()
+                buildMap<Int, JSONObject> {
+                    for (i in 0 until minOf(enArr.length(), 50)) {
+                        val obj = enArr.getJSONObject(i)
+                        put(obj.optInt("episode_number", i + 1), obj)
+                    }
+                }
+            }.getOrDefault(emptyMap())
+        } else {
+            emptyMap()
+        }
+
+        val sourceArr = if (arEps != null && arEps.length() > 0) arEps else {
+            if (enMap.isEmpty()) return@runCatching emptyList()
+            val sorted = org.json.JSONArray()
+            enMap.keys.sorted().forEach { sorted.put(enMap[it]) }
+            sorted
+        }
+
         val list = mutableListOf<Episode>()
-        for (i in 0 until minOf(eps.length(), 50)) {
-            val ep = eps.getJSONObject(i)
+        for (i in 0 until minOf(sourceArr.length(), 50)) {
+            val ep = sourceArr.getJSONObject(i)
+            val epNum = ep.optInt("episode_number", i + 1)
+            val enFallback = enMap[epNum]
             val still = ep.optString("still_path").takeIf { it.isNotBlank() && it != "null" }
+                ?: enFallback?.optString("still_path")?.takeIf { it.isNotBlank() && it != "null" }
+            val title = ep.optString("name").takeIf { it.isNotBlank() && it != "null" }
+                ?: enFallback?.optString("name")?.takeIf { it.isNotBlank() && it != "null" }
+                ?: "الحلقة $epNum"
+            val summary = ep.optString("overview").takeIf { it.isNotBlank() && it != "null" }
+                ?: enFallback?.optString("overview")?.takeIf { it.isNotBlank() && it != "null" }
+                ?: ""
+            val runtime = ep.optInt("runtime", 0).takeIf { it > 0 }
+                ?: enFallback?.optInt("runtime", 0)?.takeIf { it > 0 }
+                ?: 42
+            val airDate = ep.optString("air_date").takeIf { it.isNotBlank() && it != "null" }
+                ?: enFallback?.optString("air_date")?.takeIf { it.isNotBlank() && it != "null" }
+            val rating = ep.optDouble("vote_average", 0.0).takeIf { !it.isNaN() && it > 0.0 }
+                ?: enFallback?.optDouble("vote_average", 0.0)?.takeIf { !it.isNaN() }
+                ?: 0.0
+
             list.add(
                 Episode(
-                    id = "tmdb_ep_${tmdbId}_${season}_${ep.optInt("episode_number", i + 1)}",
+                    id = "tmdb_ep_${tmdbId}_${season}_$epNum",
                     mediaId = "tmdb_tv_$tmdbId",
                     season = season,
-                    number = ep.optInt("episode_number", i + 1),
-                    title = ep.optString("name", "الحلقة ${i + 1}"),
-                    summary = ep.optString("overview", ""),
-                    durationMinutes = ep.optInt("runtime", 42).takeIf { it > 0 } ?: 42,
-                    airDate = ep.optString("air_date").takeIf { it.isNotBlank() && it != "null" },
+                    number = epNum,
+                    title = title,
+                    summary = summary,
+                    durationMinutes = runtime,
+                    airDate = airDate,
                     thumbnailUrl = still?.let { "https://image.tmdb.org/t/p/w500$it" },
-                    rating = ep.optDouble("vote_average", 0.0).takeIf { !it.isNaN() } ?: 0.0
+                    rating = rating
                 )
             )
         }
@@ -677,39 +745,83 @@ class MediaApiServices {
         list
     }.getOrDefault(emptyList())
 
-    suspend fun fetchTvMazeCast(showId: Int): List<String> = runCatching {
+    suspend fun fetchTvMazeCast(showId: Int): List<String> =
+        fetchTvMazeCastDetailed(showId).map { it.name }
+
+    suspend fun fetchTvMazeCastDetailed(showId: Int): List<PersonCredit> = runCatching {
         val raw = getJsonString("https://api.tvmaze.com/shows/$showId/cast")
         val arr = JSONArray(raw)
-        val names = mutableListOf<String>()
-        for (i in 0 until minOf(arr.length(), 10)) {
-            val person = arr.getJSONObject(i).optJSONObject("person") ?: continue
+        val list = mutableListOf<PersonCredit>()
+        for (i in 0 until minOf(arr.length(), 12)) {
+            val row = arr.getJSONObject(i)
+            val person = row.optJSONObject("person") ?: continue
             val name = person.optString("name")
-            if (name.isNotBlank()) names.add(name)
+            if (name.isBlank()) continue
+            val role = row.optJSONObject("character")?.optString("name").orEmpty().ifBlank { "Cast" }
+            val img = person.optJSONObject("image")?.optString("medium")?.takeIf { it.startsWith("http") }
+            list.add(
+                PersonCredit(
+                    id = person.optInt("id", -1),
+                    name = name,
+                    roleLabel = role,
+                    profileUrl = img
+                )
+            )
         }
-        names
+        list
     }.getOrDefault(emptyList())
 
     suspend fun fetchScheduleCalendar(): List<CalendarItem> = runCatching {
         val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         val raw = getJsonString("https://api.tvmaze.com/schedule?country=US&date=$today")
         val arr = JSONArray(raw)
+        val blockedTypes = setOf("news", "talk show", "variety", "sports", "reality", "game show", "panel show", "award show")
+        val blockedTitleKeywords = listOf(
+            "world news", "morning", "way too early", "tonight show", "late night",
+            "live with", "today", "abc news", "cbs news", "nbc news", "fox news",
+            "cnn", "msnbc", "sports", "football", "basketball", "baseball", "hockey", "news"
+        )
         val list = mutableListOf<CalendarItem>()
-        for (i in 0 until minOf(arr.length(), 20)) {
+        for (i in 0 until arr.length()) {
+            if (list.size >= 16) break
             val entry = arr.getJSONObject(i)
             val show = entry.optJSONObject("show") ?: continue
+            val showType = show.optString("type", "").lowercase(Locale.US)
+            if (showType in blockedTypes) continue
+            val name = show.optString("name", "").trim()
+            if (name.isBlank()) continue
+            val nameLower = name.lowercase(Locale.US)
+            if (blockedTitleKeywords.any { nameLower.contains(it) }) continue
+            val genresArr = show.optJSONArray("genres")
+            val genres = buildList {
+                if (genresArr != null) {
+                    for (g in 0 until genresArr.length()) {
+                        add(genresArr.optString(g).lowercase(Locale.US))
+                    }
+                }
+            }
+            if (genres.any { it in blockedTypes }) continue
+            val rating = show.optJSONObject("rating")?.optDouble("average", 0.0) ?: 0.0
+            if (rating > 0.0 && rating < 6.0) continue
+            val poster = show.optJSONObject("image")?.optString("original")
+                ?.takeIf { it.isNotBlank() && it != "null" }
+                ?: show.optJSONObject("image")?.optString("medium")
+                    ?.takeIf { it.isNotBlank() && it != "null" }
+                ?: continue
             val showId = show.optInt("id")
             val season = entry.optInt("season", 1)
             val number = entry.optInt("number", 1)
-            val poster = show.optJSONObject("image")?.optString("medium")?.takeIf { it.isNotBlank() }
+            val epTitle = entry.optString("name", "").takeIf { it.isNotBlank() && !it.startsWith("Episode ", true) }.orEmpty()
+            val epLabel = if (epTitle.isNotBlank()) "S${season}E${number} • $epTitle" else "الموسم $season • الحلقة $number"
             list.add(
                 CalendarItem(
                     id = "cal_${entry.optInt("id")}",
                     mediaId = "tvmaze_$showId",
-                    title = show.optString("name", "Show"),
-                    episodeLabel = "S${season}E${number} • ${entry.optString("name", "")}",
+                    title = name,
+                    episodeLabel = epLabel,
                     airDate = entry.optString("airdate", today),
-                    airTime = entry.optString("airtime", "20:00"),
-                    mediaType = MediaType.SERIES,
+                    airTime = entry.optString("airtime", "20:00").ifBlank { "20:00" },
+                    mediaType = if ("anime" in genres) MediaType.ANIME else MediaType.SERIES,
                     posterUrl = poster
                 )
             )
@@ -719,6 +831,11 @@ class MediaApiServices {
 
     suspend fun fetchTopAnime(): List<MediaItem> = runCatching {
         val raw = getJsonString("https://api.jikan.moe/v4/top/anime?limit=20")
+        parseJikanList(raw)
+    }.getOrDefault(emptyList())
+
+    suspend fun fetchTopAnimeMovies(): List<MediaItem> = runCatching {
+        val raw = getJsonString("https://api.jikan.moe/v4/top/anime?type=movie&limit=18")
         parseJikanList(raw)
     }.getOrDefault(emptyList())
 
@@ -733,22 +850,44 @@ class MediaApiServices {
         parseJikanList(raw)
     }.getOrDefault(emptyList())
 
+    suspend fun fetchAnimeByProducer(producerId: Int): List<MediaItem> = runCatching {
+        val raw = getJsonString("https://api.jikan.moe/v4/anime?producers=$producerId&order_by=favorites&sort=desc&limit=18")
+        parseJikanList(raw)
+    }.getOrDefault(emptyList())
+
     suspend fun fetchAnimeEpisodes(malId: Int): List<Episode> = runCatching {
+        val videoThumbs = runCatching {
+            val vRaw = getJsonString("https://api.jikan.moe/v4/anime/$malId/videos/episodes")
+            val vArr = JSONObject(vRaw).optJSONArray("data") ?: return@runCatching emptyMap()
+            buildMap<Int, String> {
+                for (i in 0 until vArr.length()) {
+                    val v = vArr.getJSONObject(i)
+                    val epNum = v.optInt("mal_id", -1)
+                    val jpgObj = v.optJSONObject("images")?.optJSONObject("jpg")
+                    val thumb = jpgObj?.optString("large_image_url")?.takeIf { it.isNotBlank() && it != "null" }
+                        ?: jpgObj?.optString("image_url")?.takeIf { it.isNotBlank() && it != "null" }
+                    if (epNum > 0 && thumb != null) put(epNum, thumb)
+                }
+            }
+        }.getOrDefault(emptyMap())
+
         val raw = getJsonString("https://api.jikan.moe/v4/anime/$malId/episodes")
         val root = JSONObject(raw)
         val arr = root.optJSONArray("data") ?: return@runCatching emptyList()
         val list = mutableListOf<Episode>()
         for (i in 0 until minOf(arr.length(), 40)) {
             val ep = arr.getJSONObject(i)
+            val epNum = ep.optInt("mal_id", i + 1)
             list.add(
                 Episode(
-                    id = "mal_ep_${malId}_${ep.optInt("mal_id", i + 1)}",
+                    id = "mal_ep_${malId}_$epNum",
                     mediaId = "jikan_$malId",
                     season = 1,
-                    number = ep.optInt("mal_id", i + 1),
+                    number = epNum,
                     title = ep.optString("title", "Episode ${i + 1}"),
                     durationMinutes = 24,
                     airDate = ep.optString("aired").take(10).takeIf { it.isNotBlank() && it != "null" },
+                    thumbnailUrl = videoThumbs[epNum],
                     rating = ep.optDouble("score", 0.0).takeIf { !it.isNaN() } ?: 0.0,
                     isFiller = ep.optBoolean("filler", false)
                 )
@@ -759,117 +898,398 @@ class MediaApiServices {
 
     // =========================================================================
     // FULL STREMIO / NUVIO ADDON PROTOCOL v3 ENGINE
-    // Query-safe URL parsing • manifest • catalog • meta • stream • subtitles
+    // Crash-proof URL parsing • Stremio AuthKey/Login sync • Nuvio/JSON bulk import
+    // manifest • catalog • meta • stream • subtitles
     // =========================================================================
 
+    private data class SplitAddonUrl(
+        val origin: String,
+        val path: String,
+        val query: String
+    )
+
+    private fun stripBom(raw: String): String =
+        raw.trimStart('\uFEFF', '\u200B', '\u200E', '\u200F').trim()
+
+    private fun splitAddonUrlSafe(rawInput: String): SplitAddonUrl {
+        val cleaned = stripBom(rawInput)
+            .trim('"', '\'', '`', ' ', '\t', '\r', '\n', ',', ';')
+            .replaceFirst(Regex("^stremio://+", RegexOption.IGNORE_CASE), "https://")
+            .substringBefore('#')
+            .trim()
+        val match = Regex("^(https?)://([^/?#]+)(/[^?#]*)?(?:\\?([^#]*))?$", RegexOption.IGNORE_CASE)
+            .matchEntire(cleaned)
+            ?: throw IllegalArgumentException("الرابط يجب أن يبدأ بـ https:// أو stremio://")
+        val scheme = match.groupValues[1].lowercase(Locale.ROOT)
+        val authority = match.groupValues[2].trim()
+        if (authority.isBlank() || authority.contains(' ')) {
+            throw IllegalArgumentException("عنوان الإضافة غير صالح")
+        }
+        val rawPath = match.groupValues[3].trimEnd('/')
+        val query = match.groupValues[4].trim()
+        return SplitAddonUrl(
+            origin = "$scheme://$authority",
+            path = rawPath,
+            query = query
+        )
+    }
+
     fun normalizeManifestUrl(rawInput: String): String {
-        val cleaned = rawInput.trim()
-            .replaceFirst(Regex("^stremio://", RegexOption.IGNORE_CASE), "https://")
-        val uri = URI(cleaned)
-        val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: throw IllegalArgumentException("الرابط يجب أن يبدأ بـ https:// أو stremio://")
-        if (scheme != "http" && scheme != "https") {
-            throw IllegalArgumentException("الرابط يجب أن يستخدم HTTP أو HTTPS أو stremio://")
+        val parts = splitAddonUrlSafe(rawInput)
+        val pathWithoutConfigure = parts.path
+            .replace(Regex("/configure$", RegexOption.IGNORE_CASE), "")
+            .trimEnd('/')
+        val finalPath = when {
+            pathWithoutConfigure.endsWith("/manifest.json", ignoreCase = true) -> pathWithoutConfigure
+            pathWithoutConfigure.endsWith(".json", ignoreCase = true) -> pathWithoutConfigure
+            else -> "$pathWithoutConfigure/manifest.json"
         }
-        val rawPath = (uri.rawPath ?: "").trimEnd('/')
-        val finalPath = if (rawPath.endsWith("/manifest.json", ignoreCase = true)) {
-            rawPath
-        } else {
-            "$rawPath/manifest.json"
-        }
-        val query = uri.rawQuery?.takeIf { it.isNotBlank() }?.let { "?$it" }.orEmpty()
-        val port = if (uri.port != -1) ":${uri.port}" else ""
-        return "$scheme://${uri.host}$port$finalPath$query"
+        val queryPart = if (parts.query.isNotBlank()) "?${parts.query}" else ""
+        return "${parts.origin}$finalPath$queryPart"
     }
 
     private fun buildAddonEndpointUrl(manifestUrl: String, endpointPath: String): String {
-        val uri = URI(normalizeManifestUrl(manifestUrl))
-        val basePath = (uri.rawPath ?: "")
+        val parts = splitAddonUrlSafe(normalizeManifestUrl(manifestUrl))
+        val basePath = parts.path
             .replace(Regex("/manifest\\.json$", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("/configure$", RegexOption.IGNORE_CASE), "")
             .trimEnd('/')
-        val query = uri.rawQuery?.takeIf { it.isNotBlank() }?.let { "?$it" }.orEmpty()
-        val port = if (uri.port != -1) ":${uri.port}" else ""
-        return "${uri.scheme}://${uri.host}$port$basePath/$endpointPath$query"
+        val queryPart = if (parts.query.isNotBlank()) "?${parts.query}" else ""
+        return "${parts.origin}$basePath/${endpointPath.trimStart('/')}$queryPart"
     }
 
-    suspend fun inspectAddonManifest(manifestUrlInput: String): Result<AddonInspectionResult> = withContext(Dispatchers.IO) {
-        runCatching {
-            val normalizedUrl = normalizeManifestUrl(manifestUrlInput)
-            val warnings = mutableListOf<String>()
-            var securityScore = 100
-            if (!normalizedUrl.startsWith("https://")) {
-                warnings.add("الرابط يستخدم HTTP غير مشفر — يُفضّل HTTPS لحماية خصوصيتك")
-                securityScore -= 25
+    private fun resolveRelativeAssetUrl(baseManifestUrl: String, rawAsset: String): String? {
+        val trimmed = rawAsset.trim()
+        if (trimmed.isBlank() || trimmed.equals("null", ignoreCase = true)) return null
+        if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) return trimmed
+        if (trimmed.startsWith("//")) return "https:$trimmed"
+        return runCatching {
+            val parts = splitAddonUrlSafe(baseManifestUrl)
+            if (trimmed.startsWith("/")) "${parts.origin}$trimmed"
+            else "${parts.origin}${parts.path.substringBeforeLast('/', "")}/$trimmed"
+        }.getOrNull()
+    }
+
+    private fun parseManifestJsonToResult(
+        manifestUrl: String,
+        json: JSONObject,
+        latencyMs: Int
+    ): AddonInspectionResult {
+        val normalizedUrl = normalizeManifestUrl(manifestUrl)
+        val warnings = mutableListOf<String>()
+        var securityScore = 100
+        if (!normalizedUrl.startsWith("https://", ignoreCase = true)) {
+            warnings.add("الرابط يستخدم HTTP غير مشفر — يُفضّل HTTPS لحماية خصوصيتك")
+            securityScore -= 25
+        }
+
+        val fallbackId = runCatching {
+            val parts = splitAddonUrlSafe(normalizedUrl)
+            "${parts.origin.substringAfter("://")}_${parts.path.hashCode().toUInt()}"
+        }.getOrDefault("addon_${normalizedUrl.hashCode().toUInt()}")
+
+        val nameRaw = json.optString("name").trim()
+        val id = json.optString("id").trim().ifBlank { nameRaw.ifBlank { fallbackId } }
+        val name = nameRaw.ifBlank { id }
+        val version = json.optString("version", "1.0.0").trim().ifBlank { "1.0.0" }
+        val description = json.optString("description", "").trim()
+        val logoUrl = resolveRelativeAssetUrl(normalizedUrl, json.optString("logo"))
+            ?: resolveRelativeAssetUrl(normalizedUrl, json.optString("icon"))
+        val bgUrl = resolveRelativeAssetUrl(normalizedUrl, json.optString("background"))
+
+        val types = linkedSetOf<String>()
+        json.optJSONArray("types")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                arr.optString(i).trim().takeIf { it.isNotBlank() }?.let { types.add(it) }
             }
+        }
 
-            val start = System.currentTimeMillis()
-            val raw = getJsonString(normalizedUrl)
-            val latency = (System.currentTimeMillis() - start).toInt().coerceAtLeast(1)
-
-            val json = JSONObject(raw)
-            val id = json.optString("id").takeIf { it.isNotBlank() }
-                ?: throw IllegalArgumentException("ملف manifest.json يفتقد للحقل الأساسي 'id'")
-            val name = json.optString("name", id)
-            val version = json.optString("version", "1.0.0")
-            val description = json.optString("description", "")
-            val logoUrl = json.optString("logo").takeIf { it.startsWith("http") }
-            val bgUrl = json.optString("background").takeIf { it.startsWith("http") }
-
-            val types = mutableListOf<String>()
-            json.optJSONArray("types")?.let { arr ->
-                for (i in 0 until arr.length()) types.add(arr.optString(i))
+        val resources = linkedSetOf<String>()
+        val prefixSet = linkedSetOf<String>()
+        json.optJSONArray("idPrefixes")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                arr.optString(i).trim().takeIf { it.isNotBlank() }?.let { prefixSet.add(it) }
             }
-
-            val resources = mutableListOf<String>()
-            val prefixSet = linkedSetOf<String>()
-            json.optJSONArray("idPrefixes")?.let { arr ->
-                for (i in 0 until arr.length()) prefixSet.add(arr.optString(i))
-            }
-            json.optJSONArray("resources")?.let { arr ->
-                for (i in 0 until arr.length()) {
-                    val item = arr.opt(i)
-                    when (item) {
-                        is String -> resources.add(item)
-                        is JSONObject -> {
-                            val rName = item.optString("name", "")
-                            if (rName.isNotBlank()) resources.add(rName)
-                            item.optJSONArray("idPrefixes")?.let { pArr ->
-                                for (j in 0 until pArr.length()) prefixSet.add(pArr.optString(j))
+        }
+        json.optJSONArray("resources")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val item = arr.opt(i)
+                when (item) {
+                    is String -> item.trim().takeIf { it.isNotBlank() }?.let { resources.add(it) }
+                    is JSONObject -> {
+                        val rName = item.optString("name", "").trim()
+                        if (rName.isNotBlank()) resources.add(rName)
+                        item.optJSONArray("types")?.let { tArr ->
+                            for (j in 0 until tArr.length()) {
+                                tArr.optString(j).trim().takeIf { it.isNotBlank() }?.let { types.add(it) }
+                            }
+                        }
+                        item.optJSONArray("idPrefixes")?.let { pArr ->
+                            for (j in 0 until pArr.length()) {
+                                pArr.optString(j).trim().takeIf { it.isNotBlank() }?.let { prefixSet.add(it) }
                             }
                         }
                     }
                 }
             }
-            val catalogsArr = json.optJSONArray("catalogs") ?: JSONArray()
-            if (catalogsArr.length() > 0 && !resources.contains("catalog")) {
-                resources.add("catalog")
-            }
+        }
 
-            if (resources.contains("stream") && !normalizedUrl.startsWith("https://")) {
-                warnings.add("مصادر البث تمر عبر اتصال غير مشفّر")
-                securityScore -= 15
-            }
-            val contact = json.optString("contactEmail", "")
-            val devNote = contact.ifBlank { "مزوّد إضافة خارجي متوافق مع Stremio v3" }
-
-            AddonInspectionResult(
-                url = normalizedUrl,
-                id = id,
-                name = name,
-                version = version,
-                description = description,
-                types = if (types.isEmpty()) listOf("movie", "series") else types.distinct(),
-                resources = if (resources.isEmpty()) listOf("catalog", "stream") else resources.distinct(),
-                securityScore = securityScore.coerceIn(20, 100),
-                securityWarnings = warnings,
-                latencyMs = latency,
-                developerNote = devNote,
-                logoUrl = logoUrl,
-                backgroundUrl = bgUrl,
-                idPrefixes = prefixSet.toList(),
-                catalogsCount = catalogsArr.length(),
-                catalogsJson = catalogsArr.toString()
+        val rawCatalogsArr = json.optJSONArray("catalogs") ?: JSONArray()
+        val cleanCatalogsArr = JSONArray()
+        for (i in 0 until rawCatalogsArr.length()) {
+            val c = rawCatalogsArr.optJSONObject(i) ?: continue
+            val cType = c.optString("type").trim().ifBlank { "movie" }
+            val cId = c.optString("id").trim().ifBlank { "catalog_$i" }
+            val cName = c.optString("name").trim().ifBlank { cId }
+            types.add(cType)
+            cleanCatalogsArr.put(
+                JSONObject()
+                    .put("type", cType)
+                    .put("id", cId)
+                    .put("name", cName)
             )
         }
+        if (cleanCatalogsArr.length() > 0 && !resources.contains("catalog")) {
+            resources.add("catalog")
+        }
+
+        if (resources.contains("stream") && !normalizedUrl.startsWith("https://", ignoreCase = true)) {
+            warnings.add("مصادر البث تمر عبر اتصال غير مشفّر")
+            securityScore -= 15
+        }
+        val contact = json.optString("contactEmail", "").trim()
+        val devNote = contact.ifBlank { "مزوّد إضافة متوافق مع Stremio v3 / Nuvio" }
+
+        return AddonInspectionResult(
+            url = normalizedUrl,
+            id = id,
+            name = name,
+            version = version,
+            description = description,
+            types = if (types.isEmpty()) listOf("movie", "series") else types.toList(),
+            resources = if (resources.isEmpty()) listOf("catalog", "stream") else resources.toList(),
+            securityScore = securityScore.coerceIn(20, 100),
+            securityWarnings = warnings,
+            latencyMs = latencyMs.coerceAtLeast(1),
+            developerNote = devNote,
+            logoUrl = logoUrl,
+            backgroundUrl = bgUrl,
+            idPrefixes = prefixSet.toList(),
+            catalogsCount = cleanCatalogsArr.length(),
+            catalogsJson = cleanCatalogsArr.toString()
+        )
+    }
+
+    fun parseAddonCatalogs(catalogsJson: String): List<AddonCatalogRef> = runCatching {
+        val arr = JSONArray(stripBom(catalogsJson).ifBlank { "[]" })
+        buildList {
+            for (i in 0 until arr.length()) {
+                val c = arr.optJSONObject(i) ?: continue
+                val type = c.optString("type").trim().ifBlank { "movie" }
+                val id = c.optString("id").trim().ifBlank { continue }
+                val name = c.optString("name").trim().ifBlank { id }
+                add(AddonCatalogRef(type = type, id = id, name = name))
+            }
+        }
+    }.getOrDefault(emptyList())
+
+    suspend fun inspectAddonManifest(manifestUrlInput: String): Result<AddonInspectionResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val normalizedUrl = normalizeManifestUrl(manifestUrlInput)
+            val start = System.currentTimeMillis()
+            val raw = stripBom(getJsonString(normalizedUrl))
+            val latency = (System.currentTimeMillis() - start).toInt().coerceAtLeast(1)
+            val json = JSONObject(raw)
+            parseManifestJsonToResult(normalizedUrl, json, latency)
+        }
+    }
+
+    /** Logs in to Stremio API strictly in-memory to retrieve an authKey (password is never stored). */
+    suspend fun loginStremio(email: String, password: String): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanEmail = email.trim()
+            if (cleanEmail.isBlank() || password.isBlank()) {
+                throw IllegalArgumentException("أدخل البريد الإلكتروني وكلمة المرور")
+            }
+            val payload = JSONObject()
+                .put("type", "Login")
+                .put("email", cleanEmail)
+                .put("password", password)
+                .put("facebook", false)
+                .toString()
+            val raw = stripBom(postJsonString("https://api.strem.io/api/login", payload))
+            val root = JSONObject(raw)
+            root.optJSONObject("error")?.let { err ->
+                throw IllegalArgumentException(err.optString("message", "بيانات الدخول غير صحيحة"))
+            }
+            val authKey = root.optJSONObject("result")?.optString("authKey").orEmpty().trim()
+            if (authKey.isBlank()) {
+                throw IllegalArgumentException("تعذر الحصول على رمز المزامنة من Stremio")
+            }
+            authKey
+        }
+    }
+
+    /** Fetches the user's entire Stremio addon collection + catalogs using an authKey. */
+    suspend fun fetchStremioAddonCollection(authKey: String): Result<List<AddonInspectionResult>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanKey = stripBom(authKey).trim('"', '\'', ' ')
+            if (cleanKey.length < 8) {
+                throw IllegalArgumentException("رمز AuthKey غير صالح")
+            }
+            val payload = JSONObject()
+                .put("type", "AddonCollectionGet")
+                .put("authKey", cleanKey)
+                .put("update", true)
+                .toString()
+            val raw = stripBom(postJsonString("https://api.strem.io/api/addonCollectionGet", payload))
+            val root = JSONObject(raw)
+            root.optJSONObject("error")?.let { err ->
+                throw IllegalArgumentException(err.optString("message", "انتهت صلاحية رمز المزامنة أو أنه غير صحيح"))
+            }
+            val addonsArr = root.optJSONObject("result")?.optJSONArray("addons")
+                ?: throw IllegalArgumentException("لم يتم العثور على قائمة إضافات في هذا الحساب")
+            val results = mutableListOf<AddonInspectionResult>()
+            val seen = mutableSetOf<String>()
+            for (i in 0 until addonsArr.length()) {
+                val item = addonsArr.optJSONObject(i) ?: continue
+                val tUrl = item.optString("transportUrl").ifBlank { item.optString("manifestUrl") }.trim()
+                if (tUrl.isBlank()) continue
+                val normUrl = runCatching { normalizeManifestUrl(tUrl) }.getOrNull() ?: continue
+                if (!seen.add(normUrl)) continue
+                val manifest = item.optJSONObject("manifest")
+                if (manifest != null) {
+                    runCatching { parseManifestJsonToResult(normUrl, manifest, 1) }
+                        .onSuccess { results.add(it) }
+                } else {
+                    runCatching { inspectAddonManifest(normUrl).getOrNull() }.getOrNull()?.let {
+                        results.add(it)
+                    }
+                }
+            }
+            if (results.isEmpty()) {
+                throw IllegalArgumentException("هذا الحساب لا يحتوي على إضافات صالحة")
+            }
+            results
+        }
+    }
+
+    /**
+     * Parses bulk import input from Nuvio backup JSON, Stremio addonCollection JSON,
+     * Base64 sync codes (nuvio:// / stremio-sync:// / cinar:// / raw base64), or multi-line URLs.
+     */
+    fun parseBulkAddonInput(rawInput: String): ParsedBulkAddonInput {
+        val cleaned = stripBom(rawInput)
+        if (cleaned.isBlank()) return ParsedBulkAddonInput()
+
+        val inlineManifests = mutableListOf<AddonInspectionResult>()
+        val urlsToInspect = linkedSetOf<String>()
+        val seenManifestUrls = mutableSetOf<String>()
+
+        fun addAddonObject(obj: JSONObject) {
+            val tUrl = obj.optString("transportUrl")
+                .ifBlank { obj.optString("manifestUrl") }
+                .ifBlank { obj.optString("url") }
+                .trim()
+            val manifest = obj.optJSONObject("manifest")
+                ?: obj.takeIf { it.has("resources") || it.has("catalogs") }
+            if (manifest != null && tUrl.isNotBlank()) {
+                val norm = runCatching { normalizeManifestUrl(tUrl) }.getOrNull()
+                if (norm != null && seenManifestUrls.add(norm)) {
+                    runCatching { parseManifestJsonToResult(norm, manifest, 1) }
+                        .onSuccess { inlineManifests.add(it) }
+                        .onFailure { urlsToInspect.add(norm) }
+                    return
+                }
+            }
+            if (tUrl.isNotBlank()) {
+                runCatching { normalizeManifestUrl(tUrl) }.getOrNull()?.let { norm ->
+                    if (!seenManifestUrls.contains(norm)) urlsToInspect.add(norm)
+                }
+            }
+        }
+
+        fun tryParseJson(candidate: String): Boolean {
+            val t = stripBom(candidate)
+            if (t.startsWith("{")) {
+                val root = runCatching { JSONObject(t) }.getOrNull() ?: return false
+                val arrays = listOfNotNull(
+                    root.optJSONObject("result")?.optJSONArray("addons"),
+                    root.optJSONArray("addons"),
+                    root.optJSONArray("installedAddons"),
+                    root.optJSONArray("extensions"),
+                    root.optJSONArray("plugins"),
+                    root.optJSONArray("sources")
+                )
+                if (arrays.isNotEmpty()) {
+                    arrays.forEach { arr ->
+                        for (i in 0 until arr.length()) {
+                            val elem = arr.opt(i)
+                            when (elem) {
+                                is JSONObject -> addAddonObject(elem)
+                                is String -> runCatching { normalizeManifestUrl(elem) }.getOrNull()?.let { urlsToInspect.add(it) }
+                            }
+                        }
+                    }
+                    return inlineManifests.isNotEmpty() || urlsToInspect.isNotEmpty()
+                }
+                if (root.has("transportUrl") || root.has("manifestUrl") || root.has("manifest") || root.has("resources")) {
+                    addAddonObject(root)
+                    return inlineManifests.isNotEmpty() || urlsToInspect.isNotEmpty()
+                }
+            } else if (t.startsWith("[")) {
+                val arr = runCatching { JSONArray(t) }.getOrNull() ?: return false
+                for (i in 0 until arr.length()) {
+                    val elem = arr.opt(i)
+                    when (elem) {
+                        is JSONObject -> addAddonObject(elem)
+                        is String -> runCatching { normalizeManifestUrl(elem) }.getOrNull()?.let { urlsToInspect.add(it) }
+                    }
+                }
+                return inlineManifests.isNotEmpty() || urlsToInspect.isNotEmpty()
+            }
+            return false
+        }
+
+        // 1. Direct JSON check (Stremio / Nuvio backup)
+        if (!tryParseJson(cleaned)) {
+            // 2. Base64-encoded sync code check (nuvio://..., stremio-sync://..., cinar://..., or raw base64)
+            val strippedPrefix = cleaned
+                .replaceFirst(Regex("^(nuvio|stremio-sync|cinar)://+", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("\\s+"), "")
+            val decoded = if (strippedPrefix.length >= 16 && !strippedPrefix.startsWith("http", true) && !strippedPrefix.startsWith("stremio://", true)) {
+                runCatching {
+                    val flags = if (strippedPrefix.contains('-') || strippedPrefix.contains('_')) {
+                        Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+                    } else {
+                        Base64.DEFAULT
+                    }
+                    String(Base64.decode(strippedPrefix, flags), Charsets.UTF_8)
+                }.getOrNull()
+            } else null
+            if (decoded != null) {
+                if (!tryParseJson(decoded)) {
+                    val urlRegex = Regex("""(?:https?|stremio)://[^\s"'<>]+""", RegexOption.IGNORE_CASE)
+                    urlRegex.findAll(decoded).forEach { m ->
+                        val rawUrl = m.value.trimEnd('.', ',', ';', ')', ']')
+                        runCatching { normalizeManifestUrl(rawUrl) }.getOrNull()?.let { urlsToInspect.add(it) }
+                    }
+                }
+            }
+            // 3. Extract any http(s):// or stremio:// URLs from plain text / multi-line list
+            val urlRegex = Regex("""(?:https?|stremio)://[^\s"'<>]+""", RegexOption.IGNORE_CASE)
+            urlRegex.findAll(cleaned).forEach { m ->
+                val rawUrl = m.value.trimEnd('.', ',', ';', ')', ']')
+                runCatching { normalizeManifestUrl(rawUrl) }.getOrNull()?.let { norm ->
+                    if (!seenManifestUrls.contains(norm)) urlsToInspect.add(norm)
+                }
+            }
+        }
+
+        return ParsedBulkAddonInput(
+            inlineManifests = inlineManifests,
+            urlsToInspect = urlsToInspect.toList()
+        )
     }
 
     suspend fun fetchAddonStreams(
@@ -878,36 +1298,36 @@ class MediaApiServices {
         type: String,
         imdbOrMediaId: String
     ): List<StreamSource> = runCatching {
-        val encodedId = URLEncoder.encode(imdbOrMediaId, "UTF-8").replace("%3A", ":")
+        val encodedId = URLEncoder.encode(imdbOrMediaId.trim(), "UTF-8").replace("%3A", ":")
         val url = buildAddonEndpointUrl(manifestUrl, "stream/$type/$encodedId.json")
         val start = System.currentTimeMillis()
-        val raw = getJsonString(url)
+        val raw = stripBom(getJsonString(url))
         val latency = (System.currentTimeMillis() - start).toInt().coerceAtLeast(1)
         val streams = JSONObject(raw).optJSONArray("streams") ?: return@runCatching emptyList()
         val result = mutableListOf<StreamSource>()
 
-        for (i in 0 until minOf(streams.length(), 25)) {
-            val s = streams.getJSONObject(i)
-            val directUrl = s.optString("url").takeIf { it.startsWith("http") }
-            val externalUrl = s.optString("externalUrl").takeIf { it.startsWith("http") }
-            val infoHash = s.optString("infoHash").takeIf { it.length >= 20 }
-            val ytId = s.optString("ytId").takeIf { it.isNotBlank() }
-            val fileIdx = if (s.has("fileIdx")) s.optInt("fileIdx") else null
+        for (i in 0 until minOf(streams.length(), 30)) {
+            val s = streams.optJSONObject(i) ?: continue
+            val directUrl = s.optString("url").trim().takeIf { it.startsWith("http", true) }
+            val externalUrl = s.optString("externalUrl").trim().takeIf { it.startsWith("http", true) }
+            val infoHash = s.optString("infoHash").trim().takeIf { it.length >= 20 }
+            val ytId = s.optString("ytId").trim().takeIf { it.isNotBlank() }
+            val fileIdx = if (s.has("fileIdx") && !s.isNull("fileIdx")) s.optInt("fileIdx") else null
 
             val effectiveUrl = when {
                 directUrl != null -> directUrl
-                infoHash != null -> buildMagnetLink(infoHash, s.optJSONArray("sources"), s.optString("title"))
+                infoHash != null -> buildMagnetLink(infoHash, s.optJSONArray("sources"), s.optString("title", s.optString("description")))
                 externalUrl != null -> externalUrl
                 ytId != null -> "https://www.youtube.com/watch?v=$ytId"
                 else -> continue
             }
 
-            val rawName = s.optString("name", addonName)
-            val rawDesc = s.optString("title", s.optString("description", ""))
+            val rawName = s.optString("name", addonName).trim()
+            val rawDesc = s.optString("title").ifBlank { s.optString("description", "") }.trim()
             val combinedText = "$rawName\n$rawDesc".trim()
             val hints = s.optJSONObject("behaviorHints")
-            val filename = hints?.optString("filename")?.takeIf { it.isNotBlank() }
-            val bingeGroup = hints?.optString("bingeGroup")?.takeIf { it.isNotBlank() }
+            val filename = hints?.optString("filename")?.trim()?.takeIf { it.isNotBlank() }
+            val bingeGroup = hints?.optString("bingeGroup")?.trim()?.takeIf { it.isNotBlank() }
 
             val proxyHeaders = mutableMapOf<String, String>()
             hints?.optJSONObject("proxyHeaders")?.optJSONObject("request")?.let { reqObj ->
@@ -923,6 +1343,7 @@ class MediaApiServices {
                 combinedText.contains("AD+", true) ||
                 combinedText.contains("PM+", true) ||
                 combinedText.contains("DL+", true) ||
+                combinedText.contains("ED+", true) ||
                 combinedText.contains("⚡")
 
             val quality = when {
@@ -1000,38 +1421,53 @@ class MediaApiServices {
         catalogId: String,
         searchQuery: String? = null
     ): List<MediaItem> = runCatching {
+        val safeCatalogId = URLEncoder.encode(catalogId.trim(), "UTF-8")
         val path = if (!searchQuery.isNullOrBlank()) {
             val enc = URLEncoder.encode(searchQuery.trim(), "UTF-8")
-            "catalog/$type/$catalogId/search=$enc.json"
+            "catalog/$type/$safeCatalogId/search=$enc.json"
         } else {
-            "catalog/$type/$catalogId.json"
+            "catalog/$type/$safeCatalogId.json"
         }
         val url = buildAddonEndpointUrl(manifestUrl, path)
-        val raw = getJsonString(url)
+        val raw = stripBom(getJsonString(url))
         val metas = JSONObject(raw).optJSONArray("metas") ?: return@runCatching emptyList()
         val list = mutableListOf<MediaItem>()
-        for (i in 0 until minOf(metas.length(), 20)) {
-            val m = metas.getJSONObject(i)
-            val id = m.optString("id").takeIf { it.isNotBlank() } ?: continue
-            val name = m.optString("name").takeIf { it.isNotBlank() } ?: continue
-            val poster = m.optString("poster").takeIf { it.startsWith("http") }
-            val bg = m.optString("background").takeIf { it.startsWith("http") }
-            val rating = m.optString("imdbRating").toDoubleOrNull() ?: 7.5
-            val year = m.optString("releaseInfo").take(4).toIntOrNull() ?: m.optInt("year", 2024)
+        for (i in 0 until minOf(metas.length(), 24)) {
+            val m = metas.optJSONObject(i) ?: continue
+            val id = m.optString("id").trim().takeIf { it.isNotBlank() } ?: continue
+            val name = m.optString("name").trim().takeIf { it.isNotBlank() } ?: continue
+            val poster = resolveRelativeAssetUrl(manifestUrl, m.optString("poster"))
+            val bg = resolveRelativeAssetUrl(manifestUrl, m.optString("background"))
+            val ratingAny = m.opt("imdbRating")
+            val rating = when (ratingAny) {
+                is Number -> ratingAny.toDouble()
+                is String -> ratingAny.toDoubleOrNull() ?: 7.5
+                else -> 7.5
+            }.takeIf { !it.isNaN() && it > 0.0 } ?: 7.5
+            val year = m.optString("releaseInfo").take(4).toIntOrNull()
+                ?: m.optInt("year", 2024).takeIf { it > 1900 }
+                ?: 2024
             val genres = mutableListOf<String>()
-            m.optJSONArray("genres")?.let { g -> for (j in 0 until g.length()) genres.add(g.optString(j)) }
+            m.optJSONArray("genres")?.let { g ->
+                for (j in 0 until g.length()) g.optString(j).trim().takeIf { it.isNotBlank() }?.let { genres.add(it) }
+            }
+            val mType = when (m.optString("type", type).lowercase(Locale.ROOT)) {
+                "movie" -> MediaType.MOVIE
+                "anime" -> MediaType.ANIME
+                else -> MediaType.SERIES
+            }
             list.add(
                 MediaItem(
                     id = id,
                     title = name,
                     originalTitle = name,
-                    synopsis = m.optString("description", ""),
-                    type = if (m.optString("type") == "movie") MediaType.MOVIE else MediaType.SERIES,
+                    synopsis = m.optString("description", "").trim(),
+                    type = mType,
                     posterUrl = poster,
                     backdropUrl = bg ?: poster,
                     rating = rating,
                     year = year,
-                    genres = genres.ifEmpty { listOf("إضافة خارجية") },
+                    genres = genres.ifEmpty { listOf("كتالوج إضافة") },
                     imdbId = id.takeIf { it.startsWith("tt") }
                 )
             )
@@ -1045,16 +1481,16 @@ class MediaApiServices {
         type: String,
         imdbOrMediaId: String
     ): List<RemoteSubtitleResult> = runCatching {
-        val encodedId = URLEncoder.encode(imdbOrMediaId, "UTF-8").replace("%3A", ":")
+        val encodedId = URLEncoder.encode(imdbOrMediaId.trim(), "UTF-8").replace("%3A", ":")
         val url = buildAddonEndpointUrl(manifestUrl, "subtitles/$type/$encodedId.json")
-        val raw = getJsonString(url)
+        val raw = stripBom(getJsonString(url))
         val subs = JSONObject(raw).optJSONArray("subtitles") ?: return@runCatching emptyList()
         val list = mutableListOf<RemoteSubtitleResult>()
         for (i in 0 until minOf(subs.length(), 15)) {
-            val s = subs.getJSONObject(i)
-            val subUrl = s.optString("url").takeIf { it.startsWith("http") } ?: continue
-            val lang = s.optString("lang", "en")
-            val id = s.optString("id", "${addonName}_sub_$i")
+            val s = subs.optJSONObject(i) ?: continue
+            val subUrl = s.optString("url").trim().takeIf { it.startsWith("http", true) } ?: continue
+            val lang = s.optString("lang", "en").trim()
+            val id = s.optString("id", "${addonName}_sub_$i").trim()
             list.add(RemoteSubtitleResult(id = id, url = subUrl, lang = lang, addonName = addonName))
         }
         list
@@ -1065,14 +1501,14 @@ class MediaApiServices {
         type: String,
         imdbOrMediaId: String
     ): JSONObject? = runCatching {
-        val encodedId = URLEncoder.encode(imdbOrMediaId, "UTF-8").replace("%3A", ":")
+        val encodedId = URLEncoder.encode(imdbOrMediaId.trim(), "UTF-8").replace("%3A", ":")
         val url = buildAddonEndpointUrl(manifestUrl, "meta/$type/$encodedId.json")
-        val raw = getJsonString(url)
+        val raw = stripBom(getJsonString(url))
         JSONObject(raw).optJSONObject("meta")
     }.getOrNull()
 
     suspend fun downloadSubtitleText(url: String): String? = withContext(Dispatchers.IO) {
-        runCatching { getJsonString(url) }.getOrNull()
+        runCatching { stripBom(getJsonString(url)) }.getOrNull()
     }
 
     private fun buildMagnetLink(hash: String, sources: JSONArray?, name: String): String {
@@ -1193,6 +1629,9 @@ class MediaApiServices {
             }
             val studio = obj.optJSONArray("studios")?.optJSONObject(0)?.optString("name").orEmpty()
             val trailer = obj.optJSONObject("trailer")?.optString("url")?.takeIf { it.isNotBlank() && it != "null" }
+            val jikanKind = obj.optString("type", "TV")
+            val isAnimeMovie = jikanKind.equals("Movie", ignoreCase = true)
+            val durationMin = if (isAnimeMovie) 108 else 24
             list.add(
                 MediaItem(
                     id = "jikan_$malId",
@@ -1204,16 +1643,16 @@ class MediaApiServices {
                     backdropUrl = backdrop ?: poster,
                     rating = if (score.isNaN() || score <= 0.0) 8.0 else score,
                     year = year,
-                    runtimeMinutes = 24,
-                    seasonsCount = 1,
+                    runtimeMinutes = durationMin,
+                    seasonsCount = if (isAnimeMovie) 0 else 1,
                     ageRating = obj.optString("rating", "PG-13").take(10),
-                    genres = genres.ifEmpty { listOf("أنمي", "مغامرة") },
+                    genres = genres.ifEmpty { listOf("أنمي", if (isAnimeMovie) "فيلم أنمي" else "مغامرة") },
                     country = "Japan",
                     language = "Japanese",
                     director = studio,
                     malId = malId,
-                    status = obj.optString("status", "Airing"),
-                    atmosphereTag = "ملحمي ومتقن",
+                    status = obj.optString("status", if (isAnimeMovie) "فيلم أنمي" else "Airing"),
+                    atmosphereTag = if (isAnimeMovie) "فيلم أنمي" else "مسلسل أنمي",
                     endingStyle = "ذروة درامية",
                     pacing = "حيوي",
                     trailerUrl = trailer

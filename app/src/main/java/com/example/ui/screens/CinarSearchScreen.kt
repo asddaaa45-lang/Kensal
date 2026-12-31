@@ -77,15 +77,18 @@ import com.example.ui.components.CinarLuxuryGlassCard
 import com.example.ui.components.CinarMetaPill
 import com.example.ui.components.CinarPosterCard
 import com.example.ui.components.CinarRatingPill
+import com.example.ui.components.CinarSearchSkeleton
 import com.example.ui.components.CinarSmartEmptyState
 import com.example.ui.components.CinarSmartErrorCard
 import com.example.ui.components.CinarStaggeredReveal
 import com.example.ui.components.cinarPressScale
 import com.example.ui.components.cinarShimmerSweep
-import com.example.ui.theme.CinarBrightGold
 import com.example.ui.theme.CinarChampagneGold
-import com.example.ui.theme.CinarCrimson
+import com.example.ui.theme.CinarOliveDeep
+import com.example.ui.theme.CinarOliveMuted
+import com.example.ui.theme.CinarOliveSoft
 import com.example.ui.theme.CinarPureWhite
+import com.example.ui.theme.CinarWarmStone
 import com.example.ui.theme.LocalCinarAccentPrimary
 import com.example.ui.theme.LocalCinarAccentSecondary
 
@@ -105,6 +108,7 @@ fun CinarSearchScreen(
     val accentPrimary = LocalCinarAccentPrimary.current
     val accentSecondary = LocalCinarAccentSecondary.current
     var filterType by remember { mutableStateOf<MediaType?>(null) }
+    var searchRefineMode by remember { mutableStateOf("ALL") }
 
     val quickLocalHits = remember(query, trendingSuggestions) {
         if (query.trim().length < 2) emptyList()
@@ -159,13 +163,13 @@ fun CinarSearchScreen(
                     trailingIcon = {
                         if (query.isNotEmpty()) {
                             IconButton(onClick = { onQueryChange(""); onSearch("") }) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Clear", tint = MaterialTheme.colorScheme.onBackground)
+                                Icon(Icons.Rounded.Close, contentDescription = CinarStrings.t("مسح البحث", "Clear search"), tint = MaterialTheme.colorScheme.onBackground)
                             }
                         }
                     },
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = CinarPureWhite,
-                        unfocusedBorderColor = Color.White.copy(alpha = 0.22f),
+                        focusedBorderColor = MaterialTheme.colorScheme.onBackground,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
                         focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
                         unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f),
                         focusedTextColor = MaterialTheme.colorScheme.onBackground,
@@ -192,8 +196,9 @@ fun CinarSearchScreen(
                 CinarLuxuryGlassCard(
                     onClick = onOpenSceneFinder,
                     shape = RoundedCornerShape(20.dp),
-                    accentPrimary = CinarPureWhite,
-                    accentSecondary = CinarCrimson,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    accentPrimary = accentPrimary,
+                    accentSecondary = accentSecondary,
                     modifier = Modifier
                         .fillMaxWidth()
                         .cinarShimmerSweep(alpha = 0.06f, durationMillis = 3800)
@@ -207,11 +212,11 @@ fun CinarSearchScreen(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.08f))
-                                .border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape),
+                                .background(accentPrimary.copy(alpha = 0.18f))
+                                .border(1.dp, accentPrimary.copy(alpha = 0.45f), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
-                            CinarGlowIcon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = CinarPureWhite, iconSize = 18.dp)
+                            CinarGlowIcon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = accentPrimary, iconSize = 18.dp)
                         }
                         Text(
                             CinarStrings.t("نسيت اسم الفيلم؟ اوصف مشهداً لـ CINAR AI ويطلّعلك صورته!", "Forgot the title? Describe a scene to CINAR AI!"),
@@ -235,9 +240,7 @@ fun CinarSearchScreen(
                 ) {
                     when (state) {
                         is UiState.Loading -> item {
-                            Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator(color = accentPrimary)
-                            }
+                            CinarSearchSkeleton(modifier = Modifier.padding(top = 6.dp))
                         }
 
                         is UiState.Error -> item {
@@ -245,24 +248,100 @@ fun CinarSearchScreen(
                         }
 
                         is UiState.Success -> {
-                            val filtered = if (filterType == null) state.data else state.data.filter { it.type == filterType }
+                            val typeFiltered = if (filterType == null) state.data else state.data.filter { it.type == filterType }
+                            val filtered = when (searchRefineMode) {
+                                "TOP_RATED" -> typeFiltered.filter { it.rating >= 8.0 }
+                                "RECENT" -> typeFiltered.filter { it.year >= 2024 }
+                                "CLASSIC" -> typeFiltered.filter { it.year in 1900..2009 }
+                                else -> typeFiltered
+                            }
+                            if (typeFiltered.isNotEmpty()) {
+                                item(key = "search_refine_row") {
+                                    val refineOptions = listOf(
+                                        Triple("ALL", "الكل", "All"),
+                                        Triple("TOP_RATED", "تقييم +٨.٠", "8.0+ Rated"),
+                                        Triple("RECENT", "حديث ٢٠٢٤+", "2024+ New"),
+                                        Triple("CLASSIC", "كلاسيك < ٢٠١٠", "Classic <2010")
+                                    )
+                                    LazyRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        items(refineOptions, key = { it.first }) { (key, ar, en) ->
+                                            val active = searchRefineMode == key
+                                            val interaction = remember { MutableInteractionSource() }
+                                            Surface(
+                                                onClick = { searchRefineMode = key },
+                                                interactionSource = interaction,
+                                                shape = RoundedCornerShape(50),
+                                                color = if (active) accentPrimary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                                                border = BorderStroke(
+                                                    1.dp,
+                                                    if (active) accentPrimary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                                ),
+                                                modifier = Modifier
+                                                    .height(48.dp)
+                                                    .cinarPressScale(interaction, 0.95f)
+                                            ) {
+                                                Box(
+                                                    contentAlignment = Alignment.Center,
+                                                    modifier = Modifier.padding(horizontal = 14.dp)
+                                                ) {
+                                                    Text(
+                                                        text = CinarStrings.t(ar, en),
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                                        color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             if (filtered.isEmpty()) {
                                 item {
                                     CinarSmartEmptyState(
                                         title = CinarStrings.t("لا توجد نتائج مطابقة", "No matching titles"),
-                                        subtitle = CinarStrings.t("جرّب كلمة أخرى أو اوصف المشهد للذكاء الاصطناعي.", "Try another keyword or ask AI Scene Finder."),
-                                        actionLabel = CinarStrings.t("ابحث بوصف المشهد", "Open Scene Finder"),
-                                        onAction = onOpenSceneFinder
+                                        subtitle = if (typeFiltered.isNotEmpty() && searchRefineMode != "ALL") {
+                                            CinarStrings.t("جرّب إزالة فلتر التصفية لعرض كل النتائج.", "Clear the quality/era filter to view all results.")
+                                        } else {
+                                            CinarStrings.t("جرّب كلمة أخرى أو اوصف المشهد للذكاء الاصطناعي.", "Try another keyword or ask AI Scene Finder.")
+                                        },
+                                        actionLabel = if (typeFiltered.isNotEmpty() && searchRefineMode != "ALL") {
+                                            CinarStrings.t("عرض كل النتائج", "Show All Results")
+                                        } else {
+                                            CinarStrings.t("ابحث بوصف المشهد", "Open Scene Finder")
+                                        },
+                                        onAction = {
+                                            if (typeFiltered.isNotEmpty() && searchRefineMode != "ALL") {
+                                                searchRefineMode = "ALL"
+                                            } else {
+                                                onOpenSceneFinder()
+                                            }
+                                        }
                                     )
                                 }
                             } else {
                                 item {
-                                    Text(
-                                        CinarStrings.t("${filtered.size} نتيجة", "${filtered.size} results"),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = CinarChampagneGold.copy(alpha = 0.85f),
-                                        modifier = Modifier.padding(horizontal = 4.dp)
-                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            CinarStrings.t("${filtered.size} نتيجة مطابقة", "${filtered.size} matching results"),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = CinarChampagneGold
+                                        )
+                                        if (searchRefineMode != "ALL") {
+                                            CinarMetaPill(
+                                                text = CinarStrings.t("فلتر مفعّل", "Filtered"),
+                                                accent = CinarOliveSoft
+                                            )
+                                        }
+                                    }
                                 }
                                 itemsIndexed(filtered, key = { _, it -> it.id }) { idx, item ->
                                     CinarStaggeredReveal(index = idx) {
@@ -319,7 +398,7 @@ fun CinarSearchScreen(
                                     Text(
                                         CinarStrings.t("نتائج سريعة فورية", "Instant Matches"),
                                         style = MaterialTheme.typography.titleSmall,
-                                        color = CinarBrightGold,
+                                        color = CinarChampagneGold,
                                         fontWeight = FontWeight.Bold
                                     )
                                     Spacer(Modifier.height(6.dp))
@@ -354,7 +433,7 @@ fun CinarSearchScreen(
                                                 .cinarPressScale(clearInteraction, 0.94f)
                                         ) {
                                             Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
-                                                Text(CinarStrings.t("مسح", "Clear"), color = CinarBrightGold, fontWeight = FontWeight.Bold)
+                                                Text(CinarStrings.t("مسح", "Clear"), color = CinarChampagneGold, fontWeight = FontWeight.Bold)
                                             }
                                         }
                                     }
@@ -379,7 +458,7 @@ fun CinarSearchScreen(
                             item {
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Icon(Icons.Rounded.LocalFireDepartment, contentDescription = null, tint = CinarCrimson, modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Rounded.LocalFireDepartment, contentDescription = null, tint = CinarOliveSoft, modifier = Modifier.size(18.dp))
                                         Text(
                                             CinarStrings.t("عمليات بحث شائعة", "Trending Searches"),
                                             style = MaterialTheme.typography.titleMedium,
@@ -401,7 +480,7 @@ fun CinarSearchScreen(
                                                     .cinarPressScale(chipInteraction, 0.95f)
                                             ) {
                                                 Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 16.dp)) {
-                                                    Text(sug, style = MaterialTheme.typography.labelLarge, color = CinarChampagneGold)
+                                                    Text(sug, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
                                                 }
                                             }
                                         }
@@ -438,7 +517,7 @@ fun CinarSearchScreen(
 private fun SearchFilterPill(text: String, active: Boolean, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val borderCol by animateColorAsState(
-        if (active) CinarPureWhite else Color.White.copy(alpha = 0.16f),
+        if (active) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
         tween(220),
         label = "search_pill_border"
     )

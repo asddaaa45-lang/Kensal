@@ -8,6 +8,7 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.AddonInspectionResult
+import com.example.core.AnimeFranchise
 import com.example.core.ArabicFontChoice
 import com.example.core.CalendarItem
 import com.example.core.CinemaThemePreset
@@ -45,9 +46,16 @@ import com.example.data.local.SourceHistoryEntity
 import com.example.data.local.SubtitleSyncEntity
 import com.example.data.local.UserProfileEntity
 import com.example.data.local.WatchProgressEntity
+import com.example.data.remote.AddonCatalogRef
+import com.example.data.remote.BulkAddonImportResult
 import com.example.data.remote.MediaApiServices
 import java.io.File
 import com.example.data.remote.NetworkHealthResult
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import com.example.data.repository.AiBlindPick
 import com.example.data.repository.AiChatMessage
 import com.example.data.repository.AiDetailInsights
@@ -65,6 +73,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -94,16 +103,19 @@ data class HomeUiState(
     val studios: List<StudioTile> = emptyList(),
     val topAnime: List<MediaItem> = emptyList(),
     val seasonalAnime: List<MediaItem> = emptyList(),
+    val animeMovies: List<MediaItem> = emptyList(),
     val cinemaPicks: List<MediaItem> = emptyList(),
     val hiddenGems: List<MediaItem> = emptyList(),
     val upcomingCalendar: List<CalendarItem> = emptyList(),
-    val collections: List<CinarCollection> = emptyList()
+    val collections: List<CinarCollection> = emptyList(),
+    val studioPreviewPosters: Map<String, List<String>> = emptyMap()
 )
 
 data class DetailUiState(
     val item: MediaItem? = null,
     val episodes: List<Episode> = emptyList(),
     val cast: List<String> = emptyList(),
+    val castCredits: List<PersonCredit> = emptyList(),
     val sources: List<StreamSource> = emptyList(),
     val similarItems: List<MediaItem> = emptyList(),
     val isLoadingExtras: Boolean = false,
@@ -122,6 +134,11 @@ data class PlayerLaunchSession(
 data class NoSourceAlert(
     val item: MediaItem,
     val externalSources: List<StreamSource> = emptyList()
+)
+
+data class NetworkHubUiState(
+    val activeStudio: StudioTile? = null,
+    val worksState: UiState<List<MediaItem>> = UiState.Idle
 )
 
 class CinarViewModel @JvmOverloads constructor(
@@ -206,6 +223,17 @@ class CinarViewModel @JvmOverloads constructor(
 
     fun dismissNoSourceAlert() { _noSourceAlert.value = null }
 
+    // Official In-App Trailer Viewer State
+    private val _showTrailerSheet = MutableStateFlow(false)
+    val showTrailerSheet: StateFlow<Boolean> = _showTrailerSheet.asStateFlow()
+
+    private val _trailerTitle = MutableStateFlow("")
+    val trailerTitle: StateFlow<String> = _trailerTitle.asStateFlow()
+
+    private val _trailerState = MutableStateFlow<UiState<String>>(UiState.Idle)
+    val trailerState: StateFlow<UiState<String>> = _trailerState.asStateFlow()
+    private var trailerJob: Job? = null
+
     // Subtitle Engine Active Tracks
     private val _availableSubtitles = MutableStateFlow<List<SubtitleTrack>>(emptyList())
     val availableSubtitles: StateFlow<List<SubtitleTrack>> = _availableSubtitles.asStateFlow()
@@ -225,6 +253,12 @@ class CinarViewModel @JvmOverloads constructor(
 
     private val _searchResults = MutableStateFlow<UiState<List<MediaItem>>>(UiState.Idle)
     val searchResults: StateFlow<UiState<List<MediaItem>>> = _searchResults.asStateFlow()
+
+    // Dedicated Network & Studio Hub State
+    private val studioWorksCache = mutableMapOf<String, List<MediaItem>>()
+    private var networkHubJob: Job? = null
+    private val _networkHubState = MutableStateFlow(NetworkHubUiState())
+    val networkHubState: StateFlow<NetworkHubUiState> = _networkHubState.asStateFlow()
 
     // Discover Mood State
     private val _selectedMood = MutableStateFlow<MoodPreset?>(null)
@@ -246,9 +280,27 @@ class CinarViewModel @JvmOverloads constructor(
     private val _quizState = MutableStateFlow<UiState<AiQuizQuestion>>(UiState.Idle)
     val quizState: StateFlow<UiState<AiQuizQuestion>> = _quizState.asStateFlow()
 
+    private val _aiDeepMode = MutableStateFlow(false)
+    val aiDeepMode: StateFlow<Boolean> = _aiDeepMode.asStateFlow()
+
+    private val _isAiStreaming = MutableStateFlow(false)
+    val isAiStreaming: StateFlow<Boolean> = _isAiStreaming.asStateFlow()
+
+    private var activeAiJob: Job? = null
+    private var lastAiPromptPair: Pair<String, String>? = null
+
     // Addon Hub State
     private val _addonInspectionState = MutableStateFlow<UiState<AddonInspectionResult>>(UiState.Idle)
     val addonInspectionState: StateFlow<UiState<AddonInspectionResult>> = _addonInspectionState.asStateFlow()
+
+    private val _bulkImportState = MutableStateFlow<UiState<BulkAddonImportResult>>(UiState.Idle)
+    val bulkImportState: StateFlow<UiState<BulkAddonImportResult>> = _bulkImportState.asStateFlow()
+
+    private val _addonCatalogPreviewTitle = MutableStateFlow("")
+    val addonCatalogPreviewTitle: StateFlow<String> = _addonCatalogPreviewTitle.asStateFlow()
+
+    private val _addonCatalogPreviewState = MutableStateFlow<UiState<List<MediaItem>>>(UiState.Idle)
+    val addonCatalogPreviewState: StateFlow<UiState<List<MediaItem>>> = _addonCatalogPreviewState.asStateFlow()
 
     // Network Test & Toast Message
     private val _networkHealth = MutableStateFlow<NetworkHealthResult?>(null)
@@ -257,15 +309,25 @@ class CinarViewModel @JvmOverloads constructor(
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
-    // Real Non-AI Profile Avatars (Actors / Anime / Games)
-    private val realAvatarCache = object : LinkedHashMap<String, List<RealAvatarOption>>(24, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<RealAvatarOption>>?): Boolean = size > 24
+    // Real Non-AI Profile Avatars (Movies & TV Stars + Per-Anime Franchises)
+    private val realAvatarCache = object : LinkedHashMap<String, List<RealAvatarOption>>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<RealAvatarOption>>?): Boolean = size > 32
     }
     private val _realAvatars = MutableStateFlow<List<RealAvatarOption>>(emptyList())
     val realAvatars: StateFlow<List<RealAvatarOption>> = _realAvatars.asStateFlow()
     private val _realAvatarsLoading = MutableStateFlow(false)
     val realAvatarsLoading: StateFlow<Boolean> = _realAvatarsLoading.asStateFlow()
+
+    private val _franchiseAvatars = MutableStateFlow<Map<String, List<RealAvatarOption>>>(emptyMap())
+    val franchiseAvatars: StateFlow<Map<String, List<RealAvatarOption>>> = _franchiseAvatars.asStateFlow()
+    private val _loadingFranchiseId = MutableStateFlow<String?>(null)
+    val loadingFranchiseId: StateFlow<String?> = _loadingFranchiseId.asStateFlow()
+
+    private val aiPosterCache = object : LinkedHashMap<String, MediaItem>(40, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, MediaItem>?): Boolean = size > 40
+    }
     private var avatarLoadJob: Job? = null
+    private var franchisePreloadJob: Job? = null
 
     // Optional Firebase Auth & Cloud Features
     private val _firebaseUser = MutableStateFlow<FirebaseUser?>(firebaseSync.currentUser)
@@ -294,6 +356,8 @@ class CinarViewModel @JvmOverloads constructor(
 
     init {
         viewModelScope.launch {
+            preferences.ensureQuietLuxuryV3Migration()
+            ensureOfficialOpenSubtitlesV3Seeded()
             val saved = preferences.settings.first()
             if (saved.displaySettings.customTmdbKey.isNotBlank()) {
                 api.setCustomTmdbKey(saved.displaySettings.customTmdbKey)
@@ -301,6 +365,46 @@ class CinarViewModel @JvmOverloads constructor(
             loadCatalog()
         }
     }
+
+    private suspend fun ensureOfficialOpenSubtitlesV3Seeded() {
+        runCatching {
+            val current = dao.observeAddons().first()
+            val hasCore = current.any { isCoreAddon(it) }
+            if (!hasCore) {
+                dao.upsertAddon(
+                    AddonEntity(
+                        id = OPENSUBTITLES_V3_ID,
+                        manifestUrl = OPENSUBTITLES_V3_URL,
+                        name = "OpenSubtitles v3",
+                        version = "1.0.0",
+                        description = if (settings.value.isArabic) {
+                            "إضافة الترجمة الرسمية الأساسية عبر OpenSubtitles.com — متوفرة افتراضياً ويمكنك تفعيلها أو إيقافها فقط."
+                        } else {
+                            "Official built-in subtitle addon powered by OpenSubtitles.com. Toggle on or off anytime."
+                        },
+                        typesCsv = "movie,series",
+                        resourcesCsv = "subtitles",
+                        priority = 0,
+                        enabled = true,
+                        lastStatus = "Healthy",
+                        latencyMs = 0,
+                        errorLog = "",
+                        developerInfo = "Official Stremio Core Addon",
+                        permissionsCsv = "subtitles",
+                        versionHistoryCsv = "1.0.0",
+                        installedAt = System.currentTimeMillis(),
+                        logoUrl = null,
+                        idPrefixesCsv = "tt",
+                        catalogsJson = "[]"
+                    )
+                )
+            }
+        }
+    }
+
+    fun isCoreAddon(addon: AddonEntity): Boolean =
+        addon.id.equals(OPENSUBTITLES_V3_ID, ignoreCase = true) ||
+            addon.manifestUrl.contains("opensubtitles-v3.strem.io", ignoreCase = true)
 
     fun loadRealAvatars(category: RealAvatarCategory, query: String = "") {
         val cleanQuery = query.trim()
@@ -320,19 +424,15 @@ class CinarViewModel @JvmOverloads constructor(
                 when (category) {
                     RealAvatarCategory.ACTOR -> api.fetchRealActorAvatars(cleanQuery)
                     RealAvatarCategory.ANIME -> api.fetchRealAnimeAvatars(cleanQuery)
-                    RealAvatarCategory.GAME -> api.fetchRealGameAvatars(cleanQuery)
                     RealAvatarCategory.ALL -> coroutineScope {
                         val a = async { api.fetchRealActorAvatars(cleanQuery) }
                         val b = async { api.fetchRealAnimeAvatars(cleanQuery) }
-                        val c = async { api.fetchRealGameAvatars(cleanQuery) }
-                        val actors = a.await().take(10)
-                        val anime = b.await().take(10)
-                        val games = c.await().take(10)
+                        val actors = a.await().take(14)
+                        val anime = b.await().take(14)
                         buildList {
-                            val max = maxOf(actors.size, anime.size, games.size)
+                            val max = maxOf(actors.size, anime.size)
                             for (i in 0 until max) {
                                 if (i < anime.size) add(anime[i])
-                                if (i < games.size) add(games[i])
                                 if (i < actors.size) add(actors[i])
                             }
                         }
@@ -344,6 +444,55 @@ class CinarViewModel @JvmOverloads constructor(
             }
             _realAvatars.value = results
             _realAvatarsLoading.value = false
+        }
+    }
+
+    fun loadFranchiseAvatars(franchise: AnimeFranchise) {
+        if (_franchiseAvatars.value[franchise.id]?.isNotEmpty() == true) return
+        viewModelScope.launch {
+            _loadingFranchiseId.value = franchise.id
+            val fetched = withContext(Dispatchers.IO) {
+                api.fetchAnimeFranchiseCharacters(franchise, limit = 12)
+            }
+            if (fetched.isNotEmpty()) {
+                _franchiseAvatars.value = _franchiseAvatars.value + (franchise.id to fetched)
+            }
+            if (_loadingFranchiseId.value == franchise.id) {
+                _loadingFranchiseId.value = null
+            }
+        }
+    }
+
+    fun preloadTopFranchises() {
+        if (franchisePreloadJob?.isActive == true) return
+        val toLoad = AnimeFranchise.entries.filter { _franchiseAvatars.value[it.id].isNullOrEmpty() }
+        if (toLoad.isEmpty()) return
+        franchisePreloadJob = viewModelScope.launch {
+            // Load top 6 immediately in parallel, then remaining franchises
+            val firstBatch = toLoad.take(6)
+            val secondBatch = toLoad.drop(6)
+            val loadedFirst = withContext(Dispatchers.IO) {
+                coroutineScope {
+                    firstBatch.map { fr ->
+                        async { fr.id to api.fetchAnimeFranchiseCharacters(fr, limit = 10) }
+                    }.awaitAll()
+                }
+            }.filter { it.second.isNotEmpty() }.toMap()
+            if (loadedFirst.isNotEmpty()) {
+                _franchiseAvatars.value = _franchiseAvatars.value + loadedFirst
+            }
+            if (secondBatch.isNotEmpty()) {
+                val loadedSecond = withContext(Dispatchers.IO) {
+                    coroutineScope {
+                        secondBatch.map { fr ->
+                            async { fr.id to api.fetchAnimeFranchiseCharacters(fr, limit = 10) }
+                        }.awaitAll()
+                    }
+                }.filter { it.second.isNotEmpty() }.toMap()
+                if (loadedSecond.isNotEmpty()) {
+                    _franchiseAvatars.value = _franchiseAvatars.value + loadedSecond
+                }
+            }
         }
     }
 
@@ -602,10 +751,12 @@ class CinarViewModel @JvmOverloads constructor(
                     studios = snapshot.studios,
                     topAnime = snapshot.topAnime,
                     seasonalAnime = snapshot.seasonalAnime,
+                    animeMovies = snapshot.animeMovies,
                     cinemaPicks = snapshot.cinemaPicks,
                     hiddenGems = snapshot.hiddenGems,
                     upcomingCalendar = snapshot.upcomingCalendar,
-                    collections = snapshot.collections
+                    collections = snapshot.collections,
+                    studioPreviewPosters = snapshot.studioPreviewPosters
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -622,7 +773,7 @@ class CinarViewModel @JvmOverloads constructor(
 
     fun allLoadedMedia(): List<MediaItem> {
         val h = _homeState.value
-        return (h.popularMovies + h.trendingShows + h.topRatedMovies + h.topRatedSeries + h.classics + h.cinemaPicks + h.topAnime + h.seasonalAnime + h.upcomingMovies)
+        return (h.popularMovies + h.trendingShows + h.topRatedMovies + h.topRatedSeries + h.classics + h.cinemaPicks + h.topAnime + h.seasonalAnime + h.animeMovies + h.upcomingMovies)
             .distinctBy { it.id }
     }
 
@@ -635,6 +786,35 @@ class CinarViewModel @JvmOverloads constructor(
     }
 
     fun dismissQuickPreview() { _quickPreviewItem.value = null }
+
+    fun openTrailer(item: MediaItem) {
+        trailerJob?.cancel()
+        _trailerTitle.value = item.title
+        _showTrailerSheet.value = true
+        _trailerState.value = UiState.Loading
+        trailerJob = viewModelScope.launch {
+            val resolved = withContext(Dispatchers.IO) {
+                catalogRepo.resolveTrailerUrl(item)
+            }
+            if (!resolved.isNullOrBlank()) {
+                _trailerState.value = UiState.Success(resolved)
+            } else {
+                val query = java.net.URLEncoder.encode("${item.originalTitle.ifBlank { item.title }} official trailer", "UTF-8")
+                _trailerState.value = UiState.Error(
+                    message = if (settings.value.isArabic) "لا يتوفر إعلان مضمّن رسمي لهذا العمل حالياً" else "No official embedded trailer available right now",
+                    suggestion = if (settings.value.isArabic) "تأكد من إضافة مفتاح TMDB أو جرّب البحث عن الإعلان مباشرة على YouTube" else "Add a TMDB key or watch directly on YouTube"
+                )
+                // Provide direct search fallback URL only if user taps external? Better keep error clean
+                Log.d("CINAR_TRAILER", "No trailer found for ${item.title} (fallback query=$query)")
+            }
+        }
+    }
+
+    fun dismissTrailer() {
+        trailerJob?.cancel()
+        _showTrailerSheet.value = false
+        _trailerState.value = UiState.Idle
+    }
 
     fun openDetails(item: MediaItem, pushToStack: Boolean = false) {
         _quickPreviewItem.value = null
@@ -671,10 +851,11 @@ class CinarViewModel @JvmOverloads constructor(
 
         viewModelScope.launch {
             val eps = catalogRepo.loadEpisodesFor(item)
-            val cast = catalogRepo.loadCastFor(item)
+            val castCredits = catalogRepo.loadCastCreditsFor(item)
             _detailState.value = _detailState.value.copy(
                 episodes = eps,
-                cast = cast,
+                cast = castCredits.map { it.name },
+                castCredits = castCredits,
                 isLoadingExtras = false
             )
         }
@@ -773,11 +954,24 @@ class CinarViewModel @JvmOverloads constructor(
             }
             val directPlayable = filteredResolved.filter { !it.isTorrent && it.externalUrl == null && it.ytId == null }
             val externalOnly = resolvedSources.filter { it.isTorrent || it.externalUrl != null || it.ytId != null }
+            val lowBandwidthMode = settings.value.playerSettings.dataSaver || settings.value.playerSettings.lowNetworkMode
+            val rankedDirect = if (lowBandwidthMode) {
+                directPlayable.sortedBy { src ->
+                    when {
+                        src.quality.contains("720") -> 0
+                        src.quality.contains("1080") -> 1
+                        src.quality.contains("4K", true) || src.quality.contains("2160") -> 3
+                        else -> 2
+                    }
+                }
+            } else {
+                directPlayable
+            }
             val finalSources = when {
                 selectedSource != null && !selectedSource.isTorrent && selectedSource.externalUrl == null && selectedSource.ytId == null -> {
-                    (listOf(selectedSource) + directPlayable).distinctBy { it.url }
+                    (listOf(selectedSource) + rankedDirect).distinctBy { it.url }
                 }
-                directPlayable.isNotEmpty() -> directPlayable
+                rankedDirect.isNotEmpty() -> rankedDirect
                 item.isPlayableBuiltIn && item.directSources.isNotEmpty() -> item.directSources
                 else -> {
                     // Honestly inform user there is no source instead of playing an unrelated demo video!
@@ -840,7 +1034,7 @@ class CinarViewModel @JvmOverloads constructor(
                 resumePositionMs = resumePos
             )
 
-            // Optionally fetch and attach remote Stremio subtitle tracks in background
+            // Fetch and attach remote Stremio subtitle tracks (Arabic + English) in parallel in background
             if (settings.value.subtitleSettings.secondaryAddonSubsEnabled && enabledAddons.isNotEmpty()) {
                 launch {
                     val remoteSubs = runCatching {
@@ -853,22 +1047,48 @@ class CinarViewModel @JvmOverloads constructor(
                     }.getOrDefault(emptyList())
                     val firstArabic = remoteSubs.firstOrNull {
                         it.lang.equals("ar", true) || it.lang.equals("ara", true) || it.lang.contains("arab", true)
-                    } ?: remoteSubs.firstOrNull()
-                    if (firstArabic != null) {
-                        val rawText = api.downloadSubtitleText(firstArabic.url)
-                        if (!rawText.isNullOrBlank()) {
-                            val parsed = subtitleEngine.parse(
-                                rawContent = rawText,
-                                label = "${firstArabic.addonName} (${firstArabic.lang.uppercase()})",
-                                fileName = "${firstArabic.id}.srt"
-                            )
-                            if (parsed.cues.isNotEmpty()) {
-                                _availableSubtitles.value = listOf(parsed) + _availableSubtitles.value.filterNot { it.id == parsed.id }
-                                if (settings.value.subtitleSettings.autoEnableSubtitles && _primarySubtitle.value?.label?.contains("Demo", true) == true) {
-                                    _primarySubtitle.value = parsed
-                                    _lastSubtitleReport.value = subtitleEngine.diagnose(parsed.cues, parsed.format, parsed.language)
+                    }
+                    val firstEnglish = remoteSubs.firstOrNull {
+                        it.lang.equals("en", true) || it.lang.equals("eng", true) || it.lang.contains("english", true)
+                    }
+                    val toDownload = listOfNotNull(firstArabic, firstEnglish)
+                        .distinctBy { it.url }
+                        .ifEmpty { remoteSubs.take(1) }
+
+                    val downloadedTracks = withContext(Dispatchers.IO) {
+                        coroutineScope {
+                            toDownload.map { sub ->
+                                async {
+                                    val rawText = api.downloadSubtitleText(sub.url) ?: return@async null
+                                    if (rawText.isBlank()) return@async null
+                                    val parsed = subtitleEngine.parse(
+                                        rawContent = rawText,
+                                        label = "${sub.addonName} (${sub.lang.uppercase()})",
+                                        fileName = "${sub.id}.srt"
+                                    )
+                                    if (parsed.cues.isNotEmpty()) parsed else null
                                 }
-                            }
+                            }.awaitAll().filterNotNull()
+                        }
+                    }
+                    if (downloadedTracks.isNotEmpty()) {
+                        val existing = _availableSubtitles.value.filterNot { ex -> downloadedTracks.any { it.id == ex.id } }
+                        _availableSubtitles.value = downloadedTracks + existing
+                        val primaryCandidate = if (settings.value.isArabic) {
+                            downloadedTracks.firstOrNull { it.language == "ar" } ?: downloadedTracks.first()
+                        } else {
+                            downloadedTracks.firstOrNull { it.language == "en" } ?: downloadedTracks.first()
+                        }
+                        if (settings.value.subtitleSettings.autoEnableSubtitles && _primarySubtitle.value?.label?.contains("Demo", true) == true) {
+                            _primarySubtitle.value = primaryCandidate
+                            _lastSubtitleReport.value = subtitleEngine.diagnose(
+                                primaryCandidate.cues,
+                                primaryCandidate.format,
+                                primaryCandidate.language
+                            )
+                        }
+                        downloadedTracks.firstOrNull { it.id != primaryCandidate.id }?.let { sec ->
+                            _secondarySubtitle.value = sec
                         }
                     }
                 }
@@ -1312,6 +1532,16 @@ class CinarViewModel @JvmOverloads constructor(
     }
 
     fun deleteAddon(addon: AddonEntity) {
+        if (isCoreAddon(addon)) {
+            showToast(
+                if (settings.value.isArabic) {
+                    "إضافة OpenSubtitles v3 أساسية — يمكنك إيقافها مؤقتاً من المفتاح فقط"
+                } else {
+                    "OpenSubtitles v3 is a core addon and can only be toggled on/off"
+                }
+            )
+            return
+        }
         viewModelScope.launch { dao.deleteAddon(addon) }
     }
 
@@ -1357,6 +1587,188 @@ class CinarViewModel @JvmOverloads constructor(
         }
     }
 
+    fun parseAddonCatalogs(catalogsJson: String): List<AddonCatalogRef> =
+        api.parseAddonCatalogs(catalogsJson)
+
+    fun resetBulkImportState() {
+        _bulkImportState.value = UiState.Idle
+    }
+
+    fun clearAddonCatalogPreview() {
+        _addonCatalogPreviewTitle.value = ""
+        _addonCatalogPreviewState.value = UiState.Idle
+    }
+
+    fun loadAddonCatalogPreview(addon: AddonEntity, catalog: AddonCatalogRef) {
+        viewModelScope.launch {
+            _addonCatalogPreviewTitle.value = "${addon.name} • ${catalog.name}"
+            _addonCatalogPreviewState.value = UiState.Loading
+            val items = api.fetchAddonCatalog(addon.manifestUrl, catalog.type, catalog.id)
+            if (items.isEmpty()) {
+                _addonCatalogPreviewState.value = UiState.Error(
+                    if (settings.value.isArabic) "هذا الكتالوج فارغ أو غير متاح حالياً" else "Catalog is empty or unreachable",
+                    if (settings.value.isArabic) "جرّب تحديث الإضافة أو فتح كتالوج آخر" else "Try refreshing the addon or pick another catalog"
+                )
+            } else {
+                _addonCatalogPreviewState.value = UiState.Success(items)
+            }
+        }
+    }
+
+    private suspend fun upsertInspectedAddonsBatch(
+        items: List<AddonInspectionResult>,
+        failedUrls: List<String> = emptyList()
+    ): BulkAddonImportResult {
+        val existingById = addons.value.associateBy { it.id }
+        var installed = 0
+        var updated = 0
+        var totalCatalogs = 0
+        var nextPriority = addons.value.maxOfOrNull { it.priority }?.plus(1) ?: 0
+        val now = System.currentTimeMillis()
+        items.forEach { info ->
+            val prev = existingById[info.id]
+            val priority = prev?.priority ?: nextPriority++
+            if (prev == null) installed++ else updated++
+            totalCatalogs += info.catalogsCount
+            dao.upsertAddon(
+                AddonEntity(
+                    id = info.id,
+                    manifestUrl = info.url,
+                    name = info.name,
+                    version = info.version,
+                    description = info.description,
+                    typesCsv = info.types.joinToString(","),
+                    resourcesCsv = info.resources.joinToString(","),
+                    priority = priority,
+                    enabled = prev?.enabled ?: true,
+                    lastStatus = "Healthy",
+                    latencyMs = info.latencyMs,
+                    errorLog = "",
+                    developerInfo = info.developerNote,
+                    permissionsCsv = info.resources.joinToString(", "),
+                    versionHistoryCsv = info.version,
+                    installedAt = prev?.installedAt ?: now,
+                    logoUrl = info.logoUrl ?: prev?.logoUrl,
+                    idPrefixesCsv = info.idPrefixes.joinToString(","),
+                    catalogsJson = info.catalogsJson
+                )
+            )
+        }
+        return BulkAddonImportResult(
+            totalFound = items.size + failedUrls.size,
+            installed = installed,
+            updated = updated,
+            failed = failedUrls.size,
+            totalCatalogs = totalCatalogs,
+            failedUrls = failedUrls
+        )
+    }
+
+    fun importAddonsBulk(rawCodeOrJson: String) {
+        viewModelScope.launch {
+            if (rawCodeOrJson.isBlank()) {
+                _bulkImportState.value = UiState.Error(
+                    if (settings.value.isArabic) "أدخل كود المزامنة أو JSON أو روابط الإضافات" else "Paste a sync code, JSON, or addon URLs",
+                    if (settings.value.isArabic) "يدعم نسخ Stremio و Nuvio وروابط stremio:// و manifest.json" else "Supports Stremio, Nuvio JSON, stremio:// and manifest URLs"
+                )
+                return@launch
+            }
+            _bulkImportState.value = UiState.Loading
+            val parsed = api.parseBulkAddonInput(rawCodeOrJson)
+            if (parsed.inlineManifests.isEmpty() && parsed.urlsToInspect.isEmpty()) {
+                _bulkImportState.value = UiState.Error(
+                    if (settings.value.isArabic) "لم يتم العثور على أي إضافة أو رابط صالح داخل النص" else "No valid addons or URLs found",
+                    if (settings.value.isArabic) "تأكد من نسخ كود Nuvio / Stremio JSON كاملاً أو الروابط بصيغة https://" else "Ensure you pasted valid JSON or https:///stremio:// URLs"
+                )
+                return@launch
+            }
+            val semaphore = Semaphore(5)
+            val inspectedPairs = coroutineScope {
+                parsed.urlsToInspect.map { url ->
+                    async {
+                        semaphore.withPermit {
+                            url to api.inspectAddonManifest(url).getOrNull()
+                        }
+                    }
+                }.awaitAll()
+            }
+            val fetchedOk = inspectedPairs.mapNotNull { it.second }
+            val failedUrls = inspectedPairs.filter { it.second == null }.map { it.first }
+            val allOk = (parsed.inlineManifests + fetchedOk).distinctBy { it.id }
+            if (allOk.isEmpty()) {
+                _bulkImportState.value = UiState.Error(
+                    if (settings.value.isArabic) "تعذر جلب الإضافات من الروابط المدخلة" else "Could not reach any provided addon URL",
+                    if (settings.value.isArabic) "تحقق من اتصال الإنترنت وصحة الروابط" else "Check your internet connection and URLs"
+                )
+                return@launch
+            }
+            val summary = upsertInspectedAddonsBatch(allOk, failedUrls)
+            _bulkImportState.value = UiState.Success(summary)
+            showToast(
+                if (settings.value.isArabic) "تم تثبيت ${summary.installed} وتحديث ${summary.updated} إضافة (${summary.totalCatalogs} كتالوج)"
+                else "Installed ${summary.installed}, updated ${summary.updated} (${summary.totalCatalogs} catalogs)"
+            )
+        }
+    }
+
+    fun syncStremioByAuthKey(authKey: String) {
+        viewModelScope.launch {
+            if (authKey.isBlank()) {
+                _bulkImportState.value = UiState.Error(
+                    if (settings.value.isArabic) "أدخل رمز AuthKey الخاص بـ Stremio" else "Enter your Stremio AuthKey",
+                    if (settings.value.isArabic) "تستطيع استخراجه من متصفح Stremio Web أو تسجيل الدخول بالأسفل" else "Copy from Stremio Web or sign in below"
+                )
+                return@launch
+            }
+            _bulkImportState.value = UiState.Loading
+            api.fetchStremioAddonCollection(authKey)
+                .onSuccess { list ->
+                    val summary = upsertInspectedAddonsBatch(list)
+                    _bulkImportState.value = UiState.Success(summary)
+                    showToast(
+                        if (settings.value.isArabic) "تمت مزامنة ${summary.installed + summary.updated} إضافة و ${summary.totalCatalogs} كتالوج من Stremio"
+                        else "Synced ${summary.installed + summary.updated} addons & ${summary.totalCatalogs} catalogs"
+                    )
+                }
+                .onFailure { err ->
+                    _bulkImportState.value = UiState.Error(
+                        err.localizedMessage ?: if (settings.value.isArabic) "تعذرت المزامنة مع Stremio" else "Stremio sync failed",
+                        if (settings.value.isArabic) "تحقق من صحة AuthKey وحاول مرة أخرى" else "Verify your AuthKey and try again"
+                    )
+                }
+        }
+    }
+
+    fun syncStremioByLogin(email: String, password: String) {
+        viewModelScope.launch {
+            _bulkImportState.value = UiState.Loading
+            api.loginStremio(email, password)
+                .onSuccess { authKey ->
+                    api.fetchStremioAddonCollection(authKey)
+                        .onSuccess { list ->
+                            val summary = upsertInspectedAddonsBatch(list)
+                            _bulkImportState.value = UiState.Success(summary)
+                            showToast(
+                                if (settings.value.isArabic) "تمت مزامنة حساب Stremio: ${summary.installed + summary.updated} إضافة و ${summary.totalCatalogs} كتالوج"
+                                else "Synced Stremio account: ${summary.installed + summary.updated} addons"
+                            )
+                        }
+                        .onFailure { err ->
+                            _bulkImportState.value = UiState.Error(
+                                err.localizedMessage ?: if (settings.value.isArabic) "فشل جلب الإضافات بعد الدخول" else "Failed to fetch addons",
+                                if (settings.value.isArabic) "حاول مرة أخرى بعد لحظة" else "Please try again shortly"
+                            )
+                        }
+                }
+                .onFailure { err ->
+                    _bulkImportState.value = UiState.Error(
+                        err.localizedMessage ?: if (settings.value.isArabic) "فشل تسجيل الدخول إلى Stremio" else "Stremio login failed",
+                        if (settings.value.isArabic) "تحقق من البريد وكلمة المرور (لا يتم حفظهما في الجهاز)" else "Check email and password (never stored)"
+                    )
+                }
+        }
+    }
+
     fun refreshAllAddons() {
         viewModelScope.launch {
             val list = addons.value
@@ -1364,36 +1776,43 @@ class CinarViewModel @JvmOverloads constructor(
                 showToast(if (settings.value.isArabic) "لا توجد إضافات مثبتة للتحديث" else "No addons installed")
                 return@launch
             }
-            var okCount = 0
-            list.forEach { addon ->
-                api.inspectAddonManifest(addon.manifestUrl)
-                    .onSuccess { res ->
-                        okCount++
-                        dao.upsertAddon(
-                            addon.copy(
-                                name = res.name,
-                                version = res.version,
-                                description = res.description,
-                                typesCsv = res.types.joinToString(","),
-                                resourcesCsv = res.resources.joinToString(","),
-                                lastStatus = "Healthy",
-                                latencyMs = res.latencyMs,
-                                errorLog = "",
-                                logoUrl = res.logoUrl ?: addon.logoUrl,
-                                idPrefixesCsv = res.idPrefixes.joinToString(","),
-                                catalogsJson = res.catalogsJson
-                            )
-                        )
+            val semaphore = Semaphore(5)
+            val okFlags = coroutineScope {
+                list.map { addon ->
+                    async {
+                        semaphore.withPermit {
+                            api.inspectAddonManifest(addon.manifestUrl)
+                                .onSuccess { res ->
+                                    dao.upsertAddon(
+                                        addon.copy(
+                                            name = res.name,
+                                            version = res.version,
+                                            description = res.description,
+                                            typesCsv = res.types.joinToString(","),
+                                            resourcesCsv = res.resources.joinToString(","),
+                                            lastStatus = "Healthy",
+                                            latencyMs = res.latencyMs,
+                                            errorLog = "",
+                                            logoUrl = res.logoUrl ?: addon.logoUrl,
+                                            idPrefixesCsv = res.idPrefixes.joinToString(","),
+                                            catalogsJson = res.catalogsJson
+                                        )
+                                    )
+                                }
+                                .onFailure { err ->
+                                    dao.upsertAddon(
+                                        addon.copy(
+                                            lastStatus = "Unreachable",
+                                            errorLog = err.localizedMessage ?: "Connection failed"
+                                        )
+                                    )
+                                }
+                                .isSuccess
+                        }
                     }
-                    .onFailure { err ->
-                        dao.upsertAddon(
-                            addon.copy(
-                                lastStatus = "Unreachable",
-                                errorLog = err.localizedMessage ?: "Connection failed"
-                            )
-                        )
-                    }
+                }.awaitAll()
             }
+            val okCount = okFlags.count { it }
             showToast(
                 if (settings.value.isArabic) "تم تحديث $okCount من ${list.size} إضافات"
                 else "Refreshed $okCount/${list.size} addons"
@@ -1401,91 +1820,193 @@ class CinarViewModel @JvmOverloads constructor(
         }
     }
 
-    // CINAR AI Operations (Real Firebase AI Logic)
+    val isFirebaseAiActive: Boolean get() = aiRepo.isFirebaseReady()
+
+    fun setAiDeepMode(enabled: Boolean) {
+        _aiDeepMode.value = enabled
+    }
+
+    fun cancelAiStream() {
+        activeAiJob?.cancel()
+        activeAiJob = null
+        _isAiStreaming.value = false
+        _aiChatMessages.value = _aiChatMessages.value.map { msg ->
+            if (msg.isStreaming) msg.copy(isStreaming = false) else msg
+        }
+        if (_aiStreamingState.value is UiState.Loading) {
+            _aiStreamingState.value = UiState.Idle
+        }
+    }
+
+    fun retryLastAiPrompt() {
+        val last = lastAiPromptPair ?: return
+        sendAiPrompt(last.first, last.second)
+    }
+
+    // CINAR AI Operations (Real Firebase AI Logic — fast-first, multi-turn, cancellable)
     fun sendAiPrompt(prompt: String, modeLabel: String = "CINAR ASK") {
         val trimmed = prompt.trim()
         if (trimmed.isBlank()) return
-        viewModelScope.launch {
-            val userMsg = AiChatMessage("u_${System.currentTimeMillis()}", true, trimmed)
-            val replyId = "a_${System.currentTimeMillis() + 1}"
-            _aiChatMessages.value = _aiChatMessages.value + userMsg
-            _aiStreamingState.value = UiState.Loading
+        lastAiPromptPair = trimmed to modeLabel
 
-            val tasteContext = libraryItems.value.take(8).joinToString(", ") { "${it.title} (${it.listStatus})" }
-            val fullPrompt = buildString {
-                appendLine("Mode: $modeLabel")
-                if (tasteContext.isNotBlank()) appendLine("User's CINAR library: $tasteContext")
-                appendLine("User request: $trimmed")
-            }
+        // Cancel any in-flight generation so rapid taps never collide or duplicate replies
+        activeAiJob?.cancel()
+        _aiChatMessages.value = _aiChatMessages.value.map { msg ->
+            if (msg.isStreaming) msg.copy(isStreaming = false) else msg
+        }
 
+        val useDeep = _aiDeepMode.value
+        val startedAt = System.currentTimeMillis()
+        val historyPairs = _aiChatMessages.value
+            .takeLast(6)
+            .map { it.isUser to it.text }
+
+        val userMsg = AiChatMessage("u_$startedAt", true, trimmed)
+        val replyId = "a_${startedAt + 1}"
+        _aiChatMessages.value = _aiChatMessages.value + userMsg
+        _aiStreamingState.value = UiState.Loading
+        _isAiStreaming.value = true
+
+        val tasteContext = libraryItems.value.take(8).joinToString(", ") { "${it.title} (${it.listStatus})" }
+        val fullPrompt = buildString {
+            appendLine("Mode: $modeLabel")
+            if (tasteContext.isNotBlank()) appendLine("User's CINAR library: $tasteContext")
+            appendLine("User request: $trimmed")
+        }
+
+        activeAiJob = viewModelScope.launch {
             try {
                 var lastText = ""
-                aiRepo.streamPrompt(fullPrompt).collect { accumulated ->
+                var lastUiPushAt = 0L
+                var lastResolvedTitles: List<String> = emptyList()
+                var posterJob: Job? = null
+                aiRepo.streamPrompt(
+                    prompt = fullPrompt,
+                    historyPairs = historyPairs,
+                    deepMode = useDeep,
+                    catalogPool = allLoadedMedia(),
+                    isArabic = settings.value.isArabic
+                ).collect { accumulated ->
                     lastText = accumulated
+                    val now = System.currentTimeMillis()
                     val (cleanLive, liveTitles) = aiRepo.extractSuggestedTitles(accumulated)
-                    _aiStreamingState.value = UiState.Success(cleanLive)
-                    val others = _aiChatMessages.value.filterNot { it.id == replyId }
-                    _aiChatMessages.value = others + AiChatMessage(
-                        id = replyId,
-                        isUser = false,
-                        text = cleanLive,
-                        suggestedTitles = liveTitles
-                    )
-                }
-                if (lastText.isBlank()) {
-                    _aiStreamingState.value = UiState.Error("Empty AI response")
-                } else {
-                    val (finalClean, titles) = aiRepo.extractSuggestedTitles(lastText)
-                    if (titles.isNotEmpty()) {
-                        val matchedMedia = resolveAiMediaPosters(titles)
-                        if (matchedMedia.isNotEmpty()) {
-                            _aiChatMessages.value = _aiChatMessages.value.map { msg ->
-                                if (msg.id == replyId) {
-                                    msg.copy(text = finalClean, recommendedItems = matchedMedia, suggestedTitles = titles)
-                                } else msg
+                    // Throttle UI updates (~45ms) for silky-smooth rendering while tokens stream rapidly
+                    if (now - lastUiPushAt >= 45L || lastUiPushAt == 0L) {
+                        lastUiPushAt = now
+                        _aiStreamingState.value = UiState.Success(cleanLive)
+                        val existingRecs = _aiChatMessages.value.firstOrNull { it.id == replyId }?.recommendedItems.orEmpty()
+                        val others = _aiChatMessages.value.filterNot { it.id == replyId }
+                        _aiChatMessages.value = others + AiChatMessage(
+                            id = replyId,
+                            isUser = false,
+                            text = cleanLive,
+                            recommendedItems = existingRecs,
+                            suggestedTitles = liveTitles,
+                            responseTimeMs = now - startedAt,
+                            isDeepMode = useDeep,
+                            isStreaming = true
+                        )
+                    }
+                    // Resolve official TMDB posters in parallel as soon as [[Title]] tags complete
+                    if (liveTitles.isNotEmpty() && liveTitles != lastResolvedTitles) {
+                        lastResolvedTitles = liveTitles
+                        posterJob?.cancel()
+                        posterJob = launch {
+                            val matchedMedia = resolveAiMediaPosters(liveTitles)
+                            if (matchedMedia.isNotEmpty()) {
+                                _aiChatMessages.value = _aiChatMessages.value.map { msg ->
+                                    if (msg.id == replyId) {
+                                        msg.copy(recommendedItems = matchedMedia, suggestedTitles = liveTitles)
+                                    } else msg
+                                }
                             }
                         }
                     }
                 }
+                val totalMs = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L)
+                if (lastText.isBlank()) {
+                    val (msg, hint) = aiRepo.formatAiError(IllegalStateException("Empty AI response"), settings.value.isArabic)
+                    _aiStreamingState.value = UiState.Error(msg, hint)
+                } else {
+                    val (finalClean, titles) = aiRepo.extractSuggestedTitles(lastText)
+                    val existingRecs = _aiChatMessages.value.firstOrNull { it.id == replyId }?.recommendedItems.orEmpty()
+                    val others = _aiChatMessages.value.filterNot { it.id == replyId }
+                    _aiChatMessages.value = others + AiChatMessage(
+                        id = replyId,
+                        isUser = false,
+                        text = finalClean,
+                        recommendedItems = existingRecs,
+                        suggestedTitles = titles,
+                        responseTimeMs = totalMs,
+                        isDeepMode = useDeep,
+                        isStreaming = false
+                    )
+                    _aiStreamingState.value = UiState.Success(finalClean)
+                    if (titles.isNotEmpty()) {
+                        posterJob?.cancel()
+                        val matchedMedia = resolveAiMediaPosters(titles)
+                        _aiChatMessages.value = _aiChatMessages.value.map { msg ->
+                            if (msg.id == replyId) {
+                                msg.copy(
+                                    text = finalClean,
+                                    recommendedItems = if (matchedMedia.isNotEmpty()) matchedMedia else msg.recommendedItems,
+                                    suggestedTitles = titles,
+                                    responseTimeMs = totalMs,
+                                    isStreaming = false
+                                )
+                            } else msg
+                        }
+                    }
+                }
             } catch (e: CancellationException) {
+                _aiChatMessages.value = _aiChatMessages.value.map { msg ->
+                    if (msg.id == replyId) msg.copy(isStreaming = false) else msg
+                }
                 throw e
             } catch (e: Exception) {
                 Log.e("CinarVM", "CINAR AI request failed", e)
-                _aiStreamingState.value = UiState.Error(
-                    e.localizedMessage ?: "AI request failed",
-                    "تحقق من الاتصال وحاول مجدداً."
-                )
+                val (msg, hint) = aiRepo.formatAiError(e, settings.value.isArabic)
+                _aiStreamingState.value = UiState.Error(msg, hint)
+            } finally {
+                _isAiStreaming.value = false
             }
         }
     }
 
     private suspend fun resolveAiMediaPosters(titles: List<String>): List<MediaItem> = withContext(Dispatchers.IO) {
         val localPool = allLoadedMedia()
-        val found = mutableListOf<MediaItem>()
-        for (title in titles.take(5)) {
-            val localHit = localPool.firstOrNull {
-                it.title.equals(title, true) ||
-                    it.originalTitle.equals(title, true) ||
-                    it.title.contains(title, true)
-            }
-            if (localHit != null && found.none { it.id == localHit.id }) {
-                found.add(localHit)
-                continue
-            }
-            val remote = runCatching { catalogRepo.searchAll(title, emptyList()) }.getOrNull()
-            val best = remote?.firstOrNull()
-            if (best != null && found.none { it.id == best.id }) {
-                found.add(best)
-            }
+        coroutineScope {
+            titles.take(5).map { title ->
+                async {
+                    val cacheKey = title.trim().lowercase()
+                    aiPosterCache[cacheKey]?.let { return@async it }
+                    val localHit = localPool.firstOrNull {
+                        it.title.equals(title, true) ||
+                            it.originalTitle.equals(title, true) ||
+                            it.title.contains(title, true)
+                    }
+                    if (localHit != null) {
+                        aiPosterCache[cacheKey] = localHit
+                        return@async localHit
+                    }
+                    val remote = runCatching { catalogRepo.searchAll(title, emptyList()) }.getOrNull()
+                    val best = remote?.firstOrNull()
+                    if (best != null) {
+                        aiPosterCache[cacheKey] = best
+                    }
+                    best
+                }
+            }.awaitAll()
+                .filterNotNull()
+                .distinctBy { it.id }
         }
-        found
     }
 
     fun requestBlindPick(moodText: String) {
         viewModelScope.launch {
             _blindPickState.value = UiState.Loading
             _blindPickMedia.value = null
-            aiRepo.generateBlindPick(moodText, settings.value.isArabic)
+            aiRepo.generateBlindPick(moodText, settings.value.isArabic, allLoadedMedia())
                 .onSuccess { pick ->
                     _blindPickState.value = UiState.Success(pick)
                     launch {
@@ -1493,20 +2014,27 @@ class CinarViewModel @JvmOverloads constructor(
                         _blindPickMedia.value = matched
                     }
                 }
-                .onFailure { _blindPickState.value = UiState.Error(it.localizedMessage ?: "Failed to pick movie") }
+                .onFailure {
+                    val (msg, hint) = aiRepo.formatAiError(it, settings.value.isArabic)
+                    _blindPickState.value = UiState.Error(msg, hint)
+                }
         }
     }
 
     fun requestQuizQuestion(topic: String) {
         viewModelScope.launch {
             _quizState.value = UiState.Loading
-            aiRepo.generateQuizQuestion(topic, settings.value.isArabic)
+            aiRepo.generateQuizQuestion(topic, settings.value.isArabic, allLoadedMedia())
                 .onSuccess { _quizState.value = UiState.Success(it) }
-                .onFailure { _quizState.value = UiState.Error(it.localizedMessage ?: "Failed to load quiz") }
+                .onFailure {
+                    val (msg, hint) = aiRepo.formatAiError(it, settings.value.isArabic)
+                    _quizState.value = UiState.Error(msg, hint)
+                }
         }
     }
 
     fun clearAiChat() {
+        cancelAiStream()
         _aiChatMessages.value = emptyList()
         _aiStreamingState.value = UiState.Idle
     }
@@ -1673,17 +2201,72 @@ class CinarViewModel @JvmOverloads constructor(
     }
 
     fun openStudioWorks(studio: StudioTile) {
-        val networkId = studio.tmdbNetworkId
-        if (networkId == null) {
-            performSearch(studio.name)
-            return
-        }
         viewModelScope.launch {
             _searchQuery.value = studio.name
             _searchResults.value = UiState.Loading
-            runCatching { catalogRepo.loadNetworkWorks(networkId) }
-                .onSuccess { list -> _searchResults.value = UiState.Success(list) }
+            runCatching {
+                val loaded = catalogRepo.loadStudioWorks(studio, libraryItems.value)
+                if (loaded.isNotEmpty()) loaded
+                else if (studio.isAnimeStudio) _homeState.value.topAnime
+                else _homeState.value.trendingShows + _homeState.value.popularMovies
+            }
+                .onSuccess { list -> _searchResults.value = UiState.Success(list.distinctBy { it.id }) }
                 .onFailure { err -> _searchResults.value = UiState.Error(err.localizedMessage ?: "تعذر تحميل أعمال الشبكة") }
+        }
+    }
+
+    fun openNetworkHub(studio: StudioTile, forceRefresh: Boolean = false) {
+        val cached = if (!forceRefresh) studioWorksCache[studio.id] else null
+        if (!cached.isNullOrEmpty()) {
+            _networkHubState.value = NetworkHubUiState(
+                activeStudio = studio,
+                worksState = UiState.Success(cached)
+            )
+            return
+        }
+        networkHubJob?.cancel()
+        _networkHubState.value = NetworkHubUiState(
+            activeStudio = studio,
+            worksState = UiState.Loading
+        )
+        networkHubJob = viewModelScope.launch {
+            runCatching {
+                val remote = catalogRepo.loadStudioWorks(studio, libraryItems.value)
+                val home = _homeState.value
+                val homeFallback = if (studio.isAnimeStudio) {
+                    (home.topAnime + home.seasonalAnime + home.animeMovies)
+                } else {
+                    (home.trendingShows + home.popularMovies + home.topRatedMovies + home.topRatedSeries + home.classics)
+                }
+                val combined = (remote + if (remote.size < 8) homeFallback.take(18) else emptyList())
+                    .filter { !it.posterUrl.isNullOrBlank() || it.localBackdropRes != null }
+                    .distinctBy { it.id }
+                combined
+            }.onSuccess { list ->
+                if (list.isNotEmpty()) {
+                    studioWorksCache[studio.id] = list
+                    _networkHubState.value = NetworkHubUiState(
+                        activeStudio = studio,
+                        worksState = UiState.Success(list)
+                    )
+                } else {
+                    _networkHubState.value = NetworkHubUiState(
+                        activeStudio = studio,
+                        worksState = UiState.Error(
+                            if (settings.value.isArabic) "لم يتم العثور على أعمال لهذه الشبكة حالياً"
+                            else "No titles found for this network right now"
+                        )
+                    )
+                }
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                _networkHubState.value = NetworkHubUiState(
+                    activeStudio = studio,
+                    worksState = UiState.Error(
+                        err.localizedMessage ?: if (settings.value.isArabic) "تعذر تحميل أعمال الشبكة" else "Failed to load network catalog"
+                    )
+                )
+            }
         }
     }
 
@@ -1833,5 +2416,10 @@ class CinarViewModel @JvmOverloads constructor(
                 .onSuccess { showToast(if (settings.value.isArabic) "تم حذف المراجعة" else "Review deleted") }
                 .onFailure { err -> showToast(err.localizedMessage ?: "Failed to delete review") }
         }
+    }
+
+    companion object {
+        const val OPENSUBTITLES_V3_ID = "org.stremio.opensubtitlesv3"
+        const val OPENSUBTITLES_V3_URL = "https://opensubtitles-v3.strem.io/manifest.json"
     }
 }
