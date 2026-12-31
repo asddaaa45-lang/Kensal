@@ -435,7 +435,8 @@ fun CinarNetworkHubScreen(
                                     if (allWorks.isNotEmpty()) {
                                         CinarMetaPill(
                                             text = CinarStrings.t("${filteredWorks.size} من ${allWorks.size} عمل", "${filteredWorks.size}/${allWorks.size} titles"),
-                                            accent = CinarWarmStone
+                                            accent = CinarWarmStone,
+                                            onArtwork = true
                                         )
                                     }
                                 }
@@ -454,9 +455,9 @@ fun CinarNetworkHubScreen(
                                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
                                             CinarRatingPill(spotlightItem.rating)
-                                            CinarMetaPill(spotlightItem.type.label(isArabic), accent = CinarOliveSoft)
+                                            CinarMetaPill(spotlightItem.type.label(isArabic), accent = CinarOliveSoft, onArtwork = true)
                                             if (spotlightItem.year > 0) {
-                                                CinarMetaPill(spotlightItem.year.toString(), accent = CinarChampagneGold)
+                                                CinarMetaPill(spotlightItem.year.toString(), accent = CinarChampagneGold, onArtwork = true)
                                             }
                                         }
                                         CinarObsidianGlowText(

@@ -48,8 +48,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.CinarStrings
+import com.example.core.LocalIsArabic
 import com.example.core.MediaItem
 import com.example.core.StreamSource
+import com.example.core.displaySubtitle
+import com.example.core.displayTitle
 import com.example.ui.theme.CinarChampagneGold
 import com.example.ui.theme.CinarOliveDeep
 import com.example.ui.theme.CinarOliveSoft
@@ -77,10 +80,12 @@ fun CinarNoSourceSheet(
     val accentSecondary = LocalCinarAccentSecondary.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
+    val hasExternal = externalSources.isNotEmpty()
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = Color(0xFF070807),
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {
         Column(
@@ -91,14 +96,14 @@ fun CinarNoSourceSheet(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Luxury Icon Halo
+            // Luxury Matte Obsidian Icon Halo
             Box(
                 modifier = Modifier
                     .size(66.dp)
                     .clip(CircleShape)
                     .background(
                         Brush.radialGradient(
-                            listOf(accentSecondary.copy(alpha = 0.28f), accentPrimary.copy(alpha = 0.14f), Color.Transparent)
+                            listOf(accentSecondary.copy(alpha = 0.24f), accentPrimary.copy(alpha = 0.12f), Color.Transparent)
                         )
                     ),
                 contentAlignment = Alignment.Center
@@ -107,7 +112,7 @@ fun CinarNoSourceSheet(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .background(Color(0xFF0D100D))
                         .border(1.dp, accentPrimary.copy(alpha = 0.45f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
@@ -125,27 +130,37 @@ fun CinarNoSourceSheet(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
-                    text = CinarStrings.t("ما في مصدر متاح حالياً", "No Stream Source Available"),
+                    text = if (hasExternal) {
+                        CinarStrings.t("ما في بث مباشر جاهز", "No Direct Stream Available")
+                    } else {
+                        CinarStrings.t("لا يتوفر تورنت أو مصدر بث حالياً", "No Torrents Found Yet")
+                    },
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Black,
-                    color = MaterialTheme.colorScheme.onBackground,
+                    color = CinarPureWhite,
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    text = CinarStrings.t(
-                        "لم نجد رابط تشغيل مباشر لـ «${item.title}»" +
-                            if (addonsCount == 0) " لأنك لم تُضف أي إضافة بث بعد." else " في الإضافات المفعّلة حالياً.",
-                        "No playable stream was found for \"${item.title}\"."
-                    ),
+                    text = if (hasExternal) {
+                        CinarStrings.t(
+                            "تتوفر روابط تورنت مرتّبة بالأسفل لـ «${item.title}» أو يمكنك تعلّم إضافة مصادر أسرع.",
+                            "Sorted torrent links are ready below for \"${item.title}\"."
+                        )
+                    } else {
+                        CinarStrings.t(
+                            "تعلّم خطوة بخطوة كيف تجلب روابط التورنت (Torrentio / AIOStreams / MediaFusion) لـ «${item.title}».",
+                            "Learn step-by-step how to get torrent sources (Torrentio / AIOStreams / MediaFusion) for \"${item.title}\"."
+                        )
+                    },
                     style = MaterialTheme.typography.bodyMedium,
-                    color = CinarChampagneGold.copy(alpha = 0.86f),
+                    color = CinarChampagneGold.copy(alpha = 0.88f),
                     textAlign = TextAlign.Center,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
 
-            // 3 Simple Steps Guide Card
+            // 3 Simple Torrent Acquisition Steps Card
             AnimatedVisibility(
                 visible = true,
                 enter = fadeIn() + slideInVertically { it / 4 }
@@ -154,6 +169,7 @@ fun CinarNoSourceSheet(
                     shape = RoundedCornerShape(22.dp),
                     accentPrimary = accentPrimary,
                     accentSecondary = accentSecondary,
+                    containerColor = Color(0xFF0C0E0C),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -161,39 +177,41 @@ fun CinarNoSourceSheet(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            text = CinarStrings.t("كيف تضيف مصادر مشاهدة في دقيقة؟", "How to add streaming sources in 1 minute"),
+                            text = CinarStrings.t("كيف تجيب التورنت في دقيقة واحدة؟", "How to get torrent sources in 1 minute"),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = CinarChampagneGold
                         )
                         NoSourceStepRow(
                             number = "1",
-                            title = CinarStrings.t("افتح أكاديمية الإضافات", "Open Addon Guide"),
-                            subtitle = CinarStrings.t("تعلّم فكرة manifest.json و AIOStreams و Debrid بسهولة.", "Learn manifest.json, AIOStreams & Debrid simply.")
+                            title = CinarStrings.t("اختر مزوّد تورنت موثوق", "Pick a trusted torrent provider"),
+                            subtitle = CinarStrings.t("مثل Torrentio أو MediaFusion أو مُجمِّع AIOStreams.", "Such as Torrentio, MediaFusion, or AIOStreams.")
                         )
                         NoSourceStepRow(
                             number = "2",
-                            title = CinarStrings.t("انسخ رابط إضافة Stremio أو Nuvio", "Copy a Stremio or Nuvio addon link"),
-                            subtitle = CinarStrings.t("الصق الرابط الذي ينتهي بـ manifest.json في مركز الإضافات.", "Paste any manifest.json URL into Addon Hub.")
+                            title = CinarStrings.t("انسخ رابط الـ manifest.json", "Copy its manifest.json link"),
+                            subtitle = CinarStrings.t("أي رابط إضافة ينتهي بـ manifest.json أو يبدأ بـ stremio://.", "Copy any addon URL ending in manifest.json or stremio://.")
                         )
                         NoSourceStepRow(
                             number = "3",
-                            title = CinarStrings.t("ارجع واضغط تشغيل", "Come back & press Watch"),
-                            subtitle = CinarStrings.t("ستظهر لك كل الجودات المتاحة (4K / 1080p) تلقائياً.", "All available streams (4K / 1080p) appear automatically.")
+                            title = CinarStrings.t("فعّله وارجع اضغط تشغيل", "Enable it & press Watch"),
+                            subtitle = CinarStrings.t("ستظهر لك ملفات التورنت والجودات (4K / 1080p) مرتّبة تلقائياً.", "Torrents & 4K/1080p streams appear sorted automatically.")
                         )
                     }
                 }
             }
 
             // Optional External / Torrent Sources Shortcut
-            if (externalSources.isNotEmpty()) {
+            if (hasExternal) {
+                val firstExt = externalSources.first()
+                val isAr = LocalIsArabic.current
                 val extInteraction = remember { MutableInteractionSource() }
                 Surface(
-                    onClick = { onOpenExternalSource(externalSources.first()) },
+                    onClick = { onOpenExternalSource(firstExt) },
                     interactionSource = extInteraction,
-                    shape = RoundedCornerShape(16.dp),
-                    color = CinarOliveDeep.copy(alpha = 0.62f),
-                    border = BorderStroke(1.dp, CinarOliveSoft.copy(alpha = 0.55f)),
+                    shape = RoundedCornerShape(18.dp),
+                    color = CinarOliveDeep.copy(alpha = 0.65f),
+                    border = BorderStroke(1.dp, CinarOliveSoft.copy(alpha = 0.62f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .cinarPressScale(extInteraction, 0.97f)
@@ -203,28 +221,45 @@ fun CinarNoSourceSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(Icons.Rounded.OpenInNew, contentDescription = null, tint = CinarOliveSoft, modifier = Modifier.size(18.dp))
-                        Column(modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Rounded.OpenInNew, contentDescription = null, tint = CinarOliveSoft, modifier = Modifier.size(19.dp))
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                CinarStrings.t("تتوفر ${externalSources.size} مصادر خارجية / تورنت", "${externalSources.size} external/torrent source(s) found"),
+                                CinarStrings.t("تتوفر ${externalSources.size} مصادر تورنت / خارجية مرتّبة", "${externalSources.size} sorted torrent / external source(s)"),
                                 style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                color = CinarPureWhite
                             )
                             Text(
-                                externalSources.first().name,
+                                firstExt.displayTitle(isAr),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = CinarChampagneGold.copy(alpha = 0.85f),
+                                color = CinarChampagneGold,
+                                fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            val subInfo = firstExt.displaySubtitle(isAr)
+                            if (subInfo.isNotBlank()) {
+                                Text(
+                                    subInfo,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CinarPureWhite.copy(alpha = 0.72f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        if (firstExt.seeders > 0) {
+                            CinarMetaPill("🌱 ${firstExt.seeders}", accent = CinarOliveSoft)
+                        } else {
+                            CinarMetaPill(firstExt.quality, accent = CinarChampagneGold)
                         }
                     }
                 }
             }
 
-            // Primary Actions
+            // Focused Primary CTA: when no torrents are present, ONLY teach how to get torrents + clean Close
             CinarGradientButton(
-                text = CinarStrings.t("علّمني كيف أضيف إضافة", "Teach Me How to Add"),
+                text = CinarStrings.t("علّمني كيف أجيب التورنت", "Teach Me How to Get Torrents"),
                 onClick = {
                     onDismiss()
                     onOpenAddonGuide()
@@ -238,25 +273,27 @@ fun CinarNoSourceSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                val hubInteraction = remember { MutableInteractionSource() }
                 val closeInteraction = remember { MutableInteractionSource() }
-                OutlinedButton(
-                    onClick = {
-                        onDismiss()
-                        onOpenAddonHub()
-                    },
-                    interactionSource = hubInteraction,
-                    shape = RoundedCornerShape(50),
-                    border = BorderStroke(1.dp, accentPrimary.copy(alpha = 0.45f)),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .cinarPressScale(hubInteraction, 0.95f)
-                        .testTag("no_source_open_hub_btn")
-                ) {
-                    Icon(Icons.Rounded.Extension, contentDescription = null, modifier = Modifier.size(18.dp), tint = CinarChampagneGold)
-                    Spacer(Modifier.width(6.dp))
-                    Text(CinarStrings.t("مركز الإضافات", "Addon Hub"), color = CinarChampagneGold, fontSize = 13.sp, maxLines = 1)
+                if (hasExternal) {
+                    val hubInteraction = remember { MutableInteractionSource() }
+                    OutlinedButton(
+                        onClick = {
+                            onDismiss()
+                            onOpenAddonHub()
+                        },
+                        interactionSource = hubInteraction,
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, accentPrimary.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .cinarPressScale(hubInteraction, 0.95f)
+                            .testTag("no_source_open_hub_btn")
+                    ) {
+                        Icon(Icons.Rounded.Extension, contentDescription = null, modifier = Modifier.size(18.dp), tint = CinarChampagneGold)
+                        Spacer(Modifier.width(6.dp))
+                        Text(CinarStrings.t("مركز الإضافات", "Addon Hub"), color = CinarChampagneGold, fontSize = 13.sp, maxLines = 1)
+                    }
                 }
                 OutlinedButton(
                     onClick = onDismiss,
@@ -264,11 +301,11 @@ fun CinarNoSourceSheet(
                     shape = RoundedCornerShape(50),
                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
                     modifier = Modifier
-                        .weight(0.75f)
+                        .weight(if (hasExternal) 0.75f else 1f)
                         .height(48.dp)
                         .cinarPressScale(closeInteraction, 0.95f)
                 ) {
-                    Text(CinarStrings.t("إغلاق", "Close"), color = MaterialTheme.colorScheme.onBackground, fontSize = 13.sp)
+                    Text(CinarStrings.t("إغلاق", "Close"), color = CinarPureWhite, fontSize = 13.sp)
                 }
             }
             Spacer(Modifier.height(10.dp))

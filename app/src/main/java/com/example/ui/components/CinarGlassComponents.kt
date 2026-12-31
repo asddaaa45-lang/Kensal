@@ -46,9 +46,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Bookmarks
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Casino
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChildCare
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Edit
@@ -57,8 +63,16 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.LocalMovies
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
@@ -66,19 +80,28 @@ import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SentimentVerySatisfied
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.TheaterComedy
 import androidx.compose.material.icons.rounded.Theaters
 import androidx.compose.material.icons.rounded.ThumbUp
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.TrackChanges
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material.icons.rounded.Whatshot
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -114,6 +137,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -127,6 +151,10 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
+import coil.request.ImageRequest
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.StrokeCap
 import com.example.R
 import com.example.core.BackgroundTheme
 import com.example.core.CinarStrings
@@ -140,6 +168,7 @@ import com.example.ui.theme.CinarChampagneGold
 import com.example.ui.theme.CinarDanger
 import com.example.ui.theme.CinarOliveMuted
 import com.example.ui.theme.CinarOliveSoft
+import com.example.ui.theme.CinarPitchBlack
 import com.example.ui.theme.CinarPureWhite
 import com.example.ui.theme.CinarWarmStone
 import com.example.ui.theme.CinarSuccess
@@ -152,51 +181,48 @@ import com.example.ui.theme.LocalCinarIconGlowYellow
 import com.example.ui.theme.LocalCinarPosterStyle
 import com.example.ui.theme.LocalCinarReducedMotion
 import com.example.ui.theme.OutfitFontFamily
-import com.example.ui.theme.PlayfairDisplayFontFamily
 import com.example.ui.theme.ReadexProFontFamily
 import androidx.compose.ui.draw.drawBehind
 import kotlinx.coroutines.delay
 import java.io.File
 
 /**
- * Adds a refined quiet-luxury deep editorial shadow & subtle olive-stone aura to display headers & titles.
+ * Crisp cinema drop shadow for display headlines — keeps Arabic glyphs razor-sharp over posters.
  */
 fun cinarRoyalGlowText(
     base: TextStyle,
     crimsonAlpha: Float = 0.45f,
-    blurRadius: Float = 14f
+    blurRadius: Float = 6f
 ): TextStyle = base.copy(
     shadow = Shadow(
-        color = Color(0xFF7B8772).copy(alpha = (crimsonAlpha * 0.65f).coerceIn(0.18f, 0.56f)),
+        color = Color.Black.copy(alpha = (crimsonAlpha * 0.95f).coerceIn(0.32f, 0.72f)),
         offset = Offset(0f, 1.5f),
-        blurRadius = blurRadius.coerceAtMost(18f)
+        blurRadius = blurRadius.coerceIn(2f, 6f)
     )
 )
 
 /**
- * Luminous Olive-Stone + Pure Ivory + Obsidian halo style that rescues dark/muted text contrast
- * across dark obsidian surfaces and textured cards.
+ * Clean high-contrast subtle depth shadow so Arabic labels & synopses never appear hazy or doubled.
  */
 fun cinarOliveStoneGlowText(
     base: TextStyle,
     isDarkSurface: Boolean = true,
-    oliveAlpha: Float = 0.58f,
-    blurRadius: Float = 14f
+    oliveAlpha: Float = 0.40f,
+    blurRadius: Float = 3.5f
 ): TextStyle = base.copy(
-    shadow = Shadow(
-        color = if (isDarkSurface) {
-            Color(0xFF93A385).copy(alpha = oliveAlpha.coerceIn(0.2f, 0.85f))
-        } else {
-            Color(0xFF282E24).copy(alpha = 0.24f)
-        },
-        offset = Offset(0f, if (isDarkSurface) 1.5f else 1f),
-        blurRadius = blurRadius.coerceIn(6f, 22f)
-    )
+    shadow = if (isDarkSurface) {
+        Shadow(
+            color = Color.Black.copy(alpha = (oliveAlpha * 0.85f).coerceIn(0.24f, 0.52f)),
+            offset = Offset(0f, 1f),
+            blurRadius = blurRadius.coerceIn(1.5f, 4f)
+        )
+    } else {
+        Shadow.None
+    }
 )
 
 /**
- * Multi-layered obsidian + olive-stone + white luminous text rendering so key titles stay crisp,
- * calming, and unmistakably legible over dark backdrops or glass cards.
+ * Single-pass crisp display text with subtle cinema depth shadow (zero ghosted double-render blur).
  */
 @Composable
 fun CinarObsidianGlowText(
@@ -211,88 +237,103 @@ fun CinarObsidianGlowText(
     overflow: TextOverflow = TextOverflow.Clip
 ) {
     val isDarkSurface = color.luminance() > 0.42f
-    Box(modifier = modifier, contentAlignment = when (textAlign) {
-        TextAlign.Center -> Alignment.Center
-        TextAlign.End -> Alignment.CenterEnd
-        else -> Alignment.CenterStart
-    }) {
-        if (isDarkSurface) {
-            // Whisper-soft outer white & olive-stone aura behind the crisp foreground text
-            Text(
-                text = text,
-                style = style.copy(
-                    color = glowOlive.copy(alpha = 0.28f),
-                    shadow = Shadow(
-                        color = Color.White.copy(alpha = 0.24f),
-                        offset = Offset.Zero,
-                        blurRadius = 18f
-                    )
-                ),
-                textAlign = textAlign,
-                maxLines = maxLines,
-                overflow = overflow
-            )
-        }
-        Text(
-            text = text,
-            style = style.copy(
-                shadow = Shadow(
-                    color = if (isDarkSurface) glowStone.copy(alpha = 0.42f) else Color(0xFF1A1D18).copy(alpha = 0.20f),
+    Text(
+        text = text,
+        style = style.copy(
+            shadow = if (isDarkSurface) {
+                Shadow(
+                    color = Color.Black.copy(alpha = 0.52f),
                     offset = Offset(0f, 1.5f),
-                    blurRadius = 10f
+                    blurRadius = 4f
                 )
-            ),
-            color = color,
-            textAlign = textAlign,
-            maxLines = maxLines,
-            overflow = overflow
-        )
-    }
+            } else {
+                Shadow.None
+            }
+        ),
+        color = color,
+        textAlign = textAlign,
+        maxLines = maxLines,
+        overflow = overflow,
+        modifier = modifier
+    )
 }
 
 /**
  * Quiet, calming editorial micro-weave & obsidian cinema texture drawn procedurally at zero bitmap cost.
  */
 fun Modifier.cinarQuietTexture(
-    alpha: Float = 0.045f,
+    alpha: Float = 0.048f,
     isDark: Boolean = true
 ): Modifier = this.drawBehind {
     val w = size.width
     val h = size.height
     if (w <= 0f || h <= 0f) return@drawBehind
-    val lineColor = if (isDark) Color(0xFFB3AEA2).copy(alpha = alpha * 0.48f) else Color(0xFF596352).copy(alpha = alpha * 0.55f)
-    val dotColor = if (isDark) Color(0xFF8E9C82).copy(alpha = alpha * 0.65f) else Color(0xFF6E7866).copy(alpha = alpha * 0.50f)
-    val step = 28.dp.toPx().coerceAtLeast(36f)
+    val lineColor = if (isDark) Color(0xFFB8B3A6).copy(alpha = alpha * 0.56f) else Color(0xFF596352).copy(alpha = alpha * 0.50f)
+    val oliveDotColor = if (isDark) Color(0xFF8FA37D).copy(alpha = alpha * 0.78f) else Color(0xFF6F7E62).copy(alpha = alpha * 0.45f)
+    val stoneDotColor = if (isDark) Color(0xFFECEAE3).copy(alpha = alpha * 0.28f) else Color(0xFF424A3C).copy(alpha = alpha * 0.22f)
+    val step = 40.dp.toPx().coerceAtLeast(56f)
 
-    // Subtle silk-linen diagonal micro-weave
+    // Ultra-lightweight silk-linen diagonal micro-weave (half the draw calls for silky 120fps)
     var x = -h
     while (x < w + h) {
         drawLine(
             color = lineColor,
             start = Offset(x, 0f),
-            end = Offset(x + h * 0.45f, h),
-            strokeWidth = 0.65f
+            end = Offset(x + h * 0.42f, h),
+            strokeWidth = 0.75f
         )
         x += step
     }
 
-    // Quiet film-grain pinpoints arranged on a staggered architectural grid
-    val grainStep = 42.dp.toPx().coerceAtLeast(52f)
-    var gy = grainStep * 0.4f
+    // Staggered dual-tone film-grain pinpoints (olive + alabaster) for velvet tactile depth
+    val grainStep = 64.dp.toPx().coerceAtLeast(88f)
+    var gy = grainStep * 0.35f
     var row = 0
     while (gy < h) {
-        var gx = if (row % 2 == 0) grainStep * 0.3f else grainStep * 0.8f
+        var gx = if (row % 2 == 0) grainStep * 0.25f else grainStep * 0.75f
+        var col = 0
         while (gx < w) {
             drawCircle(
-                color = dotColor,
-                radius = 0.9f,
+                color = if ((row + col) % 2 == 0) oliveDotColor else stoneDotColor,
+                radius = 1.05f,
                 center = Offset(gx, gy)
             )
             gx += grainStep
+            col++
         }
         gy += grainStep
         row++
     }
+}
+
+/**
+ * Editorial cinema-viewfinder corner bracket accents for flagship hero & membership pass cards.
+ */
+fun Modifier.cinarViewfinderCorners(
+    color: Color = Color(0xFF8FA37D),
+    cornerLength: Dp = 14.dp,
+    inset: Dp = 10.dp,
+    strokeWidth: Dp = 1.4.dp
+): Modifier = this.drawWithContent {
+    drawContent()
+    val len = cornerLength.toPx()
+    val pad = inset.toPx()
+    val sw = strokeWidth.toPx()
+    val w = size.width
+    val h = size.height
+    if (w < len * 2.5f || h < len * 2.5f) return@drawWithContent
+    // Top-left
+    drawLine(color, Offset(pad, pad), Offset(pad + len, pad), sw, StrokeCap.Round)
+    drawLine(color, Offset(pad, pad), Offset(pad, pad + len), sw, StrokeCap.Round)
+    // Top-right
+    drawLine(color, Offset(w - pad - len, pad), Offset(w - pad, pad), sw, StrokeCap.Round)
+    drawLine(color, Offset(w - pad, pad), Offset(w - pad, pad + len), sw, StrokeCap.Round)
+    // Bottom-left
+    drawLine(color, Offset(pad, h - pad), Offset(pad + len, h - pad), sw, StrokeCap.Round)
+    drawLine(color, Offset(pad, h - pad - len), Offset(pad, h - pad), sw, StrokeCap.Round)
+    // Bottom-right
+    drawLine(color, Offset(w - pad - len, h - pad), Offset(w - pad, h - pad), sw, StrokeCap.Round)
+    drawLine(color, Offset(w - pad, h - pad - len), Offset(w - pad, h - pad), sw, StrokeCap.Round)
 }
 
 /**
@@ -345,6 +386,20 @@ fun CinarProfileAvatar(
     val ringBrush = Brush.sweepGradient(
         colors = listOf(CinarPureWhite, yellowGlow, crimsonGlow, CinarPureWhite)
     )
+    val context = LocalContext.current
+    val fallbackRes = resolveAvatarDrawableRes(avatarResName)
+    val avatarRequest = remember(model, fallbackRes, context) {
+        ImageRequest.Builder(context)
+            .data(model)
+            .error(fallbackRes)
+            .size(256)
+            .allowRgb565(true)
+            .crossfade(120)
+            .memoryCachePolicy(CachePolicy.ENABLED)
+            .diskCachePolicy(CachePolicy.ENABLED)
+            .build()
+    }
+    val previewAvatar = if (LocalInspectionMode.current) painterResource(fallbackRes) else null
     Box(
         modifier = modifier
             .size(sizeDp)
@@ -357,10 +412,10 @@ fun CinarProfileAvatar(
         contentAlignment = Alignment.Center
     ) {
         AsyncImage(
-            model = model,
+            model = avatarRequest,
             contentDescription = contentDescription,
-            placeholder = if (LocalInspectionMode.current) painterResource(resolveAvatarDrawableRes(avatarResName)) else null,
-            error = painterResource(resolveAvatarDrawableRes(avatarResName)),
+            placeholder = previewAvatar,
+            error = previewAvatar,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize().clip(CircleShape)
         )
@@ -403,6 +458,33 @@ private fun resolveMonochromeGlyph(emoji: String): ImageVector = when (emoji.tri
     "🐉" -> Icons.Rounded.Whatshot
     "🕯️", "🕯" -> Icons.Rounded.Psychology
     "❤️", "❤" -> Icons.Rounded.Favorite
+    "🎲" -> Icons.Rounded.Casino
+    "📅" -> Icons.Rounded.CalendarMonth
+    "⏱️", "⏱" -> Icons.Rounded.Timer
+    "🆕" -> Icons.Rounded.NewReleases
+    "🔒", "🔐" -> Icons.Rounded.Lock
+    "⚠", "⚠️" -> Icons.Rounded.Warning
+    "💡" -> Icons.Rounded.Lightbulb
+    "🛡️", "🛡" -> Icons.Rounded.Shield
+    "✓", "✔" -> Icons.Rounded.CheckCircle
+    "👏" -> Icons.Rounded.ThumbUp
+    "😂" -> Icons.Rounded.SentimentVerySatisfied
+    "😮" -> Icons.Rounded.AutoAwesome
+    "👑" -> Icons.Rounded.EmojiEvents
+    "🎙️", "🎙" -> Icons.Rounded.Mic
+    "🎛️", "🎛" -> Icons.Rounded.Tune
+    "🎧" -> Icons.Rounded.Headphones
+    "🔊" -> Icons.Rounded.VolumeUp
+    "🎼" -> Icons.Rounded.GraphicEq
+    "🔖" -> Icons.Rounded.Bookmark
+    "📌" -> Icons.Rounded.PushPin
+    "📊" -> Icons.Rounded.BarChart
+    "🍿" -> Icons.Rounded.LocalMovies
+    "👥" -> Icons.Rounded.Groups
+    "💬" -> Icons.Rounded.ChatBubbleOutline
+    "🔄" -> Icons.Rounded.Sync
+    "🎥" -> Icons.Rounded.Videocam
+    "☀️", "☀", "🌞" -> Icons.Rounded.WbSunny
     else -> Icons.Rounded.AutoAwesome
 }
 
@@ -416,32 +498,37 @@ fun CinarGlowEmoji(
     tint: Color = CinarPureWhite
 ) {
     val glowEnabled = LocalCinarEmojiGlowEnabled.current
-    val crimson = LocalCinarIconGlowCrimson.current
-    val yellow = LocalCinarIconGlowYellow.current
+    val oliveGlow = LocalCinarIconGlowCrimson.current
+    val stoneGlow = LocalCinarIconGlowYellow.current
     val iconVector = remember(emoji) { resolveMonochromeGlyph(emoji) }
     val iconDp = remember(sizeSp) { (sizeSp + 2).coerceIn(12, 42).dp }
-    val showHalo = glowEnabled && tint.luminance() > 0.45f
+    val showHalo = glowEnabled && tint.luminance() > 0.35f
     Box(
         modifier = modifier
             .size(glowSizeDp)
             .drawBehind {
                 if (showHalo) {
-                    val r = size.minDimension * 0.64f
+                    val r = size.minDimension * 0.68f
                     drawCircle(
                         brush = Brush.radialGradient(
-                            colors = listOf(crimson.copy(alpha = 0.25f * crimsonRatio + 0.10f), Color.Transparent),
-                            center = Offset(center.x - r * 0.18f, center.y + r * 0.10f),
+                            colors = listOf(oliveGlow.copy(alpha = 0.34f * crimsonRatio + 0.14f), Color.Transparent),
+                            center = Offset(center.x - r * 0.16f, center.y + r * 0.10f),
                             radius = r
                         ),
                         radius = r
                     )
                     drawCircle(
                         brush = Brush.radialGradient(
-                            colors = listOf(yellow.copy(alpha = 0.23f * (1f - crimsonRatio) + 0.10f), Color.Transparent),
+                            colors = listOf(stoneGlow.copy(alpha = 0.28f * (1f - crimsonRatio) + 0.10f), Color.Transparent),
                             center = Offset(center.x + r * 0.18f, center.y - r * 0.12f),
                             radius = r
                         ),
                         radius = r
+                    )
+                    drawCircle(
+                        color = CinarPureWhite.copy(alpha = 0.10f),
+                        radius = size.minDimension * 0.44f,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 0.8.dp.toPx())
                     )
                 }
             },
@@ -523,16 +610,27 @@ fun CinarArtworkImage(
         painterResource(item.localBackdropRes)
     } else null
 
+    val context = LocalContext.current
+    val request = remember(model, context) {
+        if (model == null) null
+        else ImageRequest.Builder(context)
+            .data(model)
+            .crossfade(140)
+            .allowRgb565(true)
+            .memoryCachePolicy(CachePolicy.ENABLED)
+            .diskCachePolicy(CachePolicy.ENABLED)
+            .build()
+    }
     var isLoading by remember(model) { mutableStateOf(model is String) }
     var failed by remember(model) { mutableStateOf(false) }
 
     Box(
-        modifier = modifier.background(Color(0xFF0D0E0D)),
+        modifier = modifier.background(Color(0xFF0C0E0B)),
         contentAlignment = Alignment.Center
     ) {
-        if (model != null && !failed) {
+        if (request != null && !failed) {
             AsyncImage(
-                model = model,
+                model = request,
                 contentDescription = contentDescription,
                 placeholder = previewPainter,
                 contentScale = contentScale,
@@ -546,10 +644,19 @@ fun CinarArtworkImage(
                         .fillMaxSize()
                         .background(
                             Brush.linearGradient(
-                                listOf(Color(0xFF151714), Color(0xFF0E100E), Color(0xFF171A15))
+                                listOf(Color(0xFF151913), Color(0xFF0D100C), Color(0xFF1B2017))
                             )
                         )
-                )
+                        .cinarShimmerSweep(alpha = 0.14f, durationMillis = 1500),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Movie,
+                        contentDescription = null,
+                        tint = CinarOliveSoft.copy(alpha = 0.22f),
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
             }
         } else {
             Box(
@@ -583,114 +690,40 @@ fun CinarAmbientBackground(
     accentSecondary: Color = LocalCinarAccentSecondary.current,
     content: @Composable () -> Unit
 ) {
-    val reducedMotion = LocalCinarReducedMotion.current
     val displaySettings = LocalCinarDisplaySettings.current
     val isQuietNoir = displaySettings.backgroundTheme == BackgroundTheme.QUIET_OLIVE_NOIR ||
-        displaySettings.backgroundTheme == BackgroundTheme.MONOCHROME_NOIR
-    val animPrimary by animateColorAsState(accentPrimary, tween(450), label = "amb_primary")
-    val animSecondary by animateColorAsState(accentSecondary, tween(450), label = "amb_secondary")
-
-    val drift = if (reducedMotion) {
-        0.5f
-    } else {
-        val infinite = rememberInfiniteTransition(label = "ambient_breathe")
-        val value by infinite.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 11000, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "halo_drift"
-        )
-        value
-    }
-
+        displaySettings.backgroundTheme == BackgroundTheme.MONOCHROME_NOIR ||
+        displaySettings.backgroundTheme == BackgroundTheme.OBSIDIAN
+    val animPrimary by animateColorAsState(accentPrimary, tween(320), label = "amb_primary")
+    val animSecondary by animateColorAsState(accentSecondary, tween(320), label = "amb_secondary")
     val isDarkBg = MaterialTheme.colorScheme.background.luminance() < 0.45f
+    val baseBg = if (isDarkBg && isQuietNoir) CinarPitchBlack else MaterialTheme.colorScheme.background
+
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .cinarQuietTexture(alpha = if (isDarkBg) 0.055f else 0.042f, isDark = isDarkBg)
+            .background(baseBg)
+            .drawBehind {
+                if (isDarkBg) {
+                    val topWashColor = if (isQuietNoir) CinarOliveMuted.copy(alpha = 0.11f) else animPrimary.copy(alpha = 0.14f)
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(topWashColor, Color.Transparent),
+                            center = Offset(size.width * 0.22f, size.height * 0.06f),
+                            radius = size.maxDimension * 0.72f
+                        )
+                    )
+                    val secondaryWash = if (isQuietNoir) CinarWarmStone.copy(alpha = 0.045f) else animSecondary.copy(alpha = 0.11f)
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(secondaryWash, Color.Transparent),
+                            center = Offset(size.width * 0.85f, size.height * 0.28f),
+                            radius = size.maxDimension * 0.58f
+                        )
+                    )
+                }
+            }
     ) {
-        if (isQuietNoir) {
-            // Matte Obsidian bathed in whisper-faint Faded Olive & Warm Stone atmospheric washes
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(
-                                CinarOliveMuted.copy(alpha = 0.12f + 0.03f * drift),
-                                CinarOliveMuted.copy(alpha = 0.04f),
-                                Color.Transparent
-                            ),
-                            center = Offset(140f + 130f * drift, 90f + 70f * drift),
-                            radius = 960f + 90f * drift
-                        )
-                    )
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(
-                                CinarWarmStone.copy(alpha = 0.06f + 0.02f * (1f - drift)),
-                                CinarWarmStone.copy(alpha = 0.02f),
-                                Color.Transparent
-                            ),
-                            center = Offset(980f - 120f * drift, 420f + 70f * (1f - drift)),
-                            radius = 880f + 80f * (1f - drift)
-                        )
-                    )
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(
-                                CinarOliveSoft.copy(alpha = 0.04f + 0.02f * drift),
-                                Color.Transparent
-                            ),
-                            center = Offset(520f, 1280f - 80f * drift),
-                            radius = 820f
-                        )
-                    )
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(
-                                animPrimary.copy(alpha = 0.28f + 0.08f * drift),
-                                animPrimary.copy(alpha = 0.09f),
-                                Color.Transparent
-                            ),
-                            center = Offset(120f + 160f * drift, 70f + 90f * drift),
-                            radius = 960f + 110f * drift
-                        )
-                    )
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(
-                                animSecondary.copy(alpha = 0.26f + 0.07f * (1f - drift)),
-                                animSecondary.copy(alpha = 0.08f),
-                                Color.Transparent
-                            ),
-                            center = Offset(980f - 160f * drift, 480f - 90f * drift),
-                            radius = 860f + 90f * (1f - drift)
-                        )
-                    )
-            )
-        }
         content()
     }
 }
@@ -979,24 +1012,32 @@ fun CinarRatingPill(rating: Double, modifier: Modifier = Modifier) {
 fun CinarMetaPill(
     text: String,
     modifier: Modifier = Modifier,
-    accent: Color? = null
+    accent: Color? = null,
+    onArtwork: Boolean = false,
+    leadingEmoji: String? = null
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.45f
     val isMono = LocalCinarDisplaySettings.current.backgroundTheme == BackgroundTheme.MONOCHROME_NOIR
+    val highContrastDark = onArtwork || (isDark && accent == CinarPureWhite)
     val pillColor = when {
-        accent != null -> accent.copy(alpha = if (isDark) 0.16f else 0.14f)
+        highContrastDark -> Color(0xDF0A0C0B)
+        accent != null -> accent.copy(alpha = if (isDark) 0.22f else 0.14f)
         isDark && isMono -> Color(0xFF141614)
-        isDark -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f)
+        isDark -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.92f)
         else -> MaterialTheme.colorScheme.surfaceVariant
     }
     val borderColor = when {
-        accent != null -> accent.copy(alpha = if (isDark) 0.46f else 0.52f)
+        highContrastDark && accent != null -> accent.copy(alpha = 0.56f)
+        highContrastDark -> Color.White.copy(alpha = 0.28f)
+        accent != null -> accent.copy(alpha = if (isDark) 0.50f else 0.52f)
         isDark && isMono -> Color.White.copy(alpha = 0.22f)
-        isDark -> LocalCinarAccentPrimary.current.copy(alpha = 0.20f)
+        isDark -> LocalCinarAccentPrimary.current.copy(alpha = 0.24f)
         else -> MaterialTheme.colorScheme.outline
     }
     val labelColor = when {
-        accent != null && isDark && accent.luminance() < 0.36f -> lerp(accent, CinarPureWhite, 0.45f)
+        highContrastDark && accent != null && accent != CinarPureWhite -> lerp(accent, CinarPureWhite, 0.25f)
+        highContrastDark -> CinarPureWhite
+        accent != null && isDark && accent.luminance() < 0.36f -> lerp(accent, CinarPureWhite, 0.50f)
         accent != null && !isDark && accent.luminance() > 0.60f -> Color(0xFF282B26)
         accent != null -> accent
         isDark -> CinarPureWhite
@@ -1008,15 +1049,28 @@ fun CinarMetaPill(
         color = pillColor,
         border = BorderStroke(0.9.dp, borderColor)
     ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall,
-            color = labelColor,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.5.dp)
-        )
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            if (leadingEmoji != null) {
+                CinarGlowEmoji(
+                    emoji = leadingEmoji,
+                    sizeSp = 10,
+                    glowSizeDp = 16.dp,
+                    tint = labelColor
+                )
+            }
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelSmall,
+                color = labelColor,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
@@ -1195,16 +1249,25 @@ fun CinarPosterCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(14.dp)
-                    .background(Brush.horizontalGradient(listOf(accentSecondary.copy(alpha = 0.92f), accentPrimary.copy(alpha = 0.95f)))),
+                    .height(15.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                Color(0xFF171D13),
+                                Color(0xFF283222),
+                                Color(0xFF171D13)
+                            )
+                        )
+                    )
+                    .border(0.5.dp, CinarOliveSoft.copy(alpha = 0.35f)),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = if (item.type == com.example.core.MediaType.MOVIE) "CINAR 4K UHD" else "SERIES EDITION",
                     fontSize = 7.sp,
-                    letterSpacing = 1.sp,
+                    letterSpacing = 1.2.sp,
                     fontWeight = FontWeight.Black,
-                    color = Color.White
+                    color = CinarPureWhite
                 )
             }
         }
@@ -1254,16 +1317,16 @@ fun CinarPosterCard(
                         .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xD8050605))))
                 )
             }
-            // Single collision-free top row: compact status badge (Start) + compact rating pill (End)
+            // Crisp collision-free top row: Type/status pill (Start) + Matte Obsidian Rating pill (End)
             val badgeLabel = when {
                 item.isPlayableBuiltIn -> if (isArabic) "فوري" else "PLAY"
                 item.rating >= 8.4 -> "4K"
                 item.year >= 2025 -> if (isArabic) "جديد" else "NEW"
-                else -> null
+                else -> item.type.label(isArabic)
             }
             val showTopRating = style.showRatingsOnPoster && item.rating > 0.0 &&
                 (style.ratingPlacement == "top" || style.ratingPlacement == "both" || !style.showMultiRatings)
-            if (badgeLabel != null || showTopRating) {
+            if (badgeLabel.isNotBlank() || showTopRating) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1272,76 +1335,81 @@ fun CinarPosterCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (badgeLabel != null) {
-                        val badgeReducedMotion = LocalCinarReducedMotion.current
-                        val pulseAlpha = if (badgeReducedMotion || item.isPlayableBuiltIn) {
-                            0.90f
-                        } else {
-                            val pulseTransition = rememberInfiniteTransition(label = "badge_pulse")
-                            val a by pulseTransition.animateFloat(
-                                initialValue = 0.62f,
-                                targetValue = 0.96f,
-                                animationSpec = infiniteRepeatable(
-                                    animation = tween(2200, easing = FastOutSlowInEasing),
-                                    repeatMode = RepeatMode.Reverse
-                                ),
-                                label = "badge_alpha"
-                            )
-                            a
-                        }
-                        val badgeBg = if (item.isPlayableBuiltIn) accentPrimary.copy(alpha = 0.94f) else Color(0xDC080908)
-                        val badgeFg = if (item.isPlayableBuiltIn) {
-                            if (accentPrimary.luminance() > 0.44f) Color(0xFF0A0B0A) else CinarPureWhite
-                        } else CinarPureWhite
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = badgeBg,
-                            border = BorderStroke(
-                                0.75.dp,
-                                if (item.isPlayableBuiltIn) Color.Transparent else CinarOliveSoft.copy(alpha = pulseAlpha * 0.65f)
-                            )
+                    val badgeReducedMotion = LocalCinarReducedMotion.current
+                    val isHighlightBadge = item.isPlayableBuiltIn || item.rating >= 8.4 || item.year >= 2025
+                    val pulseAlpha = if (badgeReducedMotion || !isHighlightBadge || item.isPlayableBuiltIn) {
+                        0.90f
+                    } else {
+                        val pulseTransition = rememberInfiniteTransition(label = "badge_pulse")
+                        val a by pulseTransition.animateFloat(
+                            initialValue = 0.65f,
+                            targetValue = 0.96f,
+                            animationSpec = infiniteRepeatable(
+                                animation = tween(2200, easing = FastOutSlowInEasing),
+                                repeatMode = RepeatMode.Reverse
+                            ),
+                            label = "badge_alpha"
+                        )
+                        a
+                    }
+                    val badgeBg = when {
+                        item.isPlayableBuiltIn -> accentPrimary.copy(alpha = 0.94f)
+                        isHighlightBadge -> Color(0xE80A0D0A)
+                        else -> Color(0xD8070807)
+                    }
+                    val badgeFg = if (item.isPlayableBuiltIn) {
+                        if (accentPrimary.luminance() > 0.44f) Color(0xFF0A0B0A) else CinarPureWhite
+                    } else CinarPureWhite
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = badgeBg,
+                        border = BorderStroke(
+                            0.75.dp,
+                            when {
+                                item.isPlayableBuiltIn -> Color.Transparent
+                                isHighlightBadge -> CinarOliveSoft.copy(alpha = pulseAlpha * 0.70f)
+                                else -> CinarWarmStone.copy(alpha = 0.30f)
+                            }
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 6.5.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                if (!item.isPlayableBuiltIn) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(4.dp)
-                                            .clip(CircleShape)
-                                            .background(CinarOliveSoft.copy(alpha = pulseAlpha))
-                                    )
-                                }
-                                Text(
-                                    text = badgeLabel,
-                                    color = badgeFg,
-                                    fontSize = 8.5.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    maxLines = 1
+                            if (isHighlightBadge && !item.isPlayableBuiltIn) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(4.dp)
+                                        .clip(CircleShape)
+                                        .background(CinarOliveSoft.copy(alpha = pulseAlpha))
                                 )
                             }
+                            Text(
+                                text = badgeLabel,
+                                color = badgeFg,
+                                fontSize = 8.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1
+                            )
                         }
-                    } else {
-                        Spacer(Modifier.width(1.dp))
                     }
                     if (showTopRating) {
                         Surface(
                             shape = RoundedCornerShape(50),
-                            color = Color(0xE0080908),
-                            border = BorderStroke(0.7.dp, CinarPureWhite.copy(alpha = 0.22f))
+                            color = Color(0xEC070807),
+                            border = BorderStroke(0.75.dp, CinarChampagneGold.copy(alpha = 0.38f))
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                modifier = Modifier.padding(horizontal = 6.5.dp, vertical = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                horizontalArrangement = Arrangement.spacedBy(2.5.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Star,
                                     contentDescription = null,
                                     tint = CinarChampagneGold,
-                                    modifier = Modifier.size(9.dp)
+                                    modifier = Modifier.size(9.5.dp)
                                 )
                                 Text(
                                     text = String.format("%.1f", item.rating),
@@ -1353,6 +1421,25 @@ fun CinarPosterCard(
                             }
                         }
                     }
+                }
+            }
+            // Subtle bottom year + type pill directly above clean footer when footer title is hidden
+            if (!style.showTitleUnderPoster) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color(0xDE070807),
+                    border = BorderStroke(0.7.dp, CinarWarmStone.copy(alpha = 0.24f)),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(6.dp)
+                ) {
+                    Text(
+                        text = "${item.year}",
+                        color = CinarWarmStone,
+                        fontSize = 8.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
                 }
             }
             // Optional single unobtrusive match badge at BottomStart (no colliding pills!)
@@ -1387,7 +1474,7 @@ fun CinarPosterCard(
                 }
             }
         }
-        // Clean editorial footer OUTSIDE the artwork so ratings never cover or crowd posters
+        // Clean editorial footer OUTSIDE the artwork: Title + structured Year / Type pills
         val showFooterMultiRatings = style.showRatingsOnPoster && style.showMultiRatings && item.rating > 0.0 && !style.landscapeMode &&
             (style.ratingPlacement == "bottom" || style.ratingPlacement == "both")
         if (style.showTitleUnderPoster || showFooterMultiRatings) {
@@ -1395,8 +1482,8 @@ fun CinarPosterCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = if (isGlass || isMovieBox) 8.dp else 3.dp)
-                    .padding(top = 7.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                    .padding(top = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 if (style.showTitleUnderPoster) {
                     Text(
@@ -1407,13 +1494,36 @@ fun CinarPosterCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Text(
-                        text = "${item.year} • ${item.type.label(isArabic)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (isPolaroid) Color(0xFF5D534B) else if (isGlass || isMovieBox) CinarWarmStone else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = if (isPolaroid) Color(0x18161311) else Color(0xFF131712),
+                            border = BorderStroke(
+                                0.6.dp,
+                                if (isPolaroid) Color(0x33161311) else CinarOliveSoft.copy(alpha = 0.34f)
+                            )
+                        ) {
+                            Text(
+                                text = item.type.label(isArabic),
+                                fontSize = 8.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isPolaroid) Color(0xFF282E24) else CinarOliveSoft,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 5.5.dp, vertical = 1.5.dp)
+                            )
+                        }
+                        Text(
+                            text = "${item.year}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isPolaroid) Color(0xFF5D534B) else CinarWarmStone,
+                            maxLines = 1
+                        )
+                    }
                 }
                 if (showFooterMultiRatings) {
                     val lbScore = String.format("%.1f", (item.rating / 2.0).coerceIn(1.0, 5.0))
@@ -1481,31 +1591,19 @@ fun CinarTop10PosterCard(
         // Multi-layered soft Faded Olive + Warm Stone aura behind rank numeral
         Box(
             modifier = Modifier
-                .size(134.dp)
+                .size(124.dp)
                 .align(Alignment.BottomStart)
-                .padding(bottom = 26.dp)
+                .padding(bottom = 30.dp)
                 .drawBehind {
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                oliveGlow.copy(alpha = 0.52f),
-                                stoneGlow.copy(alpha = 0.24f),
-                                oliveGlow.copy(alpha = 0.08f),
+                                oliveGlow.copy(alpha = 0.30f),
+                                stoneGlow.copy(alpha = 0.14f),
                                 Color.Transparent
                             ),
                             center = Offset(center.x - size.width * 0.04f, center.y + size.height * 0.02f),
-                            radius = size.maxDimension * 0.68f
-                        )
-                    )
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                CinarPureWhite.copy(alpha = 0.16f),
-                                stoneGlow.copy(alpha = 0.20f),
-                                Color.Transparent
-                            ),
-                            center = Offset(center.x + size.width * 0.08f, center.y - size.height * 0.08f),
-                            radius = size.maxDimension * 0.44f
+                            radius = size.maxDimension * 0.58f
                         )
                     )
                 }

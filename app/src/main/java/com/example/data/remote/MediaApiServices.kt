@@ -69,15 +69,17 @@ data class ParsedBulkAddonInput(
 )
 
 class MediaApiServices {
-    val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectionPool(ConnectionPool(10, 5, TimeUnit.MINUTES))
-        .connectTimeout(9, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .writeTimeout(10, TimeUnit.SECONDS)
-        .retryOnConnectionFailure(true)
-        .followRedirects(true)
-        .followSslRedirects(true)
-        .build()
+    val httpClient: OkHttpClient by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        OkHttpClient.Builder()
+            .connectionPool(ConnectionPool(10, 5, TimeUnit.MINUTES))
+            .connectTimeout(9, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
 
     @Volatile
     private var customTmdbKeyOverride: String = ""
@@ -507,6 +509,47 @@ class MediaApiServices {
         JSONObject(raw).optString("imdb_id").takeIf { it.startsWith("tt") }
     }.getOrNull()
 
+    private val tmdbLogoCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    suspend fun fetchTmdbTitleLogo(tmdbId: Int, isMovie: Boolean, preferArabic: Boolean = true): String? {
+        if (!hasTmdbKey() || tmdbId <= 0) return null
+        val kind = if (isMovie) "movie" else "tv"
+        val cacheKey = "${kind}_${tmdbId}_${if (preferArabic) "ar" else "en"}"
+        val cached = tmdbLogoCache[cacheKey]
+        if (cached != null) return cached.ifEmpty { null }
+
+        return runCatching {
+            val raw = getJsonString(
+                "https://api.themoviedb.org/3/$kind/$tmdbId/images?api_key=$tmdbApiKey&include_image_language=ar,en,null"
+            )
+            val logos = JSONObject(raw).optJSONArray("logos") ?: return@runCatching null
+            data class Candidate(val path: String, val lang: String?, val votes: Double, val width: Int)
+            val candidates = buildList {
+                for (i in 0 until logos.length()) {
+                    val obj = logos.optJSONObject(i) ?: continue
+                    val path = obj.optString("file_path").takeIf { it.isNotBlank() && it != "null" } ?: continue
+                    if (path.endsWith(".svg", ignoreCase = true)) continue
+                    val lang = obj.optString("iso_639_1").takeIf { it.isNotBlank() && it != "null" }
+                    add(Candidate(path, lang, obj.optDouble("vote_average", 0.0), obj.optInt("width", 0)))
+                }
+            }
+            val best = if (preferArabic) {
+                candidates.filter { it.lang == "ar" }.maxByOrNull { it.votes * 100 + it.width / 100.0 }
+                    ?: candidates.filter { it.lang == "en" }.maxByOrNull { it.votes * 100 + it.width / 100.0 }
+                    ?: candidates.filter { it.lang == null }.maxByOrNull { it.votes * 100 + it.width / 100.0 }
+                    ?: candidates.maxByOrNull { it.votes * 100 + it.width / 100.0 }
+            } else {
+                candidates.filter { it.lang == "en" }.maxByOrNull { it.votes * 100 + it.width / 100.0 }
+                    ?: candidates.filter { it.lang == null }.maxByOrNull { it.votes * 100 + it.width / 100.0 }
+                    ?: candidates.filter { it.lang == "ar" }.maxByOrNull { it.votes * 100 + it.width / 100.0 }
+                    ?: candidates.maxByOrNull { it.votes * 100 + it.width / 100.0 }
+            }
+            val resolved = best?.let { "https://image.tmdb.org/t/p/w500${it.path}" }
+            tmdbLogoCache[cacheKey] = resolved.orEmpty()
+            resolved
+        }.getOrNull()
+    }
+
     suspend fun fetchTmdbTrailerUrl(tmdbId: Int, isMovie: Boolean): String? = runCatching {
         if (!hasTmdbKey()) return@runCatching null
         val kind = if (isMovie) "movie" else "tv"
@@ -614,7 +657,7 @@ class MediaApiServices {
                     summary = summary,
                     durationMinutes = runtime,
                     airDate = airDate,
-                    thumbnailUrl = still?.let { "https://image.tmdb.org/t/p/w500$it" },
+                    thumbnailUrl = still?.let { "https://image.tmdb.org/t/p/w342$it" },
                     rating = rating
                 )
             )
@@ -674,9 +717,9 @@ class MediaApiServices {
                     originalTitle = origTitle,
                     synopsis = synopsis,
                     type = type,
-                    posterUrl = posterPath?.let { "https://image.tmdb.org/t/p/w500$it" },
-                    backdropUrl = backdropPath?.let { "https://image.tmdb.org/t/p/w1280$it" }
-                        ?: posterPath?.let { "https://image.tmdb.org/t/p/w780$it" },
+                    posterUrl = posterPath?.let { "https://image.tmdb.org/t/p/w342$it" },
+                    backdropUrl = backdropPath?.let { "https://image.tmdb.org/t/p/w780$it" }
+                        ?: posterPath?.let { "https://image.tmdb.org/t/p/w500$it" },
                     rating = rating,
                     year = year,
                     runtimeMinutes = if (isMovie) 118 else 46,
@@ -854,6 +897,156 @@ class MediaApiServices {
         val raw = getJsonString("https://api.jikan.moe/v4/anime?producers=$producerId&order_by=favorites&sort=desc&limit=18")
         parseJikanList(raw)
     }.getOrDefault(emptyList())
+
+    /**
+     * Ultra-fast AniList GraphQL query for specific anime studios (e.g. "Studio Ghibli", "MAPPA").
+     * Avoids Jikan's 3-req/sec 429 rate-limit and delivers HD posters, banners, and trailers.
+     */
+    suspend fun fetchAniListByStudio(studioSearch: String, limit: Int = 18): List<MediaItem> = runCatching {
+        val gql = """
+            query (${'$'}search: String, ${'$'}perPage: Int) {
+              Studio(search: ${'$'}search) {
+                name
+                media(sort: POPULARITY_DESC, isMain: true, perPage: ${'$'}perPage) {
+                  nodes {
+                    id
+                    idMal
+                    title { english romaji native }
+                    description(asHtml: false)
+                    averageScore
+                    seasonYear
+                    episodes
+                    duration
+                    format
+                    genres
+                    status
+                    coverImage { extraLarge large }
+                    bannerImage
+                    trailer { id site }
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+        val payload = JSONObject()
+            .put("query", gql)
+            .put("variables", JSONObject().put("search", studioSearch).put("perPage", limit))
+        val raw = postJsonString("https://graphql.anilist.co", payload.toString())
+        val studioObj = JSONObject(raw).optJSONObject("data")?.optJSONObject("Studio") ?: return@runCatching emptyList()
+        val studioName = studioObj.optString("name", studioSearch)
+        val nodes = studioObj.optJSONObject("media")?.optJSONArray("nodes") ?: return@runCatching emptyList()
+        parseAniListMediaNodes(nodes, defaultStudio = studioName)
+    }.getOrDefault(emptyList())
+
+    /**
+     * Ultra-fast AniList GraphQL feed for Crunchyroll / Global Simulcast hits.
+     */
+    suspend fun fetchAniListPopularSimulcast(limit: Int = 18): List<MediaItem> = runCatching {
+        val gql = """
+            query (${'$'}perPage: Int) {
+              Page(page: 1, perPage: ${'$'}perPage) {
+                media(type: ANIME, sort: [TRENDING_DESC, POPULARITY_DESC], format_in: [TV, MOVIE]) {
+                  id
+                  idMal
+                  title { english romaji native }
+                  description(asHtml: false)
+                  averageScore
+                  seasonYear
+                  episodes
+                  duration
+                  format
+                  genres
+                  status
+                  coverImage { extraLarge large }
+                  bannerImage
+                  trailer { id site }
+                  studios(isMain: true) { nodes { name } }
+                }
+              }
+            }
+        """.trimIndent()
+        val payload = JSONObject()
+            .put("query", gql)
+            .put("variables", JSONObject().put("perPage", limit))
+        val raw = postJsonString("https://graphql.anilist.co", payload.toString())
+        val nodes = JSONObject(raw).optJSONObject("data")?.optJSONObject("Page")?.optJSONArray("media") ?: return@runCatching emptyList()
+        parseAniListMediaNodes(nodes, defaultStudio = "Crunchyroll")
+    }.getOrDefault(emptyList())
+
+    private fun parseAniListMediaNodes(nodes: JSONArray, defaultStudio: String): List<MediaItem> {
+        val list = mutableListOf<MediaItem>()
+        for (i in 0 until nodes.length()) {
+            val obj = nodes.optJSONObject(i) ?: continue
+            val anilistId = obj.optInt("id", -1)
+            val malId = obj.optInt("idMal", -1).takeIf { it > 0 }
+            if (anilistId <= 0) continue
+            val titleObj = obj.optJSONObject("title")
+            val titleEn = titleObj?.optString("english")?.takeIf { it.isNotBlank() && it != "null" }
+            val titleRomaji = titleObj?.optString("romaji")?.takeIf { it.isNotBlank() && it != "null" }
+            val titleNative = titleObj?.optString("native")?.takeIf { it.isNotBlank() && it != "null" }
+            val title = titleEn ?: titleRomaji ?: continue
+
+            val coverObj = obj.optJSONObject("coverImage")
+            val poster = coverObj?.optString("extraLarge")?.takeIf { it.isNotBlank() && it != "null" }
+                ?: coverObj?.optString("large")?.takeIf { it.isNotBlank() && it != "null" }
+                ?: continue
+            val banner = obj.optString("bannerImage").takeIf { it.isNotBlank() && it != "null" }
+
+            val avgScore = obj.optInt("averageScore", 0)
+            val rating = if (avgScore > 0) (avgScore / 10.0).coerceIn(1.0, 9.9) else 8.0
+            val format = obj.optString("format", "TV")
+            val isMovie = format.equals("MOVIE", ignoreCase = true)
+            val year = obj.optInt("seasonYear", 0).takeIf { it > 1950 } ?: 2023
+            val duration = obj.optInt("duration", if (isMovie) 110 else 24).coerceAtLeast(12)
+            val episodes = obj.optInt("episodes", if (isMovie) 1 else 12).coerceAtLeast(1)
+
+            val genres = mutableListOf<String>()
+            obj.optJSONArray("genres")?.let { gArr ->
+                for (j in 0 until gArr.length()) {
+                    gArr.optString(j).takeIf { it.isNotBlank() }?.let { genres.add(it) }
+                }
+            }
+            if (genres.none { it.contains("anime", true) }) genres.add(0, "Anime")
+
+            val studioName = obj.optJSONObject("studios")?.optJSONArray("nodes")?.optJSONObject(0)?.optString("name")
+                ?.takeIf { it.isNotBlank() } ?: defaultStudio
+            val trailerObj = obj.optJSONObject("trailer")
+            val trailerUrl = if (trailerObj != null && trailerObj.optString("site").equals("youtube", ignoreCase = true)) {
+                trailerObj.optString("id").takeIf { it.isNotBlank() && it != "null" }?.let { "https://www.youtube.com/watch?v=$it" }
+            } else null
+
+            val cleanDesc = stripHtml(obj.optString("description", "").replace("\\n", "\n"))
+                .ifBlank { if (isMovie) "فيلم أنمي فاخر من إنتاج $studioName." else "مسلسل أنمي مميز من $studioName." }
+
+            list.add(
+                MediaItem(
+                    id = if (malId != null) "jikan_$malId" else "anilist_$anilistId",
+                    title = title,
+                    originalTitle = titleNative ?: titleRomaji ?: title,
+                    synopsis = cleanDesc,
+                    type = MediaType.ANIME,
+                    posterUrl = poster,
+                    backdropUrl = banner ?: poster,
+                    rating = rating,
+                    year = year,
+                    runtimeMinutes = duration,
+                    seasonsCount = if (isMovie) 0 else 1,
+                    ageRating = "PG-13",
+                    genres = genres,
+                    country = "Japan",
+                    language = "Japanese",
+                    director = studioName,
+                    malId = malId,
+                    status = obj.optString("status", if (isMovie) "فيلم أنمي" else "Released"),
+                    atmosphereTag = if (isMovie) "فيلم أنمي" else "$episodes حلقة",
+                    endingStyle = "ذروة درامية",
+                    pacing = "حيوي",
+                    trailerUrl = trailerUrl
+                )
+            )
+        }
+        return list
+    }
 
     suspend fun fetchAnimeEpisodes(malId: Int): List<Episode> = runCatching {
         val videoThumbs = runCatching {
@@ -1338,24 +1531,18 @@ class MediaApiServices {
                 }
             }
 
-            val isDebrid = combinedText.contains("RD+", true) ||
-                combinedText.contains("TB+", true) ||
-                combinedText.contains("AD+", true) ||
-                combinedText.contains("PM+", true) ||
-                combinedText.contains("DL+", true) ||
-                combinedText.contains("ED+", true) ||
-                combinedText.contains("⚡")
-
             val quality = when {
                 combinedText.contains("4k", true) || combinedText.contains("2160", true) -> "4K"
+                combinedText.contains("1440", true) -> "1440p"
                 combinedText.contains("1080", true) -> "1080p"
                 combinedText.contains("720", true) -> "720p"
                 combinedText.contains("480", true) -> "480p"
                 else -> "HD"
             }
 
+            val isTorrentStream = infoHash != null && directUrl == null
             val format = when {
-                infoHash != null && directUrl == null -> "P2P"
+                isTorrentStream -> "P2P"
                 externalUrl != null && directUrl == null -> "WEB"
                 ytId != null && directUrl == null -> "YT"
                 effectiveUrl.contains(".m3u8", ignoreCase = true) -> "HLS"
@@ -1363,6 +1550,20 @@ class MediaApiServices {
                 effectiveUrl.contains(".mkv", ignoreCase = true) -> "MKV"
                 else -> "MP4"
             }
+
+            val meta = com.example.core.CinarStreamFormatter.parseAndFormat(
+                rawName = rawName,
+                rawDesc = rawDesc,
+                filename = filename,
+                addonName = addonName,
+                quality = quality,
+                format = format,
+                isDirect = directUrl != null,
+                isTorrent = isTorrentStream,
+                ytId = ytId,
+                externalUrl = externalUrl
+            )
+            val isDebrid = meta.isDebridCached
 
             val displayTitle = (rawName.replace("\n", " • ") + if (rawDesc.isNotBlank()) " — ${rawDesc.lines().firstOrNull().orEmpty()}" else "")
                 .take(72)
@@ -1372,18 +1573,25 @@ class MediaApiServices {
                 if (rawDesc.lines().size > 1) append(rawDesc.lines().drop(1).joinToString(" • ").take(110))
                 if (isDebrid) {
                     if (isNotEmpty()) append(" • ")
-                    append("مخزّن فوري (Debrid)")
+                    append("${meta.debridProvider.ifBlank { "Debrid" }} • مخزّن فوري")
                 }
-                if (infoHash != null && directUrl == null) {
+                if (isTorrentStream) {
                     if (isNotEmpty()) append(" • ")
-                    append("يتطلب عميل تورنت أو خدمة Debrid")
+                    append(if (meta.seeders > 0) "تورنت (${meta.seeders} متصل)" else "تورنت P2P")
                 }
             }
 
+            val seederBonus = when {
+                meta.seeders >= 100 -> 26
+                meta.seeders >= 40 -> 18
+                meta.seeders >= 10 -> 10
+                meta.seeders > 0 -> 4
+                else -> 0
+            }
             val baseScore = when {
                 directUrl != null && isDebrid -> 99
                 directUrl != null -> 94
-                infoHash != null -> 62
+                isTorrentStream -> 64 + seederBonus
                 else -> 58
             }
 
@@ -1395,12 +1603,12 @@ class MediaApiServices {
                     url = effectiveUrl,
                     quality = quality,
                     format = format,
-                    language = if (combinedText.contains("ar", true) || combinedText.contains("عرب")) "AR" else "Multi",
-                    stabilityScore = (baseScore - latency / 100).coerceIn(40, 99),
+                    language = if (meta.hasArabicTrack) "AR" else "Multi",
+                    stabilityScore = (baseScore - latency / 120).coerceIn(40, 99),
                     latencyMs = latency,
                     isDirect = directUrl != null,
                     notes = notes,
-                    isTorrent = infoHash != null && directUrl == null,
+                    isTorrent = isTorrentStream,
                     infoHash = infoHash,
                     fileIdx = fileIdx,
                     externalUrl = externalUrl,
@@ -1408,7 +1616,17 @@ class MediaApiServices {
                     bingeGroup = bingeGroup,
                     filename = filename,
                     proxyHeaders = proxyHeaders,
-                    isDebridCached = isDebrid
+                    isDebridCached = isDebrid,
+                    arabicTitle = meta.arabicTitle,
+                    arabicSubtitle = meta.arabicSubtitle,
+                    seeders = meta.seeders,
+                    sizeLabel = meta.sizeLabel,
+                    sizeBytes = meta.sizeBytes,
+                    debridProvider = meta.debridProvider,
+                    codecTag = meta.codecTag,
+                    hdrTag = meta.hdrTag,
+                    audioTag = meta.audioTag,
+                    hasArabicTrack = meta.hasArabicTrack
                 )
             )
         }

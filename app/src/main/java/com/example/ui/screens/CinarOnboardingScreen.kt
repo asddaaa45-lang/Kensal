@@ -4,13 +4,16 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -54,6 +57,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChildCare
 import androidx.compose.material.icons.rounded.Explore
@@ -75,6 +79,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -87,6 +92,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
@@ -94,7 +100,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -118,12 +128,14 @@ import com.example.ui.components.CinarCrestLogo
 import com.example.ui.components.CinarGlowEmoji
 import com.example.ui.components.CinarGlowIcon
 import com.example.ui.components.CinarGradientButton
+import com.example.ui.components.CinarGuideSimulatorStage
 import com.example.ui.components.CinarLuxuryGlassCard
 import com.example.ui.components.CinarMetaPill
 import com.example.ui.components.CinarObsidianGlowText
 import com.example.ui.components.CinarProfileAvatar
 import com.example.ui.components.CinarRealAvatarPicker
 import com.example.ui.components.CinarStaggeredReveal
+import com.example.ui.components.GuidePosterSample
 import com.example.ui.components.cinarAnimatedLuxuryBorder
 import com.example.ui.components.cinarIsolateHorizontalScroll
 import com.example.ui.components.cinarOliveStoneGlowText
@@ -131,6 +143,7 @@ import com.example.ui.components.cinarPressScale
 import com.example.ui.components.cinarQuietTexture
 import com.example.ui.components.cinarRoyalGlowText
 import com.example.ui.components.cinarShimmerSweep
+import com.example.ui.components.cinarViewfinderCorners
 import com.example.ui.theme.CinarChampagneGold
 import com.example.ui.theme.CinarDanger
 import com.example.ui.theme.CinarOliveMuted
@@ -142,12 +155,12 @@ import com.example.ui.theme.LocalCinarAccentSecondary
 import com.example.ui.theme.LocalCinarReducedMotion
 
 private data class OnboardingPosterEntry(
+    val id: String,
     val titleAr: String,
     val titleEn: String,
     val tag: String,
     val rating: String,
-    val drawableRes: Int,
-    val remoteUrl: String? = null
+    val remoteUrl: String
 )
 
 private data class InteractiveMenuLesson(
@@ -220,27 +233,17 @@ fun CinarOnboardingScreen(
     }
 
     val posterEntries = remember(featuredPosters) {
-        val localShowcase = listOf(
-            OnboardingPosterEntry("أفق الصمت", "Silent Horizon", "4K • خيال علمي", "9.1", R.drawable.img_hero_cosmos_1798629629456),
-            OnboardingPosterEntry("ظلال نوار", "Obsidian Noir", "غموض • إثارة", "8.8", R.drawable.img_hero_noir_1798629629473),
-            OnboardingPosterEntry("سيوف النجم", "Astral Blades", "أنمي • فانتازيا", "9.0", R.drawable.img_hero_anime_1798629629679),
-            OnboardingPosterEntry("قاعة السينما", "Grand Hall", "كلاسيك • دراما", "8.7", R.drawable.img_cinema_empty_1798629629943),
-            OnboardingPosterEntry("حارس النخبة", "Royal Vanguard", "ملحمي • أكشن", "8.6", R.drawable.avatar_nuvio_royal_1798633156923),
-            OnboardingPosterEntry("شفق القرمزي", "Crimson Dusk", "تشويق • جريمة", "8.5", R.drawable.avatar_nuvio_crimson_1798633157825),
-            OnboardingPosterEntry("وميض الصحراء", "Dune Mirage", "وثائقي • فني", "8.9", R.drawable.avatar_nuvio_gold_1798633157478)
-        )
-        val live = featuredPosters.mapNotNull { item ->
-            val url = item.posterUrl ?: item.backdropUrl ?: return@mapNotNull null
+        featuredPosters.mapNotNull { item ->
+            val url = (item.posterUrl ?: item.backdropUrl)?.takeIf { it.startsWith("http") } ?: return@mapNotNull null
             OnboardingPosterEntry(
+                id = item.id,
                 titleAr = item.title,
                 titleEn = item.originalTitle.ifBlank { item.title },
                 tag = item.genres.firstOrNull() ?: item.type.labelEn,
-                rating = if (item.rating > 0.0) String.format("%.1f", item.rating) else "4K",
-                drawableRes = item.localBackdropRes ?: R.drawable.img_hero_cosmos_1798629629456,
+                rating = if (item.rating > 0.0) String.format("%.1f", item.rating) else "HD",
                 remoteUrl = url
             )
-        }
-        if (live.size >= 4) (live.take(6) + localShowcase.take(4)) else localShowcase
+        }.distinctBy { it.id }
     }
 
     val genreOptions = remember {
@@ -334,6 +337,7 @@ fun CinarOnboardingScreen(
                 if (isArabic) listOf("١. البداية", "٢. ملفك الشخصي", "٣. دليل القوائم")
                 else listOf("1. Welcome", "2. Your Profile", "3. Lists Guide")
             }
+            val stepHaptic = LocalHapticFeedback.current
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -341,31 +345,55 @@ fun CinarOnboardingScreen(
                 stepLabels.forEachIndexed { idx, label ->
                     val active = stage == idx
                     val completed = idx < stage
+                    val stepInteraction = remember { MutableInteractionSource() }
                     Surface(
                         onClick = {
                             if (idx <= stage || (idx == 2 && displayName.isNotBlank())) {
+                                stepHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 stage = idx
                             }
                         },
+                        interactionSource = stepInteraction,
                         shape = RoundedCornerShape(50),
                         color = when {
-                            active -> Color(0xFF1F261D)
-                            completed -> CinarOliveMuted.copy(alpha = 0.24f)
-                            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                            active -> Color(0xFF212B1E)
+                            completed -> CinarOliveMuted.copy(alpha = 0.28f)
+                            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.58f)
                         },
                         border = BorderStroke(
                             1.dp,
-                            if (active) CinarOliveSoft else MaterialTheme.colorScheme.outlineVariant
+                            when {
+                                active -> CinarOliveSoft
+                                completed -> CinarOliveSoft.copy(alpha = 0.45f)
+                                else -> MaterialTheme.colorScheme.outlineVariant
+                            }
                         ),
-                        modifier = Modifier.weight(1f).height(48.dp)
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .cinarPressScale(stepInteraction, 0.95f)
                     ) {
-                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier.padding(horizontal = 6.dp)
+                        ) {
+                            if (completed) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = null,
+                                    tint = CinarOliveSoft,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                            }
                             Text(
                                 text = label,
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = if (active) FontWeight.Black else FontWeight.SemiBold,
-                                color = if (active) CinarPureWhite else MaterialTheme.colorScheme.onBackground,
-                                maxLines = 1
+                                color = if (active || completed) CinarPureWhite else MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -376,23 +404,37 @@ fun CinarOnboardingScreen(
 
             val stageProgress by animateFloatAsState(
                 targetValue = (stage + 1) / 3f,
-                animationSpec = tween(340, easing = FastOutSlowInEasing),
+                animationSpec = spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMediumLow),
                 label = "onboarding_progress"
             )
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(MaterialTheme.colorScheme.onBackground.copy(alpha = 0.12f))
+                    .height(8.dp),
+                contentAlignment = Alignment.CenterStart
             ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(MaterialTheme.colorScheme.onBackground.copy(alpha = 0.12f))
+                )
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(stageProgress)
                         .height(4.dp)
                         .clip(RoundedCornerShape(50))
-                        .background(Brush.horizontalGradient(listOf(Color(0xFF6E7866), Color(0xFF9E9A8F), CinarPureWhite)))
-                )
+                        .background(Brush.horizontalGradient(listOf(CinarOliveMuted, CinarOliveSoft, CinarPureWhite))),
+                    contentAlignment = Alignment.CenterEnd
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(CinarPureWhite)
+                    )
+                }
             }
 
             Spacer(Modifier.height(14.dp))
@@ -431,7 +473,13 @@ fun CinarOnboardingScreen(
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(312.dp)
+                                            .height(318.dp)
+                                            .cinarViewfinderCorners(
+                                                color = CinarWarmStone.copy(alpha = 0.48f),
+                                                cornerLength = 16.dp,
+                                                inset = 12.dp,
+                                                strokeWidth = 1.4.dp
+                                            )
                                     ) {
                                         AnimatedOnboardingPosterWall(
                                             posters = posterEntries,
@@ -464,11 +512,11 @@ fun CinarOnboardingScreen(
                                             Box(
                                                 contentAlignment = Alignment.Center,
                                                 modifier = Modifier
-                                                    .size(104.dp)
+                                                    .size(106.dp)
                                                     .background(
                                                         Brush.radialGradient(
                                                             listOf(
-                                                                CinarOliveSoft.copy(alpha = 0.34f),
+                                                                CinarOliveSoft.copy(alpha = 0.36f),
                                                                 CinarWarmStone.copy(alpha = 0.16f),
                                                                 Color.Transparent
                                                             )
@@ -476,12 +524,35 @@ fun CinarOnboardingScreen(
                                                         CircleShape
                                                     )
                                             ) {
-                                                CinarCrestLogo(sizeDp = 76.dp, showGlowRing = true, ringWidth = 2.dp)
+                                                CinarCrestLogo(
+                                                    sizeDp = 78.dp,
+                                                    showGlowRing = true,
+                                                    ringWidth = 2.dp,
+                                                    modifier = Modifier.cinarShimmerSweep(alpha = 0.16f, durationMillis = 3600)
+                                                )
                                             }
+                                            Spacer(Modifier.height(8.dp))
+                                            // Anamorphic olive-ivory signature hairline divider
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(96.dp)
+                                                    .height(1.2.dp)
+                                                    .background(
+                                                        Brush.horizontalGradient(
+                                                            listOf(
+                                                                Color.Transparent,
+                                                                CinarOliveSoft.copy(alpha = 0.85f),
+                                                                CinarPureWhite.copy(alpha = 0.75f),
+                                                                CinarWarmStone.copy(alpha = 0.6f),
+                                                                Color.Transparent
+                                                            )
+                                                        )
+                                                    )
+                                            )
                                             Spacer(Modifier.height(10.dp))
                                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                CinarMetaPill(if (isArabic) "أوبسيديان فاخر" else "Quiet Obsidian", accent = CinarOliveSoft)
-                                                CinarMetaPill(if (isArabic) "زيتي حجري" else "Olive & Stone", accent = CinarWarmStone)
+                                                CinarMetaPill(if (isArabic) "أوبسيديان فاخر" else "Quiet Obsidian", accent = CinarOliveSoft, onArtwork = true)
+                                                CinarMetaPill(if (isArabic) "زيتي حجري" else "Olive & Stone", accent = CinarWarmStone, onArtwork = true)
                                             }
                                             Spacer(Modifier.height(10.dp))
                                             CinarObsidianGlowText(
@@ -548,27 +619,61 @@ fun CinarOnboardingScreen(
                             modifier = Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            // Live Obsidian Cinema Pass Preview Card
+                            // Live Matte Obsidian Cinema Member Pass Card
                             CinarLuxuryGlassCard(
-                                shape = RoundedCornerShape(24.dp),
+                                shape = RoundedCornerShape(26.dp),
                                 accentPrimary = CinarOliveSoft,
                                 accentSecondary = CinarWarmStone,
-                                containerColor = Color(0xFF0E120D),
+                                containerColor = Color(0xFF070807),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .cinarAnimatedLuxuryBorder(cornerRadius = 24.dp, borderWidth = 1.5.dp)
+                                    .cinarAnimatedLuxuryBorder(cornerRadius = 26.dp, borderWidth = 1.2.dp)
                             ) {
-                                Column(
+                                Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .background(
-                                            Brush.horizontalGradient(
-                                                listOf(CinarOliveMuted.copy(alpha = 0.22f), Color.Transparent)
-                                            )
-                                        )
-                                        .padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        .background(Color(0xFF070807))
                                 ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(
+                                                Brush.linearGradient(
+                                                    listOf(CinarOliveMuted.copy(alpha = 0.22f), Color(0xFF070807), Color.Transparent)
+                                                )
+                                            )
+                                            .padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(11.dp)
+                                    ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                            CinarCrestLogo(sizeDp = 22.dp, showGlowRing = false, ringWidth = 0.8.dp)
+                                            Text(
+                                                text = if (isArabic) "عضوية سينار • CINAR PASS" else "CINAR MEMBER PASS",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                letterSpacing = if (isArabic) 0.2.sp else 1.4.sp,
+                                                color = CinarChampagneGold
+                                            )
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(50),
+                                            color = Color(0xFF111511),
+                                            border = BorderStroke(0.7.dp, CinarOliveSoft.copy(alpha = 0.40f))
+                                        ) {
+                                            Text(
+                                                text = if (isArabic) "مباشر" else "LIVE",
+                                                fontSize = 8.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = CinarOliveSoft,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.CenterVertically,
@@ -625,20 +730,112 @@ fun CinarOnboardingScreen(
                                         }
                                         CinarGlowEmoji(emoji = if (isKidsMode) "🧸" else "🎬", sizeSp = 22)
                                     }
+                                    val readinessScore = (
+                                        (if (displayName.isNotBlank()) 35 else 0) +
+                                            (if (pickedPhotoUri != null || selectedRemoteUrl != null || selectedAvatarRes != "avatar_nuvio_royal") 25 else 10) +
+                                            (if (selectedGenres.isNotEmpty()) 25 else 0) +
+                                            (if (username.isNotBlank() || bio.isNotBlank() || pinCode.length == 4) 15 else 0)
+                                        ).coerceIn(10, 100)
+                                    val animatedReadiness by animateFloatAsState(
+                                        targetValue = readinessScore / 100f,
+                                        animationSpec = tween(420, easing = FastOutSlowInEasing),
+                                        label = "profile_readiness"
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = if (isArabic) "بطاقة عضو سينار • CINAR PASS" else "CINAR MEMBER PASS",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            letterSpacing = if (isArabic) 0.2.sp else 1.4.sp,
+                                            color = CinarChampagneGold,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        CinarMetaPill(
+                                            text = if (isArabic) "جاهزية $readinessScore%" else "$readinessScore% Ready",
+                                            accent = if (readinessScore >= 85) CinarOliveSoft else CinarWarmStone,
+                                            onArtwork = true
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(4.dp)
+                                            .clip(RoundedCornerShape(50))
+                                            .background(Color.White.copy(alpha = 0.10f))
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(animatedReadiness)
+                                                .height(4.dp)
+                                                .clip(RoundedCornerShape(50))
+                                                .background(
+                                                    Brush.horizontalGradient(
+                                                        listOf(CinarOliveMuted, CinarOliveSoft, CinarPureWhite)
+                                                    )
+                                                )
+                                        )
+                                    }
                                     if (selectedGenres.isNotEmpty()) {
+                                        val tasteDna = remember(selectedGenres, isArabic) {
+                                            when {
+                                                "Anime" in selectedGenres && "Action" in selectedGenres ->
+                                                    if (isArabic) "هويتك: عاشق العوالم الملحمية" else "DNA: Epic Anime Explorer"
+                                                "Mystery" in selectedGenres && "Thriller" in selectedGenres ->
+                                                    if (isArabic) "هويتك: صياد الألغاز والنهايات الذكية" else "DNA: Mind-Bending Sleuth"
+                                                "Sci-Fi" in selectedGenres ->
+                                                    if (isArabic) "هويتك: مستكشف الفضاء والخيال" else "DNA: Cosmic Visionary"
+                                                "Drama" in selectedGenres && "Comedy" in selectedGenres ->
+                                                    if (isArabic) "هويتك: راعي السهرات الدافئة" else "DNA: Cozy Cinema Curator"
+                                                "Horror" in selectedGenres ->
+                                                    if (isArabic) "هويتك: باحث التشويق والغموض الليلي" else "DNA: Midnight Thriller Fan"
+                                                else ->
+                                                    if (isArabic) "هويتك: ذائقة سينمائية متفرّدة" else "DNA: Signature Cinephile"
+                                            }
+                                        }
+                                        AnimatedContent(
+                                            targetState = tasteDna,
+                                            transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(150)) },
+                                            label = "taste_dna_strip"
+                                        ) { dna ->
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(Color(0xFF171E14))
+                                                    .border(0.8.dp, CinarOliveSoft.copy(alpha = 0.36f), RoundedCornerShape(12.dp))
+                                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                            ) {
+                                                CinarGlowEmoji(emoji = "✨", sizeSp = 13, glowSizeDp = 20.dp, tint = CinarOliveSoft)
+                                                Text(
+                                                    text = dna,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = CinarPureWhite,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
                                         FlowRow(
                                             horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier.animateContentSize()
                                         ) {
                                             selectedGenres.take(4).forEach { key ->
                                                 val match = genreOptions.firstOrNull { it.first == key }
                                                 val label = match?.let { if (isArabic) it.third.first else it.third.second } ?: key
-                                                CinarMetaPill(label, accent = CinarOliveSoft)
+                                                CinarMetaPill(label, accent = CinarOliveSoft, onArtwork = true)
                                             }
                                             if (isKidsMode) {
-                                                CinarMetaPill(if (isArabic) "وضع الأطفال" else "Kids", accent = CinarPureWhite)
+                                                CinarMetaPill(if (isArabic) "وضع الأطفال" else "Kids", accent = CinarPureWhite, onArtwork = true)
                                             }
                                         }
+                                    }
                                     }
                                 }
                             }
@@ -749,6 +946,56 @@ fun CinarOnboardingScreen(
                                         colors = fieldColors,
                                         modifier = Modifier.fillMaxWidth()
                                     )
+                                    val profileHaptic = LocalHapticFeedback.current
+                                    val bioSamples = remember(isArabic) {
+                                        if (isArabic) listOf(
+                                            "سهرة هادئة مع روائع السينما" to "quiet_cinema",
+                                            "عاشق الغموض والنهايات الصادمة" to "noir_mind",
+                                            "أنمي أسطوري وجودة فاخرة" to "anime_vault",
+                                            "من الخيال العلمي إلى الكلاسيكيات" to "cosmic_reel"
+                                        ) else listOf(
+                                            "Quiet nights & timeless films" to "quiet_cinema",
+                                            "Mind-bending noir & twists" to "noir_mind",
+                                            "Curated anime & visual craft" to "anime_vault",
+                                            "From cosmic sci-fi to classics" to "cosmic_reel"
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End
+                                    ) {
+                                        Surface(
+                                            onClick = {
+                                                profileHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                val pick = bioSamples.random()
+                                                bio = pick.first
+                                                if (username.isBlank()) username = pick.second
+                                            },
+                                            shape = RoundedCornerShape(50),
+                                            color = Color(0xFF1A2216),
+                                            border = BorderStroke(0.9.dp, CinarOliveSoft.copy(alpha = 0.45f)),
+                                            modifier = Modifier.height(48.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 14.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Casino,
+                                                    contentDescription = null,
+                                                    tint = CinarOliveSoft,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Text(
+                                                    text = if (isArabic) "اقترح لي معرّف ونبذة" else "Suggest handle & bio",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = CinarPureWhite
+                                                )
+                                            }
+                                        }
+                                    }
                                     OutlinedTextField(
                                         value = pinCode,
                                         onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) pinCode = it },
@@ -790,25 +1037,26 @@ fun CinarOnboardingScreen(
                                             glowOlive = CinarOliveSoft
                                         )
                                     }
+                                    val presetHaptic = LocalHapticFeedback.current
                                     val archetypes = remember(isArabic) {
                                         listOf(
                                             Triple(
-                                                "⚡ ${if (isArabic) "عاشق الأنمي" else "Anime Fan"}",
+                                                "⚡" to (if (isArabic) "عاشق الأنمي" else "Anime Fan"),
                                                 setOf("Anime", "Action", "Fantasy"),
                                                 18 to (if (isArabic) "أعيش مع الأنمي والعوالم الملحمية" else "Anime & epic animated worlds")
                                             ),
                                             Triple(
-                                                "🕵️ ${if (isArabic) "محقق الغموض" else "Mystery Sleuth"}",
+                                                "🕵️" to (if (isArabic) "محقق الغموض" else "Mystery Sleuth"),
                                                 setOf("Mystery", "Thriller", "Drama"),
                                                 14 to (if (isArabic) "أعشق الألغاز والنهايات الصادمة" else "Mind-bending mysteries & twists")
                                             ),
                                             Triple(
-                                                "🚀 ${if (isArabic) "مستكشف الخيال" else "Sci-Fi Explorer"}",
+                                                "🚀" to (if (isArabic) "مستكشف الخيال" else "Sci-Fi Explorer"),
                                                 setOf("Sci-Fi", "Fantasy", "Mystery"),
                                                 12 to (if (isArabic) "الفضاء والخيال العلمي البصري" else "Cosmic sci-fi & visionary cinema")
                                             ),
                                             Triple(
-                                                "🌙 ${if (isArabic) "سهرة هادئة" else "Cozy Night"}",
+                                                "🌙" to (if (isArabic) "سهرة هادئة" else "Cozy Night"),
                                                 setOf("Drama", "Comedy", "Documentary"),
                                                 8 to (if (isArabic) "سينما دافئة وهادئة آخر الليل" else "Warm, reflective evening films")
                                             )
@@ -824,25 +1072,46 @@ fun CinarOnboardingScreen(
                                         contentPadding = PaddingValues(vertical = 2.dp),
                                         modifier = Modifier.cinarIsolateHorizontalScroll()
                                     ) {
-                                        items(archetypes) { (label, presetGenres, goalAndBio) ->
+                                        items(archetypes) { (emojiAndLabel, presetGenres, goalAndBio) ->
+                                            val (presetEmoji, presetLabel) = emojiAndLabel
                                             val isPresetMatch = selectedGenres == presetGenres
+                                            val presetInteraction = remember { MutableInteractionSource() }
+                                            val presetBg by animateColorAsState(
+                                                if (isPresetMatch) Color(0xFF232C1E) else MaterialTheme.colorScheme.surfaceContainer,
+                                                tween(200),
+                                                label = "preset_bg_$presetLabel"
+                                            )
                                             Surface(
                                                 onClick = {
+                                                    presetHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                     selectedGenres = presetGenres
                                                     monthlyGoal = goalAndBio.first
-                                                    if (bio.isBlank()) bio = goalAndBio.second
+                                                    bio = goalAndBio.second
                                                 },
+                                                interactionSource = presetInteraction,
                                                 shape = RoundedCornerShape(50),
-                                                color = if (isPresetMatch) Color(0xFF232B20) else MaterialTheme.colorScheme.surfaceContainer,
+                                                color = presetBg,
                                                 border = BorderStroke(
                                                     1.dp,
                                                     if (isPresetMatch) CinarOliveSoft else MaterialTheme.colorScheme.outlineVariant
                                                 ),
-                                                modifier = Modifier.height(48.dp)
+                                                modifier = Modifier
+                                                    .height(48.dp)
+                                                    .cinarPressScale(presetInteraction, 0.94f)
                                             ) {
-                                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    modifier = Modifier.padding(horizontal = 14.dp)
+                                                ) {
+                                                    CinarGlowEmoji(
+                                                        emoji = presetEmoji,
+                                                        sizeSp = 14,
+                                                        glowSizeDp = 22.dp,
+                                                        tint = if (isPresetMatch) CinarPureWhite else MaterialTheme.colorScheme.onSurface
+                                                    )
                                                     Text(
-                                                        text = label,
+                                                        text = presetLabel,
                                                         style = MaterialTheme.typography.labelMedium,
                                                         fontWeight = if (isPresetMatch) FontWeight.Bold else FontWeight.Medium,
                                                         color = if (isPresetMatch) CinarPureWhite else MaterialTheme.colorScheme.onSurface
@@ -907,7 +1176,10 @@ fun CinarOnboardingScreen(
                                             color = MaterialTheme.colorScheme.onBackground
                                         )
                                         Row(verticalAlignment = Alignment.CenterVertically) {
-                                            IconButton(onClick = { if (monthlyGoal > 1) monthlyGoal-- }, modifier = Modifier.testTag("onboarding_goal_minus")) {
+                                            IconButton(onClick = {
+                                                presetHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                if (monthlyGoal > 1) monthlyGoal--
+                                            }, modifier = Modifier.testTag("onboarding_goal_minus")) {
                                                 Icon(Icons.Rounded.Remove, contentDescription = CinarStrings.t("تقليل", "Decrease"), tint = MaterialTheme.colorScheme.onBackground)
                                             }
                                             Text(
@@ -916,8 +1188,42 @@ fun CinarOnboardingScreen(
                                                 fontWeight = FontWeight.Black,
                                                 color = MaterialTheme.colorScheme.onBackground
                                             )
-                                            IconButton(onClick = { if (monthlyGoal < 60) monthlyGoal++ }, modifier = Modifier.testTag("onboarding_goal_plus")) {
+                                            IconButton(onClick = {
+                                                presetHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                if (monthlyGoal < 60) monthlyGoal++
+                                            }, modifier = Modifier.testTag("onboarding_goal_plus")) {
                                                 Icon(Icons.Rounded.Add, contentDescription = CinarStrings.t("زيادة", "Increase"), tint = MaterialTheme.colorScheme.onBackground)
+                                            }
+                                        }
+                                    }
+                                    LazyRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.cinarIsolateHorizontalScroll()
+                                    ) {
+                                        items(listOf(8, 12, 18, 25, 35)) { target ->
+                                            val isSelectedGoal = monthlyGoal == target
+                                            val goalInteraction = remember { MutableInteractionSource() }
+                                            Surface(
+                                                onClick = {
+                                                    presetHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    monthlyGoal = target
+                                                },
+                                                interactionSource = goalInteraction,
+                                                shape = RoundedCornerShape(50),
+                                                color = if (isSelectedGoal) Color(0xFF232C1E) else MaterialTheme.colorScheme.surfaceContainer,
+                                                border = BorderStroke(1.dp, if (isSelectedGoal) CinarOliveSoft else MaterialTheme.colorScheme.outlineVariant),
+                                                modifier = Modifier
+                                                    .height(48.dp)
+                                                    .cinarPressScale(goalInteraction, 0.94f)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
+                                                    Text(
+                                                        text = if (isArabic) "$target فيلم" else "$target",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = if (isSelectedGoal) FontWeight.Bold else FontWeight.Medium,
+                                                        color = if (isSelectedGoal) CinarPureWhite else MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -958,7 +1264,8 @@ fun CinarOnboardingScreen(
                             InteractiveMenuGuideSection(
                                 isArabic = isArabic,
                                 accentPrimary = accentPrimary,
-                                accentSecondary = accentSecondary
+                                accentSecondary = accentSecondary,
+                                posters = posterEntries
                             )
 
                             FlowingBottomPosterMarquee(posters = posterEntries, isArabic = isArabic)
@@ -1071,8 +1378,19 @@ private fun AnimatedOnboardingPosterWall(
         )
         p
     }
-    val topRow = posters
-    val bottomRow = remember(posters) { posters.reversed() }
+    val topRow = remember(posters) {
+        if (posters.isEmpty()) emptyList()
+        else buildList {
+            while (size < 8) addAll(posters)
+        }.take(8)
+    }
+    val bottomRow = remember(posters) {
+        if (posters.isEmpty()) emptyList()
+        else buildList {
+            val rev = posters.reversed()
+            while (size < 8) addAll(rev)
+        }.take(8)
+    }
 
     Column(
         modifier = modifier
@@ -1080,27 +1398,60 @@ private fun AnimatedOnboardingPosterWall(
             .padding(vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.graphicsLayer {
-                translationX = -drift * 160f
+        if (posters.isEmpty()) {
+            repeat(2) { rowIdx ->
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.graphicsLayer {
+                        translationX = if (rowIdx == 0) -drift * 100f else -(1f - drift) * 100f
+                    }
+                ) {
+                    repeat(6) { idx ->
+                        MiniWallSkeletonCard(tiltDeg = if ((idx + rowIdx) % 2 == 0) -1.0f else 1.0f)
+                    }
+                }
             }
-        ) {
-            (topRow + topRow).take(8).forEachIndexed { idx, entry ->
-                MiniWallPosterCard(entry = entry, isArabic = isArabic, tiltDeg = if (idx % 2 == 0) -1.2f else 1.2f)
+        } else {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.graphicsLayer {
+                    translationX = -drift * 140f
+                }
+            ) {
+                topRow.forEachIndexed { idx, entry ->
+                    MiniWallPosterCard(entry = entry, isArabic = isArabic, tiltDeg = if (idx % 2 == 0) -1.2f else 1.2f)
+                }
             }
-        }
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.graphicsLayer {
-                translationX = -(1f - drift) * 160f
-            }
-        ) {
-            (bottomRow + bottomRow).take(8).forEachIndexed { idx, entry ->
-                MiniWallPosterCard(entry = entry, isArabic = isArabic, tiltDeg = if (idx % 2 == 0) 1.2f else -1.2f)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.graphicsLayer {
+                    translationX = -(1f - drift) * 140f
+                }
+            ) {
+                bottomRow.forEachIndexed { idx, entry ->
+                    MiniWallPosterCard(entry = entry, isArabic = isArabic, tiltDeg = if (idx % 2 == 0) 1.2f else -1.2f)
+                }
             }
         }
     }
+}
+
+@Composable
+private fun MiniWallSkeletonCard(tiltDeg: Float) {
+    Box(
+        modifier = Modifier
+            .width(96.dp)
+            .height(142.dp)
+            .graphicsLayer { rotationZ = tiltDeg }
+            .clip(RoundedCornerShape(16.dp))
+            .background(
+                Brush.linearGradient(
+                    listOf(Color(0xFF111411), Color(0xFF181C17), Color(0xFF0E110E))
+                )
+            )
+            .border(0.8.dp, CinarOliveSoft.copy(alpha = 0.24f), RoundedCornerShape(16.dp))
+            .cinarShimmerSweep(alpha = 0.08f, durationMillis = 2400)
+    )
 }
 
 @Composable
@@ -1116,23 +1467,14 @@ private fun MiniWallPosterCard(
             .graphicsLayer { rotationZ = tiltDeg }
             .clip(RoundedCornerShape(16.dp))
             .background(Color(0xFF10130F))
-            .border(0.9.dp, CinarOliveSoft.copy(alpha = 0.40f), RoundedCornerShape(16.dp))
+            .border(0.9.dp, CinarOliveSoft.copy(alpha = 0.36f), RoundedCornerShape(16.dp))
     ) {
-        if (!entry.remoteUrl.isNullOrBlank()) {
-            AsyncImage(
-                model = entry.remoteUrl,
-                contentDescription = if (isArabic) entry.titleAr else entry.titleEn,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-        } else {
-            Image(
-                painter = painterResource(entry.drawableRes),
-                contentDescription = if (isArabic) entry.titleAr else entry.titleEn,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-        }
+        AsyncImage(
+            model = entry.remoteUrl,
+            contentDescription = if (isArabic) entry.titleAr else entry.titleEn,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
     }
 }
 
@@ -1158,97 +1500,160 @@ private fun FlowingBottomPosterMarquee(
         v
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = if (isArabic) "عرض حي من مكتبة سينار" else "Live CINAR Cinema Reel",
-                style = cinarOliveStoneGlowText(MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), isDarkSurface = true),
+                text = if (isArabic) "عرض حي من الأفلام والمسلسلات" else "Live Movies & Series Reel",
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onBackground
             )
-            CinarMetaPill(if (isArabic) "متجدد تلقائياً" else "Auto Reel", accent = CinarOliveSoft)
+            CinarMetaPill(
+                text = when {
+                    posters.isEmpty() && isArabic -> "جارٍ التحديث"
+                    posters.isEmpty() -> "Loading"
+                    isArabic -> "متجدد تلقائياً"
+                    else -> "Live Reel"
+                },
+                accent = CinarOliveSoft,
+                onArtwork = true
+            )
         }
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(horizontal = 2.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .cinarIsolateHorizontalScroll()
-        ) {
-            items(posters, key = { "reel_${it.titleEn}_${it.drawableRes}" }) { entry ->
-                Box(
-                    modifier = Modifier
-                        .width(108.dp)
-                        .aspectRatio(0.68f)
-                        .graphicsLayer {
-                            translationX = if (reducedMotion) 0f else (glide - 0.5f) * -28f
-                        }
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(Color(0xFF0E110E))
-                        .border(1.dp, CinarOliveSoft.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
-                ) {
-                    if (!entry.remoteUrl.isNullOrBlank()) {
-                        AsyncImage(
-                            model = entry.remoteUrl,
-                            contentDescription = if (isArabic) entry.titleAr else entry.titleEn,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else {
-                        Image(
-                            painter = painterResource(entry.drawableRes),
-                            contentDescription = if (isArabic) entry.titleAr else entry.titleEn,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
+        if (posters.isEmpty()) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(horizontal = 2.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .cinarIsolateHorizontalScroll()
+            ) {
+                items(5) {
                     Box(
                         modifier = Modifier
-                            .fillMaxSize()
+                            .width(108.dp)
+                            .aspectRatio(0.68f)
+                            .clip(RoundedCornerShape(18.dp))
                             .background(
                                 Brush.verticalGradient(
-                                    colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f))
+                                    listOf(Color(0xFF131613), Color(0xFF0C0E0C))
                                 )
                             )
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = Color(0xDC080A08),
-                        border = BorderStroke(0.6.dp, CinarWarmStone.copy(alpha = 0.4f)),
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(6.dp)
+                            .border(0.9.dp, CinarOliveSoft.copy(alpha = 0.28f), RoundedCornerShape(18.dp))
+                            .cinarShimmerSweep(alpha = 0.09f, durationMillis = 2200)
                     ) {
-                        Text(
-                            text = "★ ${entry.rating}",
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = CinarChampagneGold,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(68.dp)
+                                    .height(9.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(Color.White.copy(alpha = 0.14f))
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .width(44.dp)
+                                    .height(7.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(Color.White.copy(alpha = 0.08f))
+                            )
+                        }
                     }
+                }
+            }
+        } else {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(horizontal = 2.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .cinarIsolateHorizontalScroll()
+            ) {
+                items(posters, key = { "reel_${it.id}" }) { entry ->
                     Column(
                         modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(8.dp)
+                            .width(122.dp)
+                            .graphicsLayer {
+                                translationX = if (reducedMotion) 0f else (glide - 0.5f) * -18f
+                            },
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(0.67f)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color(0xFF0A0C0A))
+                                .border(0.95.dp, CinarOliveSoft.copy(alpha = 0.42f), RoundedCornerShape(16.dp))
+                        ) {
+                            AsyncImage(
+                                model = entry.remoteUrl,
+                                contentDescription = if (isArabic) entry.titleAr else entry.titleEn,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(40.dp)
+                                    .align(Alignment.TopCenter)
+                                    .background(
+                                        Brush.verticalGradient(
+                                            colors = listOf(Color(0x99000000), Color.Transparent)
+                                        )
+                                    )
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = Color(0xEB070807),
+                                border = BorderStroke(0.75.dp, CinarChampagneGold.copy(alpha = 0.42f)),
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(6.dp)
+                            ) {
+                                Text(
+                                    text = "★ ${entry.rating}",
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = CinarChampagneGold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                            if (entry.tag.isNotBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = Color(0xDC080A08),
+                                    border = BorderStroke(0.7.dp, CinarOliveSoft.copy(alpha = 0.36f)),
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(6.dp)
+                                ) {
+                                    Text(
+                                        text = entry.tag,
+                                        fontSize = 8.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = CinarPureWhite,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
                         Text(
                             text = if (isArabic) entry.titleAr else entry.titleEn,
                             style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.ExtraBold,
+                            fontWeight = FontWeight.Bold,
                             color = CinarPureWhite,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = entry.tag,
-                            fontSize = 9.sp,
-                            color = CinarWarmStone,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 2.dp)
                         )
                     }
                 }
@@ -1262,160 +1667,159 @@ private fun FlowingBottomPosterMarquee(
 private fun InteractiveMenuGuideSection(
     isArabic: Boolean,
     accentPrimary: Color,
-    accentSecondary: Color
+    accentSecondary: Color,
+    posters: List<OnboardingPosterEntry> = emptyList()
 ) {
+    val guidePosters = remember(posters, isArabic) {
+        posters.take(6).map {
+            GuidePosterSample(
+                id = it.id,
+                title = if (isArabic) it.titleAr else it.titleEn,
+                tag = it.tag,
+                rating = it.rating,
+                imageUrl = it.remoteUrl
+            )
+        }
+    }
     val lessons = remember {
         listOf(
             InteractiveMenuLesson(
-                id = "home",
+                id = "navigate",
                 icon = Icons.Rounded.Home,
-                titleAr = "الرئيسية والقوائم",
-                titleEn = "Home & Rows",
-                badgeAr = "القائمة ١",
-                badgeEn = "Menu 1",
-                summaryAr = "قلب سينار: بوسترات متجددة، تصنيفات سريعة، وقوائم قابلة للترتيب حسب ذوقك.",
-                summaryEn = "Your cinema hub: rotating spotlights, category pills & customizable rows.",
+                titleAr = "شلون تتحرك",
+                titleEn = "How to Move",
+                badgeAr = "الدرس ١ • التنقّل",
+                badgeEn = "Step 1 • Navigation",
+                summaryAr = "اسحب يميناً أو يساراً للتنقّل بين الصفحات أو اضغط على أيقونات الشريط السفلي.",
+                summaryEn = "Swipe horizontally between tabs or tap icons on the floating bottom bar.",
                 actionStepsAr = listOf(
-                    "اختر من الشريط العلوي (أفلام، مسلسلات، أنمي، غموض) لتصفية الصفحة فوراً.",
-                    "اضغط مطوّلاً على أي بوستر لمعاينة سريعة وإضافته لقائمة دون فتح صفحة جديدة.",
-                    "رتّب أقسام الرئيسية من الإعدادات ← تخصيص الواجهة."
+                    "من «الرئيسية» تصل لأحدث الأفلام والمسلسلات والأنمي والشبكات.",
+                    "اسحب للتبويب التالي «مزاجك» لترشيحات ذكية أو «بحث» للوصول لأي عمل فوراً."
                 ),
                 actionStepsEn = listOf(
-                    "Switch between Movies, Series, Anime & Mystery from the top pills.",
-                    "Long-press any poster for a quick preview sheet & 1-tap watchlist save.",
-                    "Reorder Home sections anytime inside Settings → Appearance."
+                    "Start on Home for live spotlights, carousels & curated networks.",
+                    "Swipe to Mood for vibe-based picks or Search for instant lookup."
+                ),
+                previewPillsAr = listOf("الرئيسية", "مزاجك", "بحث", "مكتبتي"),
+                previewPillsEn = listOf("Home", "Mood", "Search", "Library"),
+                interactiveTipAr = "جرّب الضغط على الأيقونات داخل المحاكي فوق!",
+                interactiveTipEn = "Try tapping the tabs in the simulator above!"
+            ),
+            InteractiveMenuLesson(
+                id = "scroll_lists",
+                icon = Icons.Rounded.Explore,
+                titleAr = "لف القوائم",
+                titleEn = "Scroll Lists",
+                badgeAr = "الدرس ٢ • القوائم",
+                badgeEn = "Step 2 • Carousels",
+                summaryAr = "لف أي صف أفلام أو أنمي أفقياً بسلاسة بدون ما ينقلك بالخطأ لتبويب آخر.",
+                summaryEn = "Glide through horizontal poster rows smoothly with isolated touch scrolling.",
+                actionStepsAr = listOf(
+                    "اسحب صف البوسترات يميناً ويساراً لتصفّح المزيد من الأعمال الحقيقية.",
+                    "استخدم أزرار التصنيف أعلى الرئيسية (أفلام، مسلسلات، أنمي، غموض) لتحديث القوائم فوراً."
+                ),
+                actionStepsEn = listOf(
+                    "Flick any poster carousel left or right to discover more live titles.",
+                    "Filter the entire Home feed instantly with top category pills."
                 ),
                 previewPillsAr = listOf("أفلام", "مسلسلات", "أنمي", "غموض"),
                 previewPillsEn = listOf("Movies", "Series", "Anime", "Mystery"),
-                interactiveTipAr = "جرّب الضغط المطوّل على أي فيلم لفتح بطاقة الحفظ والتشغيل السريع!",
-                interactiveTipEn = "Tip: Long-press any card for quick save & instant playback!"
+                interactiveTipAr = "اضغط «لف القائمة» في المحاكي لتشاهد حركة التقليب!",
+                interactiveTipEn = "Tap Next/Prev above to experience the flip animation!"
             ),
             InteractiveMenuLesson(
-                id = "networks",
-                icon = Icons.Rounded.LiveTv,
-                titleAr = "الشبكات والاستوديوهات",
-                titleEn = "Network Hubs",
-                badgeAr = "القائمة ٢",
-                badgeEn = "Menu 2",
-                summaryAr = "كل شبكة لها صفحة مخصصة بالبوسترات، الترتيب، والفلاتر حسب النوع والتصنيف.",
-                summaryEn = "Every studio opens a dedicated hub with sorting & genre/type filters.",
+                id = "enter_movie",
+                icon = Icons.Rounded.TouchApp,
+                titleAr = "دخول الفيلم",
+                titleEn = "Open & Save",
+                badgeAr = "الدرس ٣ • التفاعل",
+                badgeEn = "Step 3 • Actions",
+                summaryAr = "ضغطة واحدة تفتح صفحة الفيلم كاملة، وضغطة مطوّلة تفتح بطاقة الحفظ السريع.",
+                summaryEn = "Tap once to open full Details, or hold any poster for Quick Actions.",
                 actionStepsAr = listOf(
-                    "اضغط على Netflix أو HBO أو Apple TV+ أو Crunchyroll لفتح بوابة الشبكة الخاصة.",
-                    "بدّل بين الشبكات من الشريط العلوي داخل البوابة دون الرجوع.",
-                    "فلتر النتائج بين أفلام ومسلسلات وتصنيفات (دراما، غموض، خيال علمي...)."
+                    "ضغطة واحدة: تعرض القصة، التقييمات، الحلقات، الممثلين ومصادر التشغيل.",
+                    "ضغطة مطوّلة: تفتح قائمة سريعة لحفظ الفيلم في قائمتك أو المفضلة فوراً."
                 ),
                 actionStepsEn = listOf(
-                    "Tap Netflix, HBO, Apple TV+ or Crunchyroll to enter its dedicated Hub.",
-                    "Switch between all 12 networks directly from the top switcher bar.",
-                    "Filter works by Movies, Series, Anime, and specific genres."
+                    "Single tap: full synopsis, scores, episodes, cast & stream sources.",
+                    "Long-press: instant Quick-Save menu without leaving the feed."
                 ),
-                previewPillsAr = listOf("Netflix", "HBO", "Apple TV+", "Crunchyroll"),
-                previewPillsEn = listOf("Netflix", "HBO", "Apple TV+", "Crunchyroll"),
-                interactiveTipAr = "سحب صف الشبكات صار معزولاً ولن يسحبك بالخطأ لقائمة أخرى!",
-                interactiveTipEn = "Horizontal network swipes are isolated so tabs won't jump by mistake!"
+                previewPillsAr = listOf("ضغطة واحدة", "ضغطة مطوّلة", "المفضلة"),
+                previewPillsEn = listOf("Single Tap", "Long Press", "Favorite"),
+                interactiveTipAr = "بدّل بين «ضغطة واحدة» و«ضغطة مطوّلة» فوق!",
+                interactiveTipEn = "Toggle Tap vs Hold above to see both menus!"
             ),
             InteractiveMenuLesson(
-                id = "library",
-                icon = Icons.Rounded.Bookmark,
-                titleAr = "مكتبتي وقوائمي الخاصة",
-                titleEn = "Library & Custom Lists",
-                badgeAr = "القائمة ٣",
-                badgeEn = "Menu 3",
-                summaryAr = "رتّب أفلامك ومسلسلاتك في قوائم ذكية: قائمتي، المفضلة، أو قوائم تنشئها باسمك.",
-                summaryEn = "Organize saved works into Watchlist, Favorites, Watched & custom lists.",
+                id = "trailers",
+                icon = Icons.Rounded.PlayCircle,
+                titleAr = "الإعلانات",
+                titleEn = "Trailers",
+                badgeAr = "الدرس ٤ • الإعلانات",
+                badgeEn = "Step 4 • Trailers",
+                summaryAr = "شاهد الإعلان الرسمي لأي فيلم أو أنمي داخل سينار مباشرة بدون مغادرة التطبيق.",
+                summaryEn = "Watch official YouTube trailers directly inside CINAR in one tap.",
                 actionStepsAr = listOf(
-                    "أنشئ قوائم مخصصة بأسماء من ذوقك مثل «تحف السهرة» أو «أفلام العائلة».",
-                    "أضف تقييمك الشخصي وملاحظتك الخاصة لكل فيلم لتتذكر سبب حبك له.",
-                    "صدّر نسخة احتياطية JSON من قوائمك أو نظّف التكرارات بلمسة."
+                    "اضغط أيقونة التشغيل الدائرية (بجانب زر «شاهد الآن») في البانر الرئيسي.",
+                    "أو افتح صفحة أي فيلم واضغط «الإعلان الرسمي» لتشغيله بملء الشاشة."
                 ),
                 actionStepsEn = listOf(
-                    "Create custom named lists like \"Weekend Gems\" or \"Mind-Benders\".",
-                    "Attach your personal score and private notes to each title.",
-                    "Clean duplicates or export a full JSON backup with one tap."
+                    "Tap the circular Trailer button next to Watch Now on the Hero Banner.",
+                    "Or open any title's Details page and tap Official Trailer."
                 ),
-                previewPillsAr = listOf("قائمتي", "المفضلة", "شاهدته", "+ قائمة جديدة"),
-                previewPillsEn = listOf("Watchlist", "Favorites", "Watched", "+ New List"),
-                interactiveTipAr = "رتّب قوائمك الخاصة واربطها بهدفك الشهري لمتابعة إنجازك!",
-                interactiveTipEn = "Track your monthly watch goal automatically as you mark titles Watched!"
-            ),
-            InteractiveMenuLesson(
-                id = "search_ai",
-                icon = Icons.Rounded.AutoAwesome,
-                titleAr = "البحث بالمزاج والذكاء",
-                titleEn = "Mood & Smart AI",
-                badgeAr = "القائمة ٤",
-                badgeEn = "Menu 4",
-                summaryAr = "ابحث بالاسم أو الممثل أو صف مشهداً تتذكره، أو استخدم قرعة السهرة.",
-                summaryEn = "Search by name, actor, or describe a scene, or spin Night Roulette.",
-                actionStepsAr = listOf(
-                    "في تبويب «مزاجك» اختر حالتك (هادي، يلعب بعقلك، ظلام ونوار) لترشيح فوري.",
-                    "في «استوديو AI» اوصف مشهداً أو جواً معيناً لتظهر لك البوسترات المطابقة.",
-                    "جرّب لعبة «خمّن الفيلم» واختبار السينما التفاعلي."
-                ),
-                actionStepsEn = listOf(
-                    "Pick your vibe in the Mood tab for instant curated posters.",
-                    "Describe any movie scene in AI Studio to find the matching title.",
-                    "Try Blind Pick clues and the interactive Cinema Quiz."
-                ),
-                previewPillsAr = listOf("البحث بالمشهد", "قرعة السهرة", "خمّن الفيلم"),
-                previewPillsEn = listOf("Scene Finder", "Night Roulette", "Blind Pick"),
-                interactiveTipAr = "تقدر تحفظ أي ترشيح من الذكاء أو تفتح تفاصيله وإعلانه فوراً!",
-                interactiveTipEn = "Open details, trailer, or play directly from AI recommendation cards!"
+                previewPillsAr = listOf("زر الإعلان", "البانر الرئيسي", "صفحة التفاصيل"),
+                previewPillsEn = listOf("Trailer Btn", "Hero Banner", "Details"),
+                interactiveTipAr = "اضغط الزر المضيء داخل المحاكي فوق لتجرّب مكان الإعلان!",
+                interactiveTipEn = "Tap the glowing button above to test the Trailer spot!"
             ),
             InteractiveMenuLesson(
                 id = "player",
                 icon = Icons.Rounded.Subtitles,
-                titleAr = "المشغل، الإضافات والترجمة",
-                titleEn = "Player, Addons & Subs",
-                badgeAr = "القائمة ٥",
-                badgeEn = "Menu 5",
-                summaryAr = "مشغل مدمج سريع مع دعم إضافات Stremio وترجمة OpenSubtitles v3.",
-                summaryEn = "Built-in ExoPlayer with Stremio addons & OpenSubtitles v3 Arabic sync.",
+                titleAr = "الإضافات",
+                titleEn = "Addons & Subs",
+                badgeAr = "الدرس ٥ • التشغيل",
+                badgeEn = "Step 5 • Player",
+                summaryAr = "اربط إضافات Stremio بلمسة لتشغيل الأعمال مع ترجمة عربية تلقائية ومشغل داخلي.",
+                summaryEn = "Connect Stremio addons for playback with built-in Arabic OpenSubtitles.",
                 actionStepsAr = listOf(
-                    "من الإعدادات ← مركز الإضافات الصق رابط manifest.json لإظهار مصادر التشغيل.",
-                    "اضبط تزامن الترجمة، حجم الخط، والوضع المزدوج (عربي + إنجليزي) من استوديو الترجمة.",
-                    "اختر تفضيل الجودة وفتح الحلقات المتتالية تلقائياً."
+                    "ادخل الإعدادات ← مركز الإضافات ← الصق رابط manifest.json الخاص بك.",
+                    "عند التشغيل تبحث الترجمة العربية تلقائياً مع دعم إيماءات السطوع والصوت."
                 ),
                 actionStepsEn = listOf(
-                    "Paste any Stremio/AIOStreams manifest.json URL in Settings → Addon Hub.",
-                    "Fine-tune subtitle offset, Arabic font & dual-sub mode inside Subtitle Studio.",
-                    "Enjoy auto-next episodes and seamless external player handoff."
+                    "Go to Settings → Addon Hub → paste your manifest.json URL.",
+                    "Arabic subtitles auto-match with brightness & volume swipe gestures."
                 ),
-                previewPillsAr = listOf("ExoPlayer", "OpenSubtitles", "ترجمة مزدوجة"),
-                previewPillsEn = listOf("ExoPlayer", "OpenSubtitles", "Dual Subs"),
-                interactiveTipAr = "الترجمة العربية تُضبط تلقائياً بمجرد بدء تشغيل أي فيلم أو حلقة!",
-                interactiveTipEn = "Arabic subtitles auto-attach the moment playback starts!"
+                previewPillsAr = listOf("ExoPlayer", "Stremio", "OpenSubtitles"),
+                previewPillsEn = listOf("ExoPlayer", "Stremio", "OpenSubtitles"),
+                interactiveTipAr = "اضغط كل خطوة فوق لتتعرف على إعداد التشغيل السريع!",
+                interactiveTipEn = "Tap each step above to walk through addon setup!"
             ),
             InteractiveMenuLesson(
                 id = "style",
                 icon = Icons.Rounded.Palette,
-                titleAr = "تجميل البوسترات والمظهر",
-                titleEn = "Poster & Theme Studio",
-                badgeAr = "القائمة ٦",
-                badgeEn = "Menu 6",
-                summaryAr = "جمّل واجهتك على ذوقك: إطارات البوسترات، التقييمات المتعددة، والخطوط.",
-                summaryEn = "Customize poster frames, IMDb/LB badges, Arabic fonts & quiet themes.",
+                titleAr = "المظهر والخط",
+                titleEn = "Style & Frames",
+                badgeAr = "الدرس ٦ • التجميل",
+                badgeEn = "Step 6 • Customize",
+                summaryAr = "عدّل شكل البوسترات، التقييمات، والخط العربي مع ألوان الأوبسيديان والزيتي الهادئ.",
+                summaryEn = "Tailor poster frames, ratings & Arabic typography on calm obsidian olive.",
                 actionStepsAr = listOf(
-                    "من استوديو البوسترات اختر إطار زجاجي، غلاف سينمائي 4K، أو بولارويد كلاسيك.",
-                    "فعّل تقييمات IMDb وLetterboxd وRotten Tomatoes أسفل البوستر.",
-                    "بدّل الخط العربي والخلفية من استوديو المظهر في أي وقت."
+                    "من استوديو البوسترات اختر: صافي، زجاجي، غلاف 4K، أو بولارويد كلاسيك.",
+                    "بدّل الخط العربي (ألكسندريا، آي بي إم، المسيري، كايرو) من استوديو المظهر."
                 ),
                 actionStepsEn = listOf(
-                    "Pick Clean, Glass Frame, Cinema Box, or Polaroid inside Poster Lab.",
-                    "Show IMDb, Letterboxd, or Rotten Tomatoes scores beneath posters.",
-                    "Switch Arabic typography and obsidian/light tones in Appearance Studio."
+                    "Switch between Clean, Glass, Cinema Box & Polaroid in Poster Lab.",
+                    "Customize Arabic fonts anytime inside Appearance Studio."
                 ),
-                previewPillsAr = listOf("زجاجي", "سينمائي 4K", "بولارويد", "خطوط فاخرة"),
-                previewPillsEn = listOf("Glass", "Cinema Box", "Polaroid", "Typography"),
-                interactiveTipAr = "يمكنك تصدير كود إعداداتك ومشاركته مع أصدقائك بضغطة!",
-                interactiveTipEn = "Share your entire theme & poster setup using Setup Codes!"
+                previewPillsAr = listOf("زجاجي", "غلاف 4K", "بولارويد"),
+                previewPillsEn = listOf("Glass", "Cinema Box", "Polaroid"),
+                interactiveTipAr = "جرّب تبديل الإطارات فوق وشاهد البوستر يتغيّر فوراً!",
+                interactiveTipEn = "Tap the frame chips above to transform the poster live!"
             )
         )
     }
 
     var selectedIndex by remember { mutableIntStateOf(0) }
-    val exploredIds = remember { mutableStateListOf("home") }
-    var activePreviewChip by remember { mutableStateOf(0) }
+    val exploredIds = remember { mutableStateListOf("navigate") }
     val currentLesson = lessons[selectedIndex]
     val isDarkBg = MaterialTheme.colorScheme.background.luminance() < 0.45f
 
@@ -1428,15 +1832,13 @@ private fun InteractiveMenuGuideSection(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 CinarObsidianGlowText(
-                    text = if (isArabic) "دليل القوائم التفاعلي" else "Interactive Menu & List Guide",
+                    text = if (isArabic) "دليل سينار التفاعلي" else "Interactive CINAR Studio Guide",
                     style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Black),
-                    color = MaterialTheme.colorScheme.onBackground,
-                    glowOlive = CinarOliveSoft,
-                    glowStone = CinarWarmStone
+                    color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = if (isArabic) "اضغط على أي قائمة لتتعلّم كيف تضبطها وتجمّلها" else "Tap any tab below to learn how to customize & organize it",
-                    style = cinarOliveStoneGlowText(MaterialTheme.typography.bodySmall, isDarkSurface = isDarkBg),
+                    text = if (isArabic) "تعلّم بالتجربة: التحرّك، لف القوائم، الدخول للأفلام والإعلانات" else "Learn by trying: swipe, scroll lists, open movies & watch trailers",
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -1446,7 +1848,7 @@ private fun InteractiveMenuGuideSection(
                 border = BorderStroke(1.dp, CinarOliveSoft.copy(alpha = 0.60f))
             ) {
                 Text(
-                    text = if (isArabic) "${exploredIds.size}/${lessons.size} مكتشفة" else "${exploredIds.size}/${lessons.size} Learned",
+                    text = if (isArabic) "${exploredIds.size}/${lessons.size}" else "${exploredIds.size}/${lessons.size}",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                     color = CinarPureWhite,
@@ -1467,7 +1869,6 @@ private fun InteractiveMenuGuideSection(
                 Surface(
                     onClick = {
                         selectedIndex = idx
-                        activePreviewChip = 0
                         if (lesson.id !in exploredIds) exploredIds.add(lesson.id)
                     },
                     interactionSource = interaction,
@@ -1508,7 +1909,7 @@ private fun InteractiveMenuGuideSection(
             }
         }
 
-        // Animated Showcase Lesson Card
+        // Animated Showcase Lesson Card with LIVE Mini-CINAR Simulator
         AnimatedContent(
             targetState = currentLesson,
             transitionSpec = {
@@ -1529,7 +1930,7 @@ private fun InteractiveMenuGuideSection(
                     modifier = Modifier
                         .fillMaxWidth()
                         .cinarQuietTexture(alpha = 0.05f, isDark = true)
-                        .padding(18.dp),
+                        .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
@@ -1541,10 +1942,10 @@ private fun InteractiveMenuGuideSection(
                             shape = CircleShape,
                             color = Color(0xFF1E261C),
                             border = BorderStroke(1.2.dp, CinarOliveSoft.copy(alpha = 0.65f)),
-                            modifier = Modifier.size(46.dp)
+                            modifier = Modifier.size(44.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                Icon(lesson.icon, contentDescription = null, tint = CinarPureWhite, modifier = Modifier.size(22.dp))
+                                Icon(lesson.icon, contentDescription = null, tint = CinarPureWhite, modifier = Modifier.size(21.dp))
                             }
                         }
                         Column(modifier = Modifier.weight(1f)) {
@@ -1554,12 +1955,10 @@ private fun InteractiveMenuGuideSection(
                                 color = CinarOliveSoft,
                                 fontWeight = FontWeight.Bold
                             )
-                            CinarObsidianGlowText(
+                            Text(
                                 text = if (isArabic) lesson.titleAr else lesson.titleEn,
                                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black),
-                                color = CinarPureWhite,
-                                glowOlive = CinarOliveSoft,
-                                glowStone = CinarWarmStone
+                                color = CinarPureWhite
                             )
                         }
                     }
@@ -1571,66 +1970,21 @@ private fun InteractiveMenuGuideSection(
                         lineHeight = 20.sp
                     )
 
-                    // Interactive Mini Preview Strip inside the Guide Card
-                    val chips = if (isArabic) lesson.previewPillsAr else lesson.previewPillsEn
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = Color(0xFF141814),
-                        border = BorderStroke(0.9.dp, CinarOliveSoft.copy(alpha = 0.35f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(Icons.Rounded.TouchApp, contentDescription = null, tint = CinarChampagneGold, modifier = Modifier.size(15.dp))
-                                Text(
-                                    text = if (isArabic) "معاينة تفاعلية للقائمة (جرّب الضغط):" else "Interactive List Preview (tap pills):",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = CinarChampagneGold,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                chips.forEachIndexed { cIdx, label ->
-                                    val chosen = activePreviewChip == cIdx
-                                    Surface(
-                                        onClick = { activePreviewChip = cIdx },
-                                        shape = RoundedCornerShape(50),
-                                        color = if (chosen) Color(0xFF283224) else Color(0xFF1C201C),
-                                        border = BorderStroke(
-                                            0.9.dp,
-                                            if (chosen) CinarOliveSoft else CinarPureWhite.copy(alpha = 0.16f)
-                                        ),
-                                        modifier = Modifier.height(48.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
-                                            Text(
-                                                text = label,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = if (chosen) FontWeight.ExtraBold else FontWeight.Medium,
-                                                color = if (chosen) CinarPureWhite else CinarWarmStone
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            Text(
-                                text = if (isArabic) lesson.interactiveTipAr else lesson.interactiveTipEn,
-                                style = cinarOliveStoneGlowText(MaterialTheme.typography.labelSmall, isDarkSurface = true),
-                                color = CinarPureWhite.copy(alpha = 0.92f)
-                            )
-                        }
-                    }
+                    // Creative Live Interactive Simulator!
+                    CinarGuideSimulatorStage(
+                        lessonId = lesson.id,
+                        isArabic = isArabic,
+                        posters = guidePosters
+                    )
 
-                    // Step-by-step actionable instructions
+                    Text(
+                        text = if (isArabic) lesson.interactiveTipAr else lesson.interactiveTipEn,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CinarChampagneGold,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    // Crisp 2-step summary
                     val steps = if (isArabic) lesson.actionStepsAr else lesson.actionStepsEn
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         steps.forEachIndexed { sIdx, stepText ->
@@ -1679,7 +2033,6 @@ private fun InteractiveMenuGuideSection(
                             onClick = {
                                 val nextIdx = (selectedIndex + 1) % lessons.size
                                 selectedIndex = nextIdx
-                                activePreviewChip = 0
                                 val nextId = lessons[nextIdx].id
                                 if (nextId !in exploredIds) exploredIds.add(nextId)
                             },

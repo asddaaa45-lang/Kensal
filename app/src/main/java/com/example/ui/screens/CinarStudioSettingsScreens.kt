@@ -132,15 +132,17 @@ fun CinarPosterLabScreen(
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 16.dp)
                         )
+                        var selectedPreviewId by remember { mutableStateOf<String?>(null) }
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(settings.spacingDp.dp)
                         ) {
                             items(previewItems.take(5), key = { it.id }) { item ->
+                                val isSelected = selectedPreviewId == item.id
                                 CinarPosterCard(
                                     item = item,
-                                    onClick = {},
-                                    overrideStyle = settings
+                                    onClick = { selectedPreviewId = if (isSelected) null else item.id },
+                                    overrideStyle = if (isSelected) settings.copy(showRatingsOnPoster = true, showMultiRatings = true) else settings
                                 )
                             }
                         }

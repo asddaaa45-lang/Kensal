@@ -7,6 +7,9 @@ import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import coil.Coil
+import coil.request.CachePolicy
+import coil.request.ImageRequest
 import com.example.core.AddonInspectionResult
 import com.example.core.AnimeFranchise
 import com.example.core.ArabicFontChoice
@@ -81,6 +84,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -154,7 +158,11 @@ class CinarViewModel @JvmOverloads constructor(
     private val firebaseSync = FirebaseSyncRepository(application)
 
     // Persistent Flows
+    private val _settingsLoaded = MutableStateFlow(false)
+    val settingsLoaded: StateFlow<Boolean> = _settingsLoaded.asStateFlow()
+
     val settings: StateFlow<CinarAppSettings> = preferences.settings
+        .onEach { _settingsLoaded.value = true }
         .stateIn(viewModelScope, SharingStarted.Eagerly, CinarAppSettings())
 
     val profiles: StateFlow<List<UserProfileEntity>> = dao.observeProfiles()
@@ -330,7 +338,7 @@ class CinarViewModel @JvmOverloads constructor(
     private var franchisePreloadJob: Job? = null
 
     // Optional Firebase Auth & Cloud Features
-    private val _firebaseUser = MutableStateFlow<FirebaseUser?>(firebaseSync.currentUser)
+    private val _firebaseUser = MutableStateFlow<FirebaseUser?>(null)
     val firebaseUser: StateFlow<FirebaseUser?> = _firebaseUser.asStateFlow()
 
     private val _watchRooms = MutableStateFlow<List<WatchRoomModel>>(emptyList())
@@ -355,10 +363,11 @@ class CinarViewModel @JvmOverloads constructor(
     private var roomMessagesJob: Job? = null
 
     init {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
+            val saved = preferences.settings.first()
             preferences.ensureQuietLuxuryV3Migration()
             ensureOfficialOpenSubtitlesV3Seeded()
-            val saved = preferences.settings.first()
+            _firebaseUser.value = firebaseSync.currentUser
             if (saved.displaySettings.customTmdbKey.isNotBlank()) {
                 api.setCustomTmdbKey(saved.displaySettings.customTmdbKey)
             }
@@ -610,6 +619,8 @@ class CinarViewModel @JvmOverloads constructor(
             preferences.setActiveProfileId(entity.id)
             preferences.setProfileName(entity.displayName)
             preferences.completeOnboarding(genres, isArabic, monthlyGoal)
+            // Onboarding Stage 3 already runs the interactive guide once — prevent duplicate spotlight launch
+            preferences.setSpotlightCompleted(true)
         }
     }
 
@@ -758,6 +769,29 @@ class CinarViewModel @JvmOverloads constructor(
                     collections = snapshot.collections,
                     studioPreviewPosters = snapshot.studioPreviewPosters
                 )
+                // Pre-warm hero backdrops & leading posters so home rows appear instantaneously
+                val appCtx = getApplication<Application>()
+                val loader = Coil.imageLoader(appCtx)
+                val warmUrls = buildList {
+                    snapshot.heroItems.take(4).forEach {
+                        it.backdropUrl?.let(::add)
+                        it.posterUrl?.let(::add)
+                        it.titleLogoUrl?.let(::add)
+                    }
+                    (snapshot.popularMovies.take(8) + snapshot.trendingShows.take(8) + snapshot.topAnime.take(8)).forEach {
+                        it.posterUrl?.let(::add)
+                    }
+                }.distinct().filter { it.startsWith("http") }
+                warmUrls.forEach { url ->
+                    loader.enqueue(
+                        ImageRequest.Builder(appCtx)
+                            .data(url)
+                            .allowRgb565(true)
+                            .memoryCachePolicy(CachePolicy.ENABLED)
+                            .diskCachePolicy(CachePolicy.ENABLED)
+                            .build()
+                    )
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

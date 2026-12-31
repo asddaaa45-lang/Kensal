@@ -30,19 +30,19 @@ enum class CinemaThemePreset(val labelAr: String, val labelEn: String) {
 }
 
 enum class BackgroundTheme(val labelAr: String, val labelEn: String, val bgHex: Long, val surfaceHex: Long, val cardHex: Long) {
-    QUIET_OLIVE_NOIR("أوبسيديان وزيتي باهت", "Obsidian Olive Noir", 0xFF050605, 0xFF0D0E0D, 0xFF151714),
-    MONOCHROME_NOIR("أسود فحمي نقي", "Matte Charcoal Noir", 0xFF060606, 0xFF0E0E0E, 0xFF161616),
-    OBSIDIAN("أوبسيديان حجري", "Stone Obsidian", 0xFF080908, 0xFF111210, 0xFF1A1C18),
-    CHARCOAL("إسبريسو مدخّن", "Smoked Espresso", 0xFF0B0A09, 0xFF151311, 0xFF1F1C19),
-    MIDNIGHT_NAVY("أردوازي ليلي باهت", "Muted Night Slate", 0xFF07090B, 0xFF0F1216, 0xFF171C21),
-    ROYAL_WINE("برغندي رمادي باهت", "Smoked Umber", 0xFF0D0808, 0xFF181010, 0xFF231818),
-    DEEP_EMERALD("طحلبي داكن باهت", "Faded Forest Moss", 0xFF060A07, 0xFF0C140E, 0xFF141E17)
+    QUIET_OLIVE_NOIR("أوبسيديان أسود مطفي وزيتي", "Matte Obsidian Olive", 0xFF050605, 0xFF0B0D0B, 0xFF121412),
+    MONOCHROME_NOIR("أوبسيديان أسود مطفي نقي", "Pure Matte Obsidian", 0xFF040404, 0xFF0A0A0A, 0xFF111211),
+    OBSIDIAN("أوبسيديان حجري مطفي", "Stone Matte Obsidian", 0xFF060706, 0xFF0D0E0D, 0xFF151714),
+    CHARCOAL("إسبريسو مطفي", "Matte Espresso", 0xFF090807, 0xFF12100E, 0xFF1A1714),
+    MIDNIGHT_NAVY("أردوازي ليلي مطفي", "Matte Night Slate", 0xFF06080A, 0xFF0D1014, 0xFF14181E),
+    ROYAL_WINE("برغندي داكن مطفي", "Matte Smoked Umber", 0xFF0A0707, 0xFF140D0D, 0xFF1D1414),
+    DEEP_EMERALD("طحلبي داكن مطفي", "Matte Forest Moss", 0xFF050906, 0xFF0B120D, 0xFF121B14)
 }
 
 enum class AccentSwatch(val labelAr: String, val labelEn: String, val primaryHex: Long, val secondaryHex: Long) {
-    OBSIDIAN_OLIVE_STONE("عاجي وزيتي باهت", "Ivory & Faded Olive", 0xFFECEAE3, 0xFF596352),
+    OBSIDIAN_OLIVE_STONE("عاجي وزيتي مخملي", "Ivory & Velvet Olive", 0xFFECEAE3, 0xFF6F7E62),
     NOIR_CRIMSON_GOLD("حجر دافئ ورمادي", "Warm Stone & Slate", 0xFFECEAE3, 0xFF9E9A8F),
-    ROYAL_GOLD("شامبين باهت وزيتي", "Muted Sand & Olive", 0xFFDAD6CC, 0xFF596352),
+    ROYAL_GOLD("شامبين باهت وزيتي", "Muted Sand & Olive", 0xFFDCD8CE, 0xFF6F7E62),
     CRIMSON("عنبر مدخّن وحجر", "Smoked Umber & Stone", 0xFFCFCAC0, 0xFF6E4E4E),
     CHAMPAGNE("كتان دافئ وباهت", "Warm Linen", 0xFFE2DDD3, 0xFF8C8A82),
     ICE_BLUE("أردوازي ضبابي", "Fog Slate", 0xFFD3D8DC, 0xFF5B6670),
@@ -108,6 +108,7 @@ data class MediaItem(
     val type: MediaType = MediaType.SERIES,
     val posterUrl: String? = null,
     val backdropUrl: String? = null,
+    val titleLogoUrl: String? = null,
     @DrawableRes val localBackdropRes: Int? = null,
     val rating: Double = 0.0,
     val year: Int = 2024,
@@ -202,7 +203,17 @@ data class StreamSource(
     val bingeGroup: String? = null,
     val filename: String? = null,
     val proxyHeaders: Map<String, String> = emptyMap(),
-    val isDebridCached: Boolean = false
+    val isDebridCached: Boolean = false,
+    val arabicTitle: String = "",
+    val arabicSubtitle: String = "",
+    val seeders: Int = 0,
+    val sizeLabel: String = "",
+    val sizeBytes: Long = 0L,
+    val debridProvider: String = "",
+    val codecTag: String = "",
+    val hdrTag: String = "",
+    val audioTag: String = "",
+    val hasArabicTrack: Boolean = false
 )
 
 data class AddonCatalogDescriptor(
@@ -257,6 +268,21 @@ data class SubtitleStyleSettings(
     val lineSpacingMultiplier: Float = 1.25f
 )
 
+enum class CinarAudioPreset(
+    val labelAr: String,
+    val labelEn: String,
+    val subtitleAr: String,
+    val bandsDb: List<Float>,
+    val bassStrength: Int,
+    val boostDb: Int
+) {
+    STANDARD("قياسي", "Standard", "توازن صوتي طبيعي", listOf(0f, 0f, 0f, 0f, 0f), 0, 0),
+    CINEMA("سينما", "Cinema", "عمق مسرحي واتساع سينمائي", listOf(3.5f, 1.5f, -0.5f, 2.5f, 4.0f), 420, 480),
+    DIALOGUE_BOOST("وضوح الحوار", "Dialogue Boost", "إبراز الأصوات والكلام بوضوح", listOf(-2.0f, 1.5f, 5.5f, 4.5f, 1.5f), 0, 540),
+    BASS_SURGE("تضخيم الباس", "Bass Surge", "نبض عميق للترددات المنخفضة", listOf(7.0f, 4.5f, 0.0f, 1.0f, 2.5f), 780, 620),
+    CUSTOM("مخصص", "Custom", "ضبطك اليدوي للمعادل", listOf(0f, 0f, 0f, 0f, 0f), 250, 300)
+}
+
 data class PlayerSettings(
     val defaultQuality: String = "Auto",
     val autoPlayBestSource: Boolean = false,
@@ -279,8 +305,15 @@ data class PlayerSettings(
     val externalPlayer: ExternalPlayerChoice = ExternalPlayerChoice.BUILTIN,
     val profileMoviesSpeed: Float = 1.0f,
     val profileSeriesSpeed: Float = 1.0f,
-    val profileAnimeSpeed: Float = 1.1f
-)
+    val profileAnimeSpeed: Float = 1.1f,
+    val audioPreset: CinarAudioPreset = CinarAudioPreset.STANDARD,
+    val eqBandsCsv: String = "0.0,0.0,0.0,0.0,0.0"
+) {
+    fun parsedEqBands(): List<Float> {
+        val raw = eqBandsCsv.split(",").mapNotNull { it.trim().toFloatOrNull()?.coerceIn(-12f, 12f) }
+        return if (raw.size == 5) raw else audioPreset.bandsDb
+    }
+}
 
 data class PosterStyleSettings(
     val frameStyle: PosterFrameStyle = PosterFrameStyle.GLASS,

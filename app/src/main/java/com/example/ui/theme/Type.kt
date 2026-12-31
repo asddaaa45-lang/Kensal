@@ -3,11 +3,13 @@ package com.example.ui.theme
 import android.graphics.Typeface
 import androidx.compose.material3.Typography
 import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.core.ArabicFontChoice
@@ -97,39 +99,8 @@ val AmiriFontFamily = FontFamily(
     Font(R.font.amiri_bold, FontWeight.Black)
 )
 
-val ElMessiriFontFamily = FontFamily(
-    Font(R.font.el_messiri, FontWeight.Normal)
-)
-
-// Latin Display Accents (used strictly for ASCII marks / studio badges, never for Arabic copy)
-val SyneFontFamily = variableFamily(
-    R.font.syne,
-    listOf(
-        FontWeight.Normal to 400,
-        FontWeight.Medium to 500,
-        FontWeight.SemiBold to 600,
-        FontWeight.Bold to 700,
-        FontWeight.ExtraBold to 800,
-        FontWeight.Black to 800
-    )
-)
+// Latin Display Accent (used strictly for ASCII marks / studio badges, never for Arabic copy)
 val OutfitFontFamily = variableFamily(R.font.outfit)
-val PlayfairDisplayFontFamily = variableFamily(
-    R.font.playfair_display,
-    listOf(
-        FontWeight.Normal to 400,
-        FontWeight.Medium to 500,
-        FontWeight.SemiBold to 600,
-        FontWeight.Bold to 700,
-        FontWeight.ExtraBold to 800,
-        FontWeight.Black to 900
-    )
-)
-val SpaceGroteskFontFamily = FontFamily(
-    Font(R.font.space_grotesk, FontWeight.Normal),
-    Font(R.font.space_grotesk, FontWeight.Medium),
-    Font(R.font.space_grotesk, FontWeight.Bold)
-)
 
 fun resolveArabicFontFamily(choice: ArabicFontChoice, customFontPath: String? = null): FontFamily = when (choice) {
     ArabicFontChoice.EDITORIAL_PLAYFAIR -> IbmPlexArabicFontFamily
@@ -154,7 +125,7 @@ fun resolveArabicFontFamily(choice: ArabicFontChoice, customFontPath: String? = 
 
 fun resolveDisplayFontFamily(choice: ArabicFontChoice, customFontPath: String? = null): FontFamily = when (choice) {
     ArabicFontChoice.EDITORIAL_PLAYFAIR -> AlexandriaFontFamily
-    ArabicFontChoice.EL_MESSIRI -> ElMessiriFontFamily
+    ArabicFontChoice.EL_MESSIRI -> AmiriFontFamily
     ArabicFontChoice.ALEXANDRIA -> AlexandriaFontFamily
     ArabicFontChoice.CAIRO -> CairoFontFamily
     ArabicFontChoice.READEX_PRO -> ReadexProFontFamily
@@ -166,18 +137,11 @@ fun resolveDisplayFontFamily(choice: ArabicFontChoice, customFontPath: String? =
     ArabicFontChoice.CUSTOM -> resolveArabicFontFamily(ArabicFontChoice.CUSTOM, customFontPath)
 }
 
-fun resolveEditorialHeadingFontFamily(choice: ArabicFontChoice, isArabic: Boolean = true): FontFamily = when (choice) {
-    ArabicFontChoice.EDITORIAL_PLAYFAIR -> if (isArabic) AlexandriaFontFamily else OutfitFontFamily
-    ArabicFontChoice.EL_MESSIRI -> if (isArabic) ElMessiriFontFamily else PlayfairDisplayFontFamily
-    ArabicFontChoice.AMIRI -> AmiriFontFamily
-    else -> resolveArabicFontFamily(choice)
-}
-
 fun resolveSubtitleFontFamily(preset: String, customFontPath: String? = null): FontFamily = when {
-    preset.contains("Playfair", true) -> PlayfairDisplayFontFamily
-    preset.contains("Messiri", true) || preset.contains("المسيري") -> ElMessiriFontFamily
+    preset.contains("Playfair", true) -> AlexandriaFontFamily
+    preset.contains("Messiri", true) || preset.contains("المسيري") -> AmiriFontFamily
     preset.contains("Alexandria", true) || preset.contains("ألكسندريا") -> AlexandriaFontFamily
-    preset.contains("Syne", true) -> SyneFontFamily
+    preset.contains("Syne", true) -> AlexandriaFontFamily
     preset.contains("Readex", true) || preset.contains("ريدكس") -> ReadexProFontFamily
     preset.contains("Rubik", true) || preset.contains("روبيك") -> RubikFontFamily
     preset.contains("Tajawal", true) || preset.contains("تجوال") -> TajawalFontFamily
@@ -186,7 +150,7 @@ fun resolveSubtitleFontFamily(preset: String, customFontPath: String? = null): F
     preset.contains("Amiri", true) || preset.contains("أميري") -> AmiriFontFamily
     preset.contains("Outfit", true) -> OutfitFontFamily
     preset.contains("Custom", true) || preset.contains("مخصص") -> resolveArabicFontFamily(ArabicFontChoice.CUSTOM, customFontPath)
-    preset.contains("Space", true) -> SpaceGroteskFontFamily
+    preset.contains("Space", true) -> OutfitFontFamily
     else -> CairoFontFamily
 }
 
@@ -205,6 +169,13 @@ private fun biasedWeight(base: FontWeight, bias: Int): FontWeight {
     return ordered[(idx + bias).coerceIn(0, ordered.lastIndex)]
 }
 
+@Suppress("DEPRECATION")
+private val cinarPlatformTextStyle = PlatformTextStyle(includeFontPadding = false)
+private val cinarLineHeightStyle = LineHeightStyle(
+    alignment = LineHeightStyle.Alignment.Center,
+    trim = LineHeightStyle.Trim.None
+)
+
 fun cinarTypography(
     scaleFactor: Float = 1f,
     fontChoice: ArabicFontChoice = ArabicFontChoice.EDITORIAL_PLAYFAIR,
@@ -219,93 +190,123 @@ fun cinarTypography(
             fontFamily = activeHeading,
             fontWeight = biasedWeight(FontWeight.Bold, fontWeightBias),
             fontSize = (36f * s).sp,
-            lineHeight = (44f * s).sp,
-            letterSpacing = (-0.2).sp
+            lineHeight = (46f * s).sp,
+            letterSpacing = (-0.25).sp,
+            platformStyle = cinarPlatformTextStyle,
+            lineHeightStyle = cinarLineHeightStyle
         ),
         displayMedium = TextStyle(
             fontFamily = activeHeading,
             fontWeight = biasedWeight(FontWeight.Bold, fontWeightBias),
             fontSize = (30f * s).sp,
-            lineHeight = (39f * s).sp,
-            letterSpacing = (-0.1).sp
+            lineHeight = (40f * s).sp,
+            letterSpacing = (-0.2).sp,
+            platformStyle = cinarPlatformTextStyle,
+            lineHeightStyle = cinarLineHeightStyle
         ),
         displaySmall = TextStyle(
             fontFamily = activeHeading,
             fontWeight = biasedWeight(FontWeight.Bold, fontWeightBias),
             fontSize = (26f * s).sp,
-            lineHeight = (35f * s).sp
+            lineHeight = (36f * s).sp,
+            platformStyle = cinarPlatformTextStyle,
+            lineHeightStyle = cinarLineHeightStyle
         ),
         headlineLarge = TextStyle(
             fontFamily = activeHeading,
             fontWeight = biasedWeight(FontWeight.Bold, fontWeightBias),
             fontSize = (24f * s).sp,
-            lineHeight = (33f * s).sp
+            lineHeight = (34f * s).sp,
+            platformStyle = cinarPlatformTextStyle,
+            lineHeightStyle = cinarLineHeightStyle
         ),
         headlineMedium = TextStyle(
             fontFamily = activeHeading,
             fontWeight = biasedWeight(FontWeight.Bold, fontWeightBias),
             fontSize = (21.5f * s).sp,
-            lineHeight = (29f * s).sp
+            lineHeight = (30f * s).sp,
+            platformStyle = cinarPlatformTextStyle,
+            lineHeightStyle = cinarLineHeightStyle
         ),
         headlineSmall = TextStyle(
             fontFamily = activeHeading,
             fontWeight = biasedWeight(FontWeight.SemiBold, fontWeightBias),
             fontSize = (19f * s).sp,
-            lineHeight = (26.5f * s).sp
+            lineHeight = (27.5f * s).sp,
+            platformStyle = cinarPlatformTextStyle,
+            lineHeightStyle = cinarLineHeightStyle
         ),
         titleLarge = TextStyle(
             fontFamily = activeBody,
             fontWeight = biasedWeight(FontWeight.Bold, fontWeightBias),
             fontSize = (17.5f * s).sp,
-            lineHeight = (24f * s).sp
+            lineHeight = (25f * s).sp,
+            platformStyle = cinarPlatformTextStyle,
+            lineHeightStyle = cinarLineHeightStyle
         ),
         titleMedium = TextStyle(
             fontFamily = activeBody,
             fontWeight = biasedWeight(FontWeight.SemiBold, fontWeightBias),
             fontSize = (15f * s).sp,
-            lineHeight = (22f * s).sp
+            lineHeight = (22.5f * s).sp,
+            platformStyle = cinarPlatformTextStyle,
+            lineHeightStyle = cinarLineHeightStyle
         ),
         titleSmall = TextStyle(
             fontFamily = activeBody,
             fontWeight = biasedWeight(FontWeight.SemiBold, fontWeightBias),
             fontSize = (13.5f * s).sp,
-            lineHeight = (19f * s).sp
+            lineHeight = (20f * s).sp,
+            platformStyle = cinarPlatformTextStyle,
+            lineHeightStyle = cinarLineHeightStyle
         ),
         bodyLarge = TextStyle(
             fontFamily = activeBody,
             fontWeight = biasedWeight(FontWeight.Normal, fontWeightBias),
             fontSize = (14.5f * s).sp,
-            lineHeight = (22f * s).sp
+            lineHeight = (23f * s).sp,
+            platformStyle = cinarPlatformTextStyle,
+            lineHeightStyle = cinarLineHeightStyle
         ),
         bodyMedium = TextStyle(
             fontFamily = activeBody,
             fontWeight = biasedWeight(FontWeight.Normal, fontWeightBias),
             fontSize = (13f * s).sp,
-            lineHeight = (20f * s).sp
+            lineHeight = (21f * s).sp,
+            platformStyle = cinarPlatformTextStyle,
+            lineHeightStyle = cinarLineHeightStyle
         ),
         bodySmall = TextStyle(
             fontFamily = activeBody,
             fontWeight = biasedWeight(FontWeight.Normal, fontWeightBias),
             fontSize = (11.5f * s).sp,
-            lineHeight = (17f * s).sp
+            lineHeight = (18f * s).sp,
+            platformStyle = cinarPlatformTextStyle,
+            lineHeightStyle = cinarLineHeightStyle
         ),
         labelLarge = TextStyle(
             fontFamily = activeBody,
             fontWeight = biasedWeight(FontWeight.SemiBold, fontWeightBias),
             fontSize = (12.5f * s).sp,
-            lineHeight = (18f * s).sp
+            lineHeight = (18.5f * s).sp,
+            platformStyle = cinarPlatformTextStyle,
+            lineHeightStyle = cinarLineHeightStyle
         ),
         labelMedium = TextStyle(
             fontFamily = activeBody,
             fontWeight = biasedWeight(FontWeight.SemiBold, fontWeightBias),
             fontSize = (11f * s).sp,
-            lineHeight = (16f * s).sp
+            lineHeight = (16.5f * s).sp,
+            platformStyle = cinarPlatformTextStyle,
+            lineHeightStyle = cinarLineHeightStyle
         ),
         labelSmall = TextStyle(
             fontFamily = activeBody,
             fontWeight = biasedWeight(FontWeight.Medium, fontWeightBias),
             fontSize = (10.5f * s).sp,
-            lineHeight = (15f * s).sp
+            lineHeight = (15f * s).sp,
+            platformStyle = cinarPlatformTextStyle,
+            lineHeightStyle = cinarLineHeightStyle
         )
     )
 }

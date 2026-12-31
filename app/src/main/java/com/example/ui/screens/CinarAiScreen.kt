@@ -102,7 +102,6 @@ import com.example.ui.theme.CinarSuccess
 import com.example.ui.theme.CinarWarmStone
 import com.example.ui.theme.LocalCinarAccentPrimary
 import com.example.ui.theme.LocalCinarAccentSecondary
-import com.example.ui.theme.SyneFontFamily
 
 import android.content.Intent
 import androidx.compose.material.icons.rounded.Bolt
@@ -240,12 +239,11 @@ fun CinarAiScreen(
             if (!isFirebaseAiActive) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f),
+                    color = if (isDark) Color(0xFF0A0C0A) else MaterialTheme.colorScheme.surfaceContainer,
                     border = BorderStroke(0.9.dp, CinarOliveSoft.copy(alpha = 0.45f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 4.dp)
-                        .cinarQuietTexture(alpha = if (isDark) 0.045f else 0.025f, isDark = isDark)
                         .testTag("ai_local_preview_banner")
                 ) {
                     Row(
@@ -714,10 +712,10 @@ fun CinarAiScreen(
                             item {
                                 CinarLuxuryGlassCard(
                                     shape = RoundedCornerShape(26.dp),
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.95f),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .cinarShimmerSweep(alpha = 0.05f, durationMillis = 4400)
+                                    containerColor = if (isDark) Color(0xFF090B09) else MaterialTheme.colorScheme.surfaceContainer,
+                                    accentPrimary = CinarOliveSoft,
+                                    accentSecondary = CinarWarmStone,
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -804,14 +802,14 @@ fun CinarAiScreen(
                                             bottomStart = if (msg.isUser) 22.dp else 6.dp,
                                             bottomEnd = if (msg.isUser) 6.dp else 22.dp
                                         ),
-                                        color = if (msg.isUser) accentPrimary else MaterialTheme.colorScheme.surfaceContainer,
+                                        color = if (msg.isUser) accentPrimary else if (isDark) Color(0xFF090B09) else MaterialTheme.colorScheme.surfaceContainer,
                                         border = BorderStroke(
                                             1.dp,
                                             if (!msg.isUser) {
                                                 Brush.linearGradient(
                                                     listOf(
-                                                        CinarOliveSoft.copy(alpha = 0.56f),
-                                                        CinarWarmStone.copy(alpha = 0.30f)
+                                                        CinarOliveSoft.copy(alpha = 0.50f),
+                                                        CinarWarmStone.copy(alpha = 0.24f)
                                                     )
                                                 )
                                             } else {
@@ -823,7 +821,7 @@ fun CinarAiScreen(
                                                 )
                                             }
                                         ),
-                                        shadowElevation = if (msg.isUser) 6.dp else 3.dp,
+                                        shadowElevation = if (msg.isUser) 6.dp else 4.dp,
                                         modifier = Modifier.fillMaxWidth(if (msg.isUser) 0.82f else 0.94f)
                                     ) {
                                         Column(
@@ -838,11 +836,12 @@ fun CinarAiScreen(
                                                 ) {
                                                     Row(
                                                         verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                        horizontalArrangement = Arrangement.spacedBy(7.dp)
                                                     ) {
+                                                        CinarCrestLogo(sizeDp = 19.dp, showGlowRing = false, ringWidth = 0.7.dp)
                                                         Box(
                                                             modifier = Modifier
-                                                                .size(6.dp)
+                                                                .size(5.dp)
                                                                 .clip(CircleShape)
                                                                 .background(if (msg.isDeepMode) CinarChampagneGold else CinarOliveSoft)
                                                         )
@@ -1098,19 +1097,18 @@ fun CinarAiScreen(
 
             // Sleek Quiet-Luxury Adaptive Input Bar
             Surface(
-                color = MaterialTheme.colorScheme.surfaceContainer,
+                color = if (isDark) Color(0xFF070807) else MaterialTheme.colorScheme.surfaceContainer,
                 border = BorderStroke(
                     1.dp,
                     Brush.horizontalGradient(
                         listOf(
-                            CinarOliveSoft.copy(alpha = 0.44f),
-                            CinarWarmStone.copy(alpha = 0.24f),
-                            CinarOliveMuted.copy(alpha = 0.36f)
+                            CinarOliveSoft.copy(alpha = 0.42f),
+                            CinarWarmStone.copy(alpha = 0.22f),
+                            CinarOliveMuted.copy(alpha = 0.34f)
                         )
                     )
                 ),
-                shadowElevation = 14.dp,
-                modifier = Modifier.cinarQuietTexture(alpha = if (isDark) 0.04f else 0.025f, isDark = isDark)
+                shadowElevation = 12.dp
             ) {
                 Row(
                     modifier = Modifier
@@ -1218,7 +1216,7 @@ private fun AiPosterSuggestionCard(
     CinarLuxuryGlassCard(
         onClick = onClick,
         shape = RoundedCornerShape(18.dp),
-        containerColor = Color(0xFF0D0F0D),
+        containerColor = Color(0xFF070807),
         accentPrimary = CinarOliveSoft,
         accentSecondary = CinarWarmStone,
         modifier = Modifier.width(164.dp)

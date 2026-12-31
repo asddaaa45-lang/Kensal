@@ -93,6 +93,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -104,6 +106,7 @@ import com.example.core.AccentSwatch
 import com.example.core.ArabicFontChoice
 import com.example.core.BackgroundTheme
 import com.example.core.CinemaThemePreset
+import com.example.core.CinarAudioPreset
 import com.example.core.CinarStrings
 import com.example.core.DisplaySettings
 import com.example.core.ExternalPlayerChoice
@@ -186,6 +189,7 @@ fun CinarSettingsScreen(
 ) {
     val accentPrimary = LocalCinarAccentPrimary.current
     val accentSecondary = LocalCinarAccentSecondary.current
+    val haptic = LocalHapticFeedback.current
     var page by remember { mutableStateOf(SettingsSubPage.INDEX) }
     var activeFilter by remember { mutableStateOf(SettingsFilterTab.ALL) }
     var showResetConfirm by remember { mutableStateOf(false) }
@@ -260,7 +264,7 @@ fun CinarSettingsScreen(
                                         Text(
                                             text = CinarStrings.t("لوحة تحكم سينار — أوبسيديان وزيتي باهت", "Obsidian & Faded Olive Studio"),
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            color = CinarWarmStone
                                         )
                                     }
                                 }
@@ -540,7 +544,10 @@ fun CinarSettingsScreen(
                                         label = "settings_tab_${tab.name}"
                                     )
                                     Surface(
-                                        onClick = { activeFilter = tab },
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            activeFilter = tab
+                                        },
                                         interactionSource = interaction,
                                         shape = RoundedCornerShape(50),
                                         color = bg,
@@ -769,7 +776,7 @@ fun CinarSettingsScreen(
                                     ) {
                                         SettingsRowItem(Icons.Rounded.Extension, CinarStrings.t("مركز الإضافات", "Addon Hub"), if (addonsCount == 0) CinarStrings.t("لم تُضف إضافات بعد", "No addons added yet") else "$addonsCount ${CinarStrings.t("إضافات نشطة", "active addons")}", onClick = onOpenAddonHub)
                                         SettingsDivider()
-                                        SettingsRowItem(Icons.Rounded.AutoAwesome, CinarStrings.t("دليل إضافة المصادر خطوة بخطوة", "Source Academy Guide"), CinarStrings.t("شرح Stremio و AIOStreams و Debrid", "Stremio, AIOStreams & Debrid guide"), onClick = onOpenAddonGuide)
+                                        SettingsRowItem(Icons.Rounded.AutoAwesome, CinarStrings.t("دليل إضافة المصادر خطوة بخطوة", "Source Setup Guide"), CinarStrings.t("شرح Stremio و AIOStreams و Debrid", "Stremio, AIOStreams & Debrid guide"), onClick = onOpenAddonGuide)
                                         SettingsDivider()
                                         SettingsRowItem(Icons.Rounded.Groups, CinarStrings.t("الملفات الشخصية", "Profiles"), CinarStrings.t("تعديل صورتك، الألبوم، أو تبديل الحساب", "Anime, Movies & TV stars & album photos"), onClick = onOpenProfiles)
                                         SettingsDivider()
@@ -787,7 +794,7 @@ fun CinarSettingsScreen(
                             item {
                                 CinarStaggeredReveal(index = 5) {
                                     SettingsGroupCard {
-                                        SettingsRowItem(Icons.Rounded.RestartAlt, CinarStrings.t("إعادة الجولة التعريفية", "Replay Feature Spotlight"), CinarStrings.t("شاهد شرح مزايا التطبيق خطوة بخطوة", "Walk through CINAR features again"), onClick = onReplaySpotlight)
+                                        SettingsRowItem(Icons.Rounded.RestartAlt, CinarStrings.t("إعادة تعليم سينار", "Replay CINAR Guide"), CinarStrings.t("شاهد شرح مزايا التطبيق خطوة بخطوة", "Walk through CINAR features again"), onClick = onReplaySpotlight)
                                         SettingsDivider()
                                         SettingsRowItem(Icons.Rounded.Info, CinarStrings.t("استوديو سينار الذكي", "CINAR AI Studio"), CinarStrings.t("اسأل بالمشهد أو اطلب اقتراحاً مع الصور", "Scene finder & curated picks"), onClick = onOpenAiStudio)
                                     }
@@ -1224,6 +1231,63 @@ private fun PlaybackSubPage(
                         InlineSwitch(CinarStrings.t("الاستكمال من آخر موضع ومصدر", "Resume Last Position & Source"), player.resumeLastPositionAndSource) { v -> onUpdate { it.copy(resumeLastPositionAndSource = v) } }
                         InlineSwitch(CinarStrings.t("تنبيهات المحتوى قبل التشغيل", "Content Advisory Warnings"), player.contentAdvisoryWarnings) { v -> onUpdate { it.copy(contentAdvisoryWarnings = v) } }
                         InlineSwitch(CinarStrings.t("إضاءة سينمائية محيطة (Ambient)", "Ambient Player Glow"), player.ambientGlow) { v -> onUpdate { it.copy(ambientGlow = v) } }
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f), modifier = Modifier.padding(vertical = 8.dp))
+                        Text(
+                            CinarStrings.t("نمط الصوت الافتراضي", "Default Audio Profile"),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(
+                                CinarAudioPreset.STANDARD,
+                                CinarAudioPreset.CINEMA,
+                                CinarAudioPreset.DIALOGUE_BOOST,
+                                CinarAudioPreset.BASS_SURGE
+                            ).forEach { preset ->
+                                val selected = player.audioPreset == preset
+                                val presetEmoji = when (preset) {
+                                    CinarAudioPreset.CINEMA -> "🎬"
+                                    CinarAudioPreset.DIALOGUE_BOOST -> "🎙️"
+                                    CinarAudioPreset.BASS_SURGE -> "🔊"
+                                    CinarAudioPreset.STANDARD -> "🎛️"
+                                    CinarAudioPreset.CUSTOM -> "🎼"
+                                }
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = {
+                                        onUpdate {
+                                            it.copy(
+                                                audioPreset = preset,
+                                                eqBandsCsv = preset.bandsDb.joinToString(","),
+                                                audioBoostEnabled = preset == CinarAudioPreset.CINEMA || preset == CinarAudioPreset.BASS_SURGE,
+                                                dialogueModeEnabled = preset == CinarAudioPreset.DIALOGUE_BOOST
+                                            )
+                                        }
+                                    },
+                                    leadingIcon = {
+                                        CinarGlowEmoji(
+                                            emoji = presetEmoji,
+                                            sizeSp = 13,
+                                            glowSizeDp = 20.dp,
+                                            tint = if (selected) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.onBackground
+                                        )
+                                    },
+                                    label = { Text(CinarStrings.t(preset.labelAr, preset.labelEn)) },
+                                    modifier = Modifier.minimumInteractiveComponentSize(),
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.onBackground,
+                                        selectedLabelColor = MaterialTheme.colorScheme.background
+                                    )
+                                )
+                            }
+                        }
                     }
                 }
             }

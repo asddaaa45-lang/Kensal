@@ -226,7 +226,10 @@ fun CinarProfilesScreen(
                 )
                 val manageTextColor = if (manageMode) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.onBackground
                 Surface(
-                    onClick = { manageMode = !manageMode },
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        manageMode = !manageMode
+                    },
                     interactionSource = manageInteraction,
                     shape = RoundedCornerShape(50),
                     color = manageBg,
@@ -274,7 +277,7 @@ fun CinarProfilesScreen(
                     isDarkSurface = isDarkBg,
                     oliveAlpha = 0.42f
                 ),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = CinarWarmStone,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -462,23 +465,34 @@ fun CinarProfilesScreen(
                                 }
 
                                 val previewGenres = profile.favoriteGenresCsv.split(",").map { it.trim() }.filter { it.isNotBlank() }.take(2)
-                                if (previewGenres.isNotEmpty() && !isActive) {
+                                if (previewGenres.isNotEmpty()) {
                                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                         previewGenres.forEach { g ->
                                             Surface(
                                                 shape = RoundedCornerShape(50),
                                                 color = Color(0xFF1A1E18),
-                                                border = BorderStroke(0.65.dp, CinarOliveSoft.copy(alpha = 0.32f))
+                                                border = BorderStroke(0.65.dp, CinarOliveSoft.copy(alpha = 0.36f))
                                             ) {
                                                 Text(
                                                     text = g,
                                                     fontSize = 9.5.sp,
-                                                    color = CinarWarmStone,
+                                                    color = CinarPureWhite.copy(alpha = 0.88f),
                                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                                 )
                                             }
                                         }
                                     }
+                                }
+                                if (!isActive) {
+                                    Text(
+                                        text = CinarStrings.t(
+                                            "هدف ${profile.monthlyGoal}/شهر" + if (profile.pinCode.isNotBlank()) " • محمي" else "",
+                                            "Goal ${profile.monthlyGoal}/mo" + if (profile.pinCode.isNotBlank()) " • PIN" else ""
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = CinarWarmStone,
+                                        fontSize = 10.sp
+                                    )
                                 }
 
                                 if (isActive && !manageMode) {
@@ -1013,17 +1027,19 @@ fun CinarProfilesScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 val profilePresets = listOf(
-                    Triple("⚡ ${CinarStrings.t("أنمي", "Anime")}", listOf("أنمي", "أكشن", "فانتازيا"), 18),
-                    Triple("🕵️ ${CinarStrings.t("غموض", "Mystery")}", listOf("غموض", "إثارة", "دراما"), 14),
-                    Triple("🚀 ${CinarStrings.t("خيال علمي", "Sci-Fi")}", listOf("خيال علمي", "فانتازيا", "إثارة"), 12),
-                    Triple("🌙 ${CinarStrings.t("كلاسيكي هادئ", "Quiet")}", listOf("دراما", "كوميديا", "وثائقي"), 8)
+                    Triple("⚡" to CinarStrings.t("أنمي", "Anime"), listOf("أنمي", "أكشن", "فانتازيا"), 18),
+                    Triple("🕵️" to CinarStrings.t("غموض", "Mystery"), listOf("غموض", "إثارة", "دراما"), 14),
+                    Triple("🚀" to CinarStrings.t("خيال علمي", "Sci-Fi"), listOf("خيال علمي", "فانتازيا", "إثارة"), 12),
+                    Triple("🌙" to CinarStrings.t("كلاسيكي هادئ", "Quiet"), listOf("دراما", "كوميديا", "وثائقي"), 8)
                 )
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.cinarIsolateHorizontalScroll()
                 ) {
-                    items(profilePresets) { (title, listGenres, goal) ->
+                    items(profilePresets) { (emojiAndTitle, listGenres, goal) ->
+                        val (presetEmoji, title) = emojiAndTitle
                         val active = selectedGenres.toSet() == listGenres.toSet()
+                        val chipFg = if (active) CinarPureWhite else MaterialTheme.colorScheme.onSurface
                         Surface(
                             onClick = {
                                 selectedGenres.clear()
@@ -1035,11 +1051,21 @@ fun CinarProfilesScreen(
                             border = BorderStroke(1.dp, if (active) CinarOliveSoft else MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier.height(48.dp)
                         ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp)
+                            ) {
+                                CinarGlowEmoji(
+                                    emoji = presetEmoji,
+                                    sizeSp = 14,
+                                    glowSizeDp = 22.dp,
+                                    tint = chipFg
+                                )
                                 Text(
                                     title,
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = if (active) CinarPureWhite else MaterialTheme.colorScheme.onSurface
+                                    color = chipFg
                                 )
                             }
                         }

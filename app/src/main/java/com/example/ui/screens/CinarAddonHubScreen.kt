@@ -68,7 +68,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -84,6 +86,7 @@ import com.example.data.local.AddonEntity
 import com.example.data.remote.AddonCatalogRef
 import com.example.data.remote.BulkAddonImportResult
 import com.example.ui.components.CinarAmbientBackground
+import com.example.ui.components.CinarGlowEmoji
 import com.example.ui.components.CinarGlowIcon
 import com.example.ui.components.CinarGradientButton
 import com.example.ui.components.CinarLuxuryGlassCard
@@ -140,15 +143,40 @@ fun CinarAddonHubScreen(
     var stremioEmail by remember { mutableStateOf("") }
     var stremioPassword by remember { mutableStateOf("") }
     var showLoginForm by remember { mutableStateOf(false) }
+    var sortBySpeed by remember { mutableStateOf(false) }
 
+    val haptic = LocalHapticFeedback.current
     val clipboard = LocalClipboardManager.current
-    val sortedAddons = remember(addons) {
-        addons.sortedWith(
-            compareByDescending<AddonEntity> {
-                it.id.equals("org.stremio.opensubtitlesv3", ignoreCase = true) ||
-                    it.manifestUrl.contains("opensubtitles-v3.strem.io", ignoreCase = true)
-            }.thenBy { it.priority }
-        )
+    val sortedAddons = remember(addons, sortBySpeed) {
+        if (sortBySpeed) {
+            addons.sortedWith(
+                compareByDescending<AddonEntity> {
+                    it.id.equals("org.stremio.opensubtitlesv3", ignoreCase = true) ||
+                        it.manifestUrl.contains("opensubtitles-v3.strem.io", ignoreCase = true)
+                }.thenBy { if (it.latencyMs > 0) it.latencyMs else Int.MAX_VALUE }
+                    .thenBy { it.priority }
+            )
+        } else {
+            addons.sortedWith(
+                compareByDescending<AddonEntity> {
+                    it.id.equals("org.stremio.opensubtitlesv3", ignoreCase = true) ||
+                        it.manifestUrl.contains("opensubtitles-v3.strem.io", ignoreCase = true)
+                }.thenBy { it.priority }
+            )
+        }
+    }
+    val healthyCount = remember(addons) {
+        addons.count { it.lastStatus.equals("Healthy", ignoreCase = true) && it.latencyMs < 900 }
+    }
+    val slowCount = remember(addons) {
+        addons.count { it.latencyMs >= 900 }
+    }
+    val issueCount = remember(addons) {
+        addons.count { !it.lastStatus.equals("Healthy", ignoreCase = true) && it.lastStatus.isNotBlank() }
+    }
+    val avgLatencyMs = remember(addons) {
+        val pings = addons.map { it.latencyMs }.filter { it > 0 }
+        if (pings.isEmpty()) 0 else pings.average().toInt()
     }
     val catalogsByAddonId = remember(addons) {
         addons.associate { it.id to parseCatalogs(it.catalogsJson) }
@@ -188,7 +216,7 @@ fun CinarAddonHubScreen(
                                 "Supports all Stremio & Nuvio addons with catalog sync"
                             ),
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = CinarWarmStone
                         )
                     }
                     if (addons.isNotEmpty()) {
@@ -794,7 +822,13 @@ fun CinarAddonHubScreen(
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                             res.securityWarnings.forEach { w ->
-                                                Text("⚠ $w", color = CinarWarning, fontSize = 11.sp)
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                ) {
+                                                    CinarGlowEmoji(emoji = "⚠", sizeSp = 12, glowSizeDp = 18.dp, tint = CinarWarning)
+                                                    Text(w, color = CinarWarning, fontSize = 11.sp)
+                                                }
                                             }
                                             CinarGradientButton(
                                                 text = CinarStrings.t("تثبيت الإضافة", "Install Addon"),
@@ -843,14 +877,95 @@ fun CinarAddonHubScreen(
                 }
             }
 
+            if (addons.isNotEmpty()) {
+                item(key = "addon_diagnostics_strip") {
+                    CinarLuxuryGlassCard(
+                        shape = RoundedCornerShape(20.dp),
+                        accentPrimary = CinarOliveSoft,
+                        accentSecondary = CinarWarmStone,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .testTag("addon_diagnostics_card")
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    CinarStrings.t("تشخيص السرعة والصحة", "Speed & Health Pulse"),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = CinarPureWhite
+                                )
+                                if (avgLatencyMs > 0) {
+                                    CinarMetaPill(
+                                        CinarStrings.t("متوسط ${avgLatencyMs}ms", "Avg ${avgLatencyMs}ms"),
+                                        accent = if (avgLatencyMs < 400) CinarSuccess else if (avgLatencyMs < 900) CinarWarmStone else CinarWarning
+                                    )
+                                }
+                            }
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                item { CinarMetaPill(CinarStrings.t("سليمة $healthyCount", "Healthy $healthyCount"), accent = CinarSuccess) }
+                                if (slowCount > 0) {
+                                    item { CinarMetaPill(CinarStrings.t("بطيئة $slowCount", "Slow $slowCount"), accent = CinarWarning) }
+                                }
+                                if (issueCount > 0) {
+                                    item { CinarMetaPill(CinarStrings.t("فحص $issueCount", "Check $issueCount"), accent = CinarDanger) }
+                                }
+                                item { CinarMetaPill(CinarStrings.t("كتالوجات $totalCatalogsCount", "Catalogs $totalCatalogsCount"), accent = CinarOliveSoft) }
+                            }
+                        }
+                    }
+                }
+            }
+
             item {
-                Text(
-                    CinarStrings.t("الإضافات المثبتة (${addons.size})", "Installed Addons (${addons.size})"),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        CinarStrings.t("الإضافات المثبتة (${addons.size})", "Installed Addons (${addons.size})"),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    if (addons.size > 1) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(
+                                false to CinarStrings.t("الأولوية", "Priority"),
+                                true to CinarStrings.t("الأسرع", "Fastest")
+                            ).forEach { (isSpeed, lbl) ->
+                                val active = sortBySpeed == isSpeed
+                                Surface(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        sortBySpeed = isSpeed
+                                    },
+                                    shape = RoundedCornerShape(50),
+                                    color = if (active) CinarOliveSoft else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
+                                    border = BorderStroke(1.dp, if (active) CinarOliveSoft else CinarWarmStone.copy(alpha = 0.35f)),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag(if (isSpeed) "addon_sort_speed" else "addon_sort_priority")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
+                                        Text(
+                                            text = lbl,
+                                            color = if (active) Color(0xFF0A0C0A) else CinarPureWhite,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             if (addons.isEmpty()) {

@@ -52,7 +52,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -97,6 +99,7 @@ fun CinarSubtitleStudioScreen(
     val accentPrimary = LocalCinarAccentPrimary.current
     val accentSecondary = LocalCinarAccentSecondary.current
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val previewEngine = remember { SubtitleEngine() }
     var convertedPreview by remember { mutableStateOf("") }
     var editingCueIndex by remember { mutableStateOf<Int?>(null) }
@@ -222,7 +225,7 @@ fun CinarSubtitleStudioScreen(
                                 .align(Alignment.BottomCenter)
                                 .fillMaxWidth()
                                 .padding(
-                                    bottom = 18.dp,
+                                    bottom = (10f + (settings.bottomMarginDp.coerceIn(12f, 88f) - 12f) * 0.55f).dp,
                                     start = if (settings.safeAreaEnabled) 22.dp else 8.dp,
                                     end = if (settings.safeAreaEnabled) 22.dp else 8.dp
                                 )
@@ -296,7 +299,10 @@ fun CinarSubtitleStudioScreen(
                         items(presetOptions, key = { it.first }) { (id, label, transform) ->
                             val inter = remember { MutableInteractionSource() }
                             Surface(
-                                onClick = { onUpdateSettings(transform) },
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onUpdateSettings(transform)
+                                },
                                 interactionSource = inter,
                                 shape = RoundedCornerShape(50),
                                 color = CinarOliveDeep.copy(alpha = 0.62f),
@@ -390,6 +396,33 @@ fun CinarSubtitleStudioScreen(
                             value = settings.backgroundColorAlpha,
                             onValueChange = { a -> onUpdateSettings { it.copy(backgroundColorAlpha = a) } },
                             valueRange = 0f..0.95f
+                        )
+                        Text(
+                            "${CinarStrings.t("الموقع العمودي", "Vertical Position")}: ${settings.bottomMarginDp.toInt()}dp",
+                            color = CinarWarmStone
+                        )
+                        Slider(
+                            value = settings.bottomMarginDp.coerceIn(12f, 88f),
+                            onValueChange = { m -> onUpdateSettings { it.copy(bottomMarginDp = m) } },
+                            valueRange = 12f..88f
+                        )
+                        Text(
+                            "${CinarStrings.t("تباعد الأسطر", "Line Spacing")}: ${String.format("%.2f", settings.lineSpacingMultiplier)}×",
+                            color = CinarWarmStone
+                        )
+                        Slider(
+                            value = settings.lineSpacingMultiplier.coerceIn(1.0f, 1.8f),
+                            onValueChange = { sp -> onUpdateSettings { it.copy(lineSpacingMultiplier = sp) } },
+                            valueRange = 1.0f..1.8f
+                        )
+                        Text(
+                            "${CinarStrings.t("قوة الإطار والوضوح", "Outline Contrast")}: ${(settings.outlineStrength * 100).toInt()}%",
+                            color = CinarWarmStone
+                        )
+                        Slider(
+                            value = settings.outlineStrength.coerceIn(0f, 1f),
+                            onValueChange = { o -> onUpdateSettings { it.copy(outlineStrength = o) } },
+                            valueRange = 0f..1f
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf(

@@ -126,6 +126,8 @@ class CinarPreferences(private val context: Context) {
         val SEEK_STEP_SEC = intPreferencesKey("player_seek_step_sec")
         val EXTERNAL_PLAYER = stringPreferencesKey("player_external")
         val ANIME_SPEED = floatPreferencesKey("anime_speed")
+        val AUDIO_PRESET = stringPreferencesKey("player_audio_preset")
+        val EQ_BANDS_CSV = stringPreferencesKey("player_eq_bands_csv")
 
         // Subtitles
         val SUB_FONT_SP = floatPreferencesKey("sub_font_sp")
@@ -268,7 +270,10 @@ class CinarPreferences(private val context: Context) {
                 showTorrentSources = prefs[Keys.SHOW_TORRENT] ?: true,
                 seekStepSeconds = prefs[Keys.SEEK_STEP_SEC] ?: 10,
                 externalPlayer = extPlayer,
-                profileAnimeSpeed = prefs[Keys.ANIME_SPEED] ?: 1.1f
+                profileAnimeSpeed = prefs[Keys.ANIME_SPEED] ?: 1.1f,
+                audioPreset = com.example.core.CinarAudioPreset.entries.firstOrNull { it.name == prefs[Keys.AUDIO_PRESET] }
+                    ?: com.example.core.CinarAudioPreset.STANDARD,
+                eqBandsCsv = prefs[Keys.EQ_BANDS_CSV] ?: "0.0,0.0,0.0,0.0,0.0"
             ),
             subtitleSettings = SubtitleStyleSettings(
                 fontSizeSp = prefs[Keys.SUB_FONT_SP] ?: 18f,
@@ -468,7 +473,10 @@ class CinarPreferences(private val context: Context) {
                 showTorrentSources = prefs[Keys.SHOW_TORRENT] ?: true,
                 seekStepSeconds = prefs[Keys.SEEK_STEP_SEC] ?: 10,
                 externalPlayer = ExternalPlayerChoice.entries.firstOrNull { it.name == prefs[Keys.EXTERNAL_PLAYER] } ?: ExternalPlayerChoice.BUILTIN,
-                profileAnimeSpeed = prefs[Keys.ANIME_SPEED] ?: 1.1f
+                profileAnimeSpeed = prefs[Keys.ANIME_SPEED] ?: 1.1f,
+                audioPreset = com.example.core.CinarAudioPreset.entries.firstOrNull { it.name == prefs[Keys.AUDIO_PRESET] }
+                    ?: com.example.core.CinarAudioPreset.STANDARD,
+                eqBandsCsv = prefs[Keys.EQ_BANDS_CSV] ?: "0.0,0.0,0.0,0.0,0.0"
             )
             val next = block(current)
             prefs[Keys.DEFAULT_QUALITY] = next.defaultQuality
@@ -490,6 +498,8 @@ class CinarPreferences(private val context: Context) {
             prefs[Keys.SEEK_STEP_SEC] = next.seekStepSeconds.coerceIn(5, 60)
             prefs[Keys.EXTERNAL_PLAYER] = next.externalPlayer.name
             prefs[Keys.ANIME_SPEED] = next.profileAnimeSpeed
+            prefs[Keys.AUDIO_PRESET] = next.audioPreset.name
+            prefs[Keys.EQ_BANDS_CSV] = next.eqBandsCsv
         }
     }
 

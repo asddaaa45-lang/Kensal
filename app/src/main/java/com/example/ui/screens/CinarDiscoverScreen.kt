@@ -2,6 +2,9 @@ package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -13,6 +16,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,15 +61,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -101,6 +109,8 @@ import com.example.ui.theme.CinarSuccess
 import com.example.ui.theme.CinarWarmStone
 import com.example.ui.theme.LocalCinarAccentPrimary
 import com.example.ui.theme.LocalCinarAccentSecondary
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 @Composable
 fun CinarDiscoverScreen(
@@ -138,6 +148,9 @@ fun CinarDiscoverScreen(
     var swipeIndex by remember { mutableIntStateOf(0) }
     var lastSwipeDirection by remember { mutableIntStateOf(1) } // 1=next, -1=undo
     var lastSwipeLabel by remember { mutableStateOf<String?>(null) }
+    var swipeFilterKey by remember { mutableStateOf("ALL") }
+    val dragOffsetX = remember { Animatable(0f) }
+    val dragScope = rememberCoroutineScope()
     var selectedDecade by remember { mutableStateOf("All") }
     var roomCodeInput by remember { mutableStateOf("") }
 
@@ -180,7 +193,7 @@ fun CinarDiscoverScreen(
                         Text(
                             text = CinarStrings.t("تجربة سينمائية مصممة لذوقك ومزاجك", "Curated cinema crafted around your mood"),
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = CinarWarmStone
                         )
                     }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -198,7 +211,10 @@ fun CinarDiscoverScreen(
                                 label = "disc_tab_border"
                             )
                             Surface(
-                                onClick = { activeSubTab = id },
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    activeSubTab = id
+                                },
                                 interactionSource = interaction,
                                 shape = RoundedCornerShape(50),
                                 color = bg,
@@ -413,7 +429,21 @@ fun CinarDiscoverScreen(
 
                 "swipe" -> {
                     item {
-                        val deck = allMedia.ifEmpty { homeState.cinemaPicks }
+                        val baseDeck = allMedia.ifEmpty { homeState.cinemaPicks }
+                        val deck = remember(baseDeck, swipeFilterKey) {
+                            when (swipeFilterKey) {
+                                "TOP" -> baseDeck.filter { it.rating >= 8.0 }
+                                "NEW" -> baseDeck.filter { it.year >= 2020 }
+                                "CLASSIC" -> baseDeck.filter { it.year in 1900..2009 }
+                                "JP" -> baseDeck.filter {
+                                    it.type == com.example.core.MediaType.ANIME ||
+                                        it.country.contains("JP", true) ||
+                                        it.country.contains("Japan", true) ||
+                                        it.country.contains("اليابان")
+                                }
+                                else -> baseDeck
+                            }.ifEmpty { baseDeck }
+                        }
                         if (deck.isNotEmpty()) {
                             val activePos = swipeIndex % deck.size
                             val current = deck[activePos]
@@ -436,12 +466,52 @@ fun CinarDiscoverScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        CinarStrings.t("بطاقات السهرة — اختر ليلتك", "CINAR SWIPE — Pick Tonight's Watch"),
+                                        CinarStrings.t("بطاقات السهرة — اسحب لاختيار ليلتك", "CINAR SWIPE — Flick to Pick"),
                                         style = MaterialTheme.typography.titleMedium,
                                         color = CinarChampagneGold,
                                         fontWeight = FontWeight.Bold
                                     )
                                     CinarMetaPill("${activePos + 1} / ${deck.size}", accent = CinarOliveSoft)
+                                }
+                                val swipeFilters = listOf(
+                                    "ALL" to CinarStrings.t("الكل", "All"),
+                                    "TOP" to CinarStrings.t("تقييم +٨", "8.0+"),
+                                    "NEW" to CinarStrings.t("حديث ٢٠٢٠+", "2020+"),
+                                    "CLASSIC" to CinarStrings.t("كلاسيك", "Classic"),
+                                    "JP" to CinarStrings.t("ياباني", "Japanese")
+                                )
+                                LazyRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    items(swipeFilters, key = { it.first }) { (key, lbl) ->
+                                        val isActive = swipeFilterKey == key
+                                        val chipInter = remember { MutableInteractionSource() }
+                                        Surface(
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                swipeFilterKey = key
+                                                swipeIndex = 0
+                                            },
+                                            interactionSource = chipInter,
+                                            shape = RoundedCornerShape(50),
+                                            color = if (isActive) CinarOliveSoft else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
+                                            border = BorderStroke(1.dp, if (isActive) CinarOliveSoft else CinarWarmStone.copy(alpha = 0.35f)),
+                                            modifier = Modifier
+                                                .height(48.dp)
+                                                .cinarPressScale(chipInter, 0.94f)
+                                                .testTag("swipe_filter_$key")
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
+                                                Text(
+                                                    text = lbl,
+                                                    color = if (isActive) Color(0xFF0A0C0A) else CinarPureWhite,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = if (isActive) FontWeight.Black else FontWeight.SemiBold
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                                 if (lastSwipeLabel != null && swipeIndex > 0) {
                                     val prevItem = deck[(swipeIndex - 1) % deck.size]
@@ -485,15 +555,68 @@ fun CinarDiscoverScreen(
                                     },
                                     label = "swipe_card_anim"
                                 ) { cardItem ->
+                                    val swipeSkippedLabel = CinarStrings.t("تخطي", "Skipped")
+                                    val swipeSavedLabel = CinarStrings.t("حُفظ", "Saved")
+                                    val dragFraction = (dragOffsetX.value / 240f).coerceIn(-1f, 1f)
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .aspectRatio(0.76f)
+                                            .graphicsLayer {
+                                                translationX = dragOffsetX.value
+                                                rotationZ = dragFraction * 9.5f
+                                                val sc = 1f - abs(dragFraction) * 0.03f
+                                                scaleX = sc
+                                                scaleY = sc
+                                            }
+                                            .pointerInput(current.id) {
+                                                detectHorizontalDragGestures(
+                                                    onDragEnd = {
+                                                        dragScope.launch {
+                                                            when {
+                                                                dragOffsetX.value > 190f -> {
+                                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                                    lastSwipeDirection = 1
+                                                                    lastSwipeLabel = swipeSavedLabel
+                                                                    onSwipeLike(current, LibraryStatus.WATCHLIST)
+                                                                    dragOffsetX.snapTo(0f)
+                                                                    swipeIndex++
+                                                                }
+                                                                dragOffsetX.value < -190f -> {
+                                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                    lastSwipeDirection = 1
+                                                                    lastSwipeLabel = swipeSkippedLabel
+                                                                    dragOffsetX.snapTo(0f)
+                                                                    swipeIndex++
+                                                                }
+                                                                else -> {
+                                                                    dragOffsetX.animateTo(
+                                                                        0f,
+                                                                        spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium)
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                    onDragCancel = {
+                                                        dragScope.launch { dragOffsetX.animateTo(0f, tween(200)) }
+                                                    },
+                                                    onHorizontalDrag = { _, dragAmount ->
+                                                        dragScope.launch {
+                                                            dragOffsetX.snapTo((dragOffsetX.value + dragAmount).coerceIn(-360f, 360f))
+                                                        }
+                                                    }
+                                                )
+                                            }
                                             .cinarPressScale(cardInteraction, 0.985f)
                                             .clip(RoundedCornerShape(30.dp))
                                             .border(
                                                 1.5.dp,
-                                                Brush.linearGradient(listOf(accentPrimary.copy(alpha = 0.65f), accentSecondary.copy(alpha = 0.55f))),
+                                                when {
+                                                    dragFraction > 0.25f -> Brush.linearGradient(listOf(CinarSuccess, CinarOliveSoft))
+                                                    dragFraction < -0.25f -> Brush.linearGradient(listOf(CinarDanger, CinarWarmStone))
+                                                    else -> Brush.linearGradient(listOf(accentPrimary.copy(alpha = 0.65f), accentSecondary.copy(alpha = 0.55f)))
+                                                },
                                                 RoundedCornerShape(30.dp)
                                             )
                                             .clickable(
@@ -508,6 +631,26 @@ fun CinarDiscoverScreen(
                                                 .fillMaxSize()
                                                 .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x99050605), Color(0xF0050605))))
                                         )
+                                        if (abs(dragFraction) > 0.14f) {
+                                            val isLikeDrag = dragFraction > 0f
+                                            Surface(
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = (if (isLikeDrag) CinarOliveDeep else CinarDanger).copy(alpha = 0.88f),
+                                                border = BorderStroke(1.5.dp, CinarPureWhite.copy(alpha = 0.85f)),
+                                                modifier = Modifier
+                                                    .align(if (isLikeDrag) Alignment.TopStart else Alignment.TopEnd)
+                                                    .padding(top = 64.dp, start = 20.dp, end = 20.dp)
+                                                    .alpha(abs(dragFraction).coerceIn(0f, 1f))
+                                            ) {
+                                                Text(
+                                                    text = if (isLikeDrag) CinarStrings.t("حفظ ✓", "SAVE") else CinarStrings.t("تخطي ✕", "SKIP"),
+                                                    color = CinarPureWhite,
+                                                    fontWeight = FontWeight.Black,
+                                                    fontSize = 15.sp,
+                                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                                                )
+                                            }
+                                        }
                                         Row(
                                             modifier = Modifier
                                                 .align(Alignment.TopStart)

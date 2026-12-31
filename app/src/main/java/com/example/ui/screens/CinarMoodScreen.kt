@@ -95,6 +95,8 @@ fun CinarMoodScreen(
     val reducedMotion = LocalCinarReducedMotion.current
     val haptic = LocalHapticFeedback.current
     var showAllOverride by remember(selectedMood) { mutableStateOf(false) }
+    var dualMoodEnabled by remember { mutableStateOf(false) }
+    var secondaryMood by remember { mutableStateOf<MoodPreset?>(null) }
 
     val moodSpecs = remember {
         listOf(
@@ -127,15 +129,34 @@ fun CinarMoodScreen(
 
     val effectiveMood = if (showAllOverride) null else selectedMood
 
-    val filtered = remember(effectiveMood, allPool) {
+    val filtered = remember(effectiveMood, secondaryMood, dualMoodEnabled, allPool) {
         if (effectiveMood == null) {
             allPool.take(14)
         } else {
-            val keywords = moodSpecs.firstOrNull { it.preset == effectiveMood }?.matchGenres.orEmpty()
-            allPool.filter { item ->
-                item.genres.any { g -> keywords.any { k -> g.contains(k, ignoreCase = true) } }
-            }.ifEmpty { allPool.take(10) }
+            val kw1 = moodSpecs.firstOrNull { it.preset == effectiveMood }?.matchGenres.orEmpty()
+            val kw2 = if (dualMoodEnabled && secondaryMood != null && secondaryMood != effectiveMood) {
+                moodSpecs.firstOrNull { it.preset == secondaryMood }?.matchGenres.orEmpty()
+            } else emptyList()
+            if (kw2.isNotEmpty()) {
+                val both = allPool.filter { item ->
+                    item.genres.any { g -> kw1.any { k -> g.contains(k, ignoreCase = true) } } &&
+                        item.genres.any { g -> kw2.any { k -> g.contains(k, ignoreCase = true) } }
+                }
+                val either = allPool.filter { item ->
+                    item.genres.any { g -> kw1.any { k -> g.contains(k, ignoreCase = true) } || kw2.any { k -> g.contains(k, ignoreCase = true) } }
+                }
+                (both + either).distinctBy { it.id }.ifEmpty { allPool.take(10) }
+            } else {
+                allPool.filter { item ->
+                    item.genres.any { g -> kw1.any { k -> g.contains(k, ignoreCase = true) } }
+                }.ifEmpty { allPool.take(10) }
+            }
         }
+    }
+    val instantMatch = remember(filtered, effectiveMood, secondaryMood) {
+        if (effectiveMood != null && filtered.isNotEmpty()) {
+            filtered.sortedByDescending { it.rating * 10 + it.matchPercent }.firstOrNull()
+        } else null
     }
 
     CinarAmbientBackground(accentPrimary = accentPrimary, accentSecondary = accentSecondary) {
@@ -162,11 +183,38 @@ fun CinarMoodScreen(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "اختر الجو اللي بخاطرك، ونجهّز لك أعمالاً على مقاسك",
+                                text = if (dualMoodEnabled) "اختر مزاجين لدمج التوصية وإيجاد الفيلم الأنسب فوراً"
+                                else "اختر الجو اللي بخاطرك، ونجهّز لك أعمالاً على مقاسك",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = CinarWarmStone
                             )
                         }
+                        val dualInter = remember { MutableInteractionSource() }
+                        Surface(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                dualMoodEnabled = !dualMoodEnabled
+                                if (!dualMoodEnabled) secondaryMood = null
+                            },
+                            interactionSource = dualInter,
+                            shape = RoundedCornerShape(50),
+                            color = if (dualMoodEnabled) CinarOliveSoft else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f),
+                            border = BorderStroke(1.dp, if (dualMoodEnabled) CinarOliveSoft else CinarWarmStone.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .cinarPressScale(dualInter, 0.94f)
+                                .testTag("mood_dual_toggle_btn")
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
+                                Text(
+                                    if (dualMoodEnabled) "مزاج مزدوج ✓" else "دمج مزاجين",
+                                    color = if (dualMoodEnabled) Color(0xFF0A0C0A) else CinarPureWhite,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                        Spacer(Modifier.size(6.dp))
                         val moreInteraction = remember { MutableInteractionSource() }
                         Surface(
                             onClick = onOpenDiscoverClassic,
@@ -197,7 +245,9 @@ fun CinarMoodScreen(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 pair.forEachIndexed { colIdx, spec ->
-                                    val isSelected = effectiveMood == spec.preset
+                                    val isPrimarySelected = effectiveMood == spec.preset
+                                    val isSecondarySelected = dualMoodEnabled && secondaryMood == spec.preset && !isPrimarySelected
+                                    val isSelected = isPrimarySelected || isSecondarySelected
                                     val matchCount = moodCounts[spec.preset] ?: 0
                                     val interaction = remember { MutableInteractionSource() }
                                     val matchedArtwork = remember(allPool, spec.preset) {
@@ -218,7 +268,12 @@ fun CinarMoodScreen(
                                         onClick = {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             showAllOverride = false
-                                            onSelectMood(spec.preset)
+                                            if (dualMoodEnabled && effectiveMood != null && effectiveMood != spec.preset) {
+                                                secondaryMood = if (secondaryMood == spec.preset) null else spec.preset
+                                            } else {
+                                                onSelectMood(spec.preset)
+                                                if (secondaryMood == spec.preset) secondaryMood = null
+                                            }
                                         },
                                         interactionSource = interaction,
                                         shape = RoundedCornerShape(24.dp),
@@ -280,8 +335,8 @@ fun CinarMoodScreen(
                                             }
                                             if (isSelected) {
                                                 CinarMetaPill(
-                                                    text = "مختار",
-                                                    accent = CinarOliveSoft,
+                                                    text = if (isSecondarySelected) "ثاني" else "مختار",
+                                                    accent = if (isSecondarySelected) CinarWarmStone else CinarOliveSoft,
                                                     modifier = Modifier.align(Alignment.TopEnd).padding(10.dp)
                                                 )
                                             }
@@ -353,6 +408,71 @@ fun CinarMoodScreen(
                 }
             }
 
+            // Instant Match Spotlight Card
+            instantMatch?.let { match ->
+                item(key = "mood_instant_match") {
+                    CinarLuxuryGlassCard(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onItemClick(match)
+                        },
+                        shape = RoundedCornerShape(24.dp),
+                        accentPrimary = CinarOliveSoft,
+                        accentSecondary = CinarWarmStone,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .cinarAnimatedLuxuryBorder(cornerRadius = 24.dp, borderWidth = 1.2.dp)
+                            .testTag("mood_instant_match_card")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            AsyncImage(
+                                model = match.posterUrl ?: match.backdropUrl,
+                                contentDescription = match.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(width = 64.dp, height = 92.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .border(1.dp, CinarOliveSoft.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                            )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                CinarMetaPill(
+                                    text = if (dualMoodEnabled && secondaryMood != null)
+                                        "أفضل مطابقة مزدوجة • ${match.matchPercent}%"
+                                    else "أفضل ترشيح لك • ${match.matchPercent}%",
+                                    accent = CinarOliveSoft
+                                )
+                                Text(
+                                    text = match.title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Black,
+                                    color = CinarPureWhite,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = "${match.year} • ★ ${match.rating} • ${match.genres.take(2).joinToString(" • ")}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CinarWarmStone,
+                                    maxLines = 1
+                                )
+                            }
+                            Icon(
+                                Icons.AutoMirrored.Rounded.ArrowForwardIos,
+                                contentDescription = "فتح التفاصيل",
+                                tint = CinarPureWhite,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
             // Instant Results Row with smooth AnimatedContent cross-fade, Reset & Quick Shuffle
             item {
                 Row(
@@ -361,8 +481,13 @@ fun CinarMoodScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Box(modifier = Modifier.weight(1f)) {
+                        val headerTitle = when {
+                            effectiveMood == null -> "مقترحات تليق بذوقك"
+                            dualMoodEnabled && secondaryMood != null -> "مزيج: ${effectiveMood.labelAr} + ${secondaryMood!!.labelAr}"
+                            else -> "اختيارات: ${effectiveMood.labelAr}"
+                        }
                         SectionHeader(
-                            title = if (effectiveMood == null) "مقترحات تليق بذوقك" else "اختيارات: ${effectiveMood.labelAr}",
+                            title = headerTitle,
                             subtitle = if (effectiveMood == null) "الليلة" else "${filtered.size} عمل"
                         )
                     }

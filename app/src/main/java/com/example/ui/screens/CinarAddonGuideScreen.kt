@@ -86,6 +86,7 @@ import com.example.core.AddonInspectionResult
 import com.example.core.CinarStrings
 import com.example.core.UiState
 import com.example.ui.components.CinarAmbientBackground
+import com.example.ui.components.CinarGlowEmoji
 import com.example.ui.components.CinarGradientButton
 import com.example.ui.components.CinarLuxuryGlassCard
 import com.example.ui.components.CinarMetaPill
@@ -148,7 +149,7 @@ fun CinarAddonGuideScreen(
                     )
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            text = CinarStrings.t("أكاديمية إضافات سينار", "CINAR Addon Academy"),
+                            text = CinarStrings.t("تعليم إضافات سينار", "CINAR Addon Guide"),
                             style = cinarRoyalGlowText(
                                 MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black),
                                 crimsonAlpha = 0.45f,
@@ -232,8 +233,8 @@ fun CinarAddonGuideScreen(
                             GuideHeroCard(
                                 badge = "01 • الأساسيات",
                                 icon = Icons.Rounded.Extension,
-                                title = "كيف تشتغل الإضافات داخل سينار؟",
-                                subtitle = "سينار يأتي جاهزاً بالبوسترات، التقييمات، القصص، والمعلومات عبر TMDB. الإضافات هي الجسر الذي يزوّد التطبيق بروابط التشغيل والترجمات والكتالوجات المتقدمة."
+                                title = "كيف تجيب التورنت والإضافات لسينار؟",
+                                subtitle = "سينار يوفّر الكتالوجات والصور والتقييمات تلقائياً. ولجلب روابط التورنت والمشاهدة بدقة 4K، ما عليك سوى لصق رابط إضافة متوافقة مثل Torrentio أو MediaFusion أو AIOStreams."
                             )
                             Spacer(Modifier.height(12.dp))
                             GuideChecklistRow(
@@ -246,8 +247,8 @@ fun CinarAddonGuideScreen(
                             GuideChecklistRow(
                                 icon = Icons.Rounded.PlayArrow,
                                 iconTint = CinarWarmStone,
-                                title = "مصادر البث المتقدمة — عبر رابط الإضافة",
-                                desc = "يدعم سينار بروتوكول Stremio v3 و Nuvio بالكامل لتشغيل المحتوى والترجمات بسهولة."
+                                title = "مصادر التورنت والبث — عبر manifest.json",
+                                desc = "يدعم سينار مزوّدات Stremio v3 و Nuvio مثل Torrentio و MediaFusion لجلب روابط التورنت والترجمات مرتّبة."
                             )
                             Spacer(Modifier.height(10.dp))
                             GuideChecklistRow(
@@ -260,28 +261,28 @@ fun CinarAddonGuideScreen(
 
                         1 -> item {
                             GuideHeroCard(
-                                badge = "02 • المجمّعات",
+                                badge = "02 • جلب التورنت والمجمّعات",
                                 icon = Icons.Rounded.Layers,
-                                title = "رابط واحد يجمع كل إضافاتك",
-                                subtitle = "بدلاً من تثبيت 10 إضافات واحدة تلو الأخرى، يمكنك استخدام مُجمِّع متوافق مثل AIOStreams أو أي مزوّد Stremio v3 للحصول على رابط واحد منظّم."
+                                title = "رابط واحد يجيب كل التورنت مرتّباً",
+                                subtitle = "افتح صفحة إعداد أي مزوّد مثل Torrentio أو MediaFusion أو AIOStreams، اختر الجودات التي تريدها، ثم انسخ رابط manifest.json النهائي والصقه داخل سينار."
                             )
                             Spacer(Modifier.height(12.dp))
                             GuideStepTimelineCard(
                                 number = "1",
-                                title = "جهّز ملف الإضافة (manifest.json)",
-                                detail = "كل إضافة ستريميو توفر رابطاً ينتهي بـ manifest.json أو يبدأ بـ stremio://."
+                                title = "احصل على رابط (manifest.json) من المزوّد",
+                                detail = "من صفحة الإعداد في Torrentio أو AIOStreams اضغط Install أو Copy Manifest لتحصل على رابط ينتهي بـ manifest.json."
                             )
                             Spacer(Modifier.height(8.dp))
                             GuideStepTimelineCard(
                                 number = "2",
-                                title = "يدعم سينار الروابط المشفّرة والمخصّصة",
-                                detail = "الروابط التي تحتوي على إعدادات طويلة أو ?query=token مدعومة بالكامل دون أي اقتطاع."
+                                title = "الصق الرابط مباشرة في مركز الإضافات",
+                                detail = "الروابط التي تحتوي على إعدادات طويلة أو مفاتيح Debrid أو ?query=token مدعومة بالكامل دون اقتطاع."
                             )
                             Spacer(Modifier.height(8.dp))
                             GuideStepTimelineCard(
                                 number = "3",
-                                title = "الترجمة والكتالوجات تُدمج تلقائياً",
-                                detail = "أي إضافة تحتوي على resource من نوع subtitles أو catalog ستظهر تلقائياً داخل التطبيق."
+                                title = "فرز تلقائي للتورنت والترجمة",
+                                detail = "يرتّب سينار مصادر التورنت تلقائياً حسب عدد المتصلين (Seeders) والدقة ويضيف الترجمات العربية تلقائياً."
                             )
                         }
 
@@ -294,7 +295,7 @@ fun CinarAddonGuideScreen(
                             )
                             Spacer(Modifier.height(12.dp))
                             GuideCompareCard(
-                                title = "روابط HTTPS / Debrid المخزّنة (⚡)",
+                                title = "روابط HTTPS / Debrid المخزّنة (الأسرع)",
                                 tag = "موصى به",
                                 tagColor = CinarSuccess,
                                 points = listOf(
@@ -495,7 +496,13 @@ fun CinarAddonGuideScreen(
                                                         color = CinarChampagneGold
                                                     )
                                                     res.securityWarnings.forEach { w ->
-                                                        Text("⚠ $w", style = MaterialTheme.typography.labelSmall, color = CinarWarmStone)
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                        ) {
+                                                            CinarGlowEmoji(emoji = "⚠", sizeSp = 12, glowSizeDp = 18.dp, tint = CinarWarmStone)
+                                                            Text(w, style = MaterialTheme.typography.labelSmall, color = CinarWarmStone)
+                                                        }
                                                     }
                                                     CinarGradientButton(
                                                         text = "تثبيت هذه الإضافة الآن",

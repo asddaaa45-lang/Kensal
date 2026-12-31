@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.ViewList
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -63,8 +64,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -100,6 +103,7 @@ import com.example.ui.theme.CinarWarmStone
 import com.example.ui.theme.LocalCinarAccentPrimary
 import com.example.ui.theme.LocalCinarAccentSecondary
 import com.example.ui.theme.LocalCinarReducedMotion
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -150,7 +154,17 @@ fun CinarLibraryScreen(
         }
     }
 
+    val haptic = LocalHapticFeedback.current
     val watchedCount = items.count { it.listStatus == LibraryStatus.WATCHED.name }
+    val estimatedHours = remember(items) {
+        items.filter { it.listStatus == LibraryStatus.WATCHED.name }.sumOf {
+            when (it.mediaType) {
+                MediaType.SERIES.name -> 4.5
+                MediaType.ANIME.name -> 2.4
+                else -> 1.9
+            }
+        }.roundToInt()
+    }
     val countriesCount = items.map { it.country }.filter { it.isNotBlank() }.distinct().size
     val moviesCount = remember(items) { items.count { it.mediaType == MediaType.MOVIE.name } }
     val seriesCount = remember(items) { items.count { it.mediaType == MediaType.SERIES.name } }
@@ -241,10 +255,11 @@ fun CinarLibraryScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         val onCard = MaterialTheme.colorScheme.onSurface
-                        val onCardMuted = MaterialTheme.colorScheme.onSurfaceVariant
+                        val onCardMuted = CinarWarmStone
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             StatBlock(CinarStrings.t("المحفوظات", "Saved"), "${items.size}", onCard)
                             StatBlock(CinarStrings.t("المشاهَد", "Watched"), "$watchedCount", accentPrimary)
+                            StatBlock(CinarStrings.t("الساعات", "Hours"), "~$estimatedHours", CinarPureWhite)
                             StatBlock(CinarStrings.t("الدول", "Countries"), "$countriesCount", onCard)
                             StatBlock(CinarStrings.t("اللحظات", "Moments"), "${bookmarks.size}", accentSecondary)
                         }
@@ -640,11 +655,44 @@ fun CinarLibraryScreen(
                                     Text(entity.journalNote, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
-                            IconButton(onClick = { editingItem = entity }) {
-                                Icon(Icons.Rounded.Edit, contentDescription = CinarStrings.t("تعديل القائمة والتقييم والملاحظة", "Edit list, rating & note"), tint = accentPrimary)
-                            }
-                            IconButton(onClick = { onRemoveItem(entity.mediaId) }) {
-                                Icon(Icons.Rounded.DeleteOutline, contentDescription = CinarStrings.t("إزالة", "Remove"))
+                            val shareChooserTitle = CinarStrings.t("مشاركة بطاقة التقييم", "Share Review Card")
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        val ratingLine = entity.personalRating?.let {
+                                            "★ ${String.format("%.1f", it)} / 10\n"
+                                        } ?: if (entity.rating > 0.0) "★ ${entity.rating}\n" else ""
+                                        val noteLine = if (entity.journalNote.isNotBlank()) {
+                                            "\"${entity.journalNote.trim()}\"\n"
+                                        } else ""
+                                        val shareText = buildString {
+                                            append("${entity.title} (${entity.year})\n")
+                                            append(ratingLine)
+                                            append(noteLine)
+                                            append("— تم التقييم عبر تطبيق سينار • CINAR")
+                                        }
+                                        val send = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_TEXT, shareText)
+                                        }
+                                        context.startActivity(Intent.createChooser(send, shareChooserTitle))
+                                    },
+                                    modifier = Modifier.testTag("library_share_card_${entity.mediaId}")
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Share,
+                                        contentDescription = CinarStrings.t("مشاركة بطاقة التقييم", "Share review card"),
+                                        tint = CinarWarmStone,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                IconButton(onClick = { editingItem = entity }) {
+                                    Icon(Icons.Rounded.Edit, contentDescription = CinarStrings.t("تعديل القائمة والتقييم والملاحظة", "Edit list, rating & note"), tint = accentPrimary)
+                                }
+                                IconButton(onClick = { onRemoveItem(entity.mediaId) }) {
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = CinarStrings.t("إزالة", "Remove"), tint = CinarWarmStone)
+                                }
                             }
                         }
                     }
@@ -794,7 +842,7 @@ fun CinarLibraryScreen(
 private fun StatBlock(label: String, value: String, color: Color) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(value, style = MaterialTheme.typography.titleLarge, color = color, fontWeight = FontWeight.ExtraBold)
-        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(label, style = MaterialTheme.typography.labelSmall, color = CinarWarmStone)
     }
 }
 

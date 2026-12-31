@@ -48,6 +48,7 @@ class MediaCatalogRepository(
      * All movies, series, and anime come exclusively from live metadata providers.
      */
     val openCinemaCatalog: List<MediaItem> = emptyList()
+    private val studioWorksCache = mutableMapOf<String, List<MediaItem>>()
 
     val curatedStudios: List<StudioTile> = listOf(
         StudioTile(
@@ -225,13 +226,23 @@ class MediaCatalogRepository(
             .filter { !it.posterUrl.isNullOrBlank() || !it.backdropUrl.isNullOrBlank() }
             .distinctBy { it.id }
 
+        val currentYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+        val heroEligible = (tmdbTrending + enrichedTopMovies + enrichedMovies + enrichedTrending + enrichedAnime)
+            .distinctBy { it.id }
+            .filter { !it.backdropUrl.isNullOrBlank() && it.synopsis.isNotBlank() }
+        val releasedFirst = heroEligible.filter { it.year in 1990..currentYear && it.rating >= 6.0 }
         val heroItems = buildList {
-            addAll(tmdbTrending.filter { !it.backdropUrl.isNullOrBlank() }.take(5).map { attachSmartMatch(it, genrePrefs) })
+            addAll(releasedFirst.take(6).map { attachSmartMatch(it, genrePrefs) })
             if (size < 6) {
-                addAll(realArtworkPool.filter { !it.backdropUrl.isNullOrBlank() }.take(6 - size))
+                addAll(
+                    heroEligible
+                        .filter { cand -> none { it.id == cand.id } }
+                        .take(6 - size)
+                        .map { attachSmartMatch(it, genrePrefs) }
+                )
             }
             if (size < 6) {
-                addAll(realArtworkPool.take(6 - size))
+                addAll(realArtworkPool.filter { cand -> none { it.id == cand.id } }.take(6 - size))
             }
         }.distinctBy { it.id }.take(6)
 
@@ -327,13 +338,16 @@ class MediaCatalogRepository(
             addAll(calendar.take(6))
         }.distinctBy { it.title.lowercase() }
 
-        // Fetch 3 crisp preview posters per streaming/anime studio in parallel (with local artwork fallback)
+        // Fetch 3 crisp preview posters per streaming/anime studio in parallel (AniList GraphQL for anime avoids Jikan 429)
         val studioPreviews = curatedStudios.map { studio ->
             async {
                 val live = runCatching {
                     when {
-                        studio.isAnimeStudio && studio.jikanProducerId != null ->
-                            api.fetchAnimeByProducer(studio.jikanProducerId)
+                        studio.id == "crunchyroll" ->
+                            api.fetchAniListPopularSimulcast(limit = 12)
+                        studio.isAnimeStudio ->
+                            api.fetchAniListByStudio(studio.name, limit = 12)
+                                .ifEmpty { studio.jikanProducerId?.let { api.fetchAnimeByProducer(it) }.orEmpty() }
                         studio.tmdbNetworkId != null ->
                             api.fetchTmdbByNetwork(studio.tmdbNetworkId)
                         studio.tmdbCompanyId != null ->
@@ -342,16 +356,19 @@ class MediaCatalogRepository(
                     }
                 }.getOrDefault(emptyList())
 
+                if (live.size >= 4) {
+                    studioWorksCache[studio.id] = live.filter { !it.posterUrl.isNullOrBlank() }.distinctBy { it.id }
+                }
                 val livePosters = live.mapNotNull { it.posterUrl }.distinct().take(3)
                 if (livePosters.size >= 3) {
                     studio.id to livePosters
                 } else {
-                    val queryMatches = studio.fallbackQueries.take(3).flatMap { q ->
+                    val queryMatches = studio.fallbackQueries.take(2).flatMap { q ->
                         val poolHit = realArtworkPool.filter {
                             it.title.contains(q, true) || it.originalTitle.contains(q, true)
                         }
                         if (poolHit.isNotEmpty()) poolHit
-                        else if (studio.isAnimeStudio) api.searchAnime(q).take(2)
+                        else if (studio.isAnimeStudio) emptyList()
                         else api.searchTmdbMulti(q).ifEmpty { api.searchTvMaze(q) }.take(2)
                     }
                     val safetyPool = if (studio.isAnimeStudio) enrichedAnime else (enrichedTrending + enrichedMovies)
@@ -364,8 +381,17 @@ class MediaCatalogRepository(
             }
         }.associate { it.await() }
 
+        val heroWithLogos = heroItems.map { hero ->
+            async {
+                val tid = hero.tmdbId ?: return@async hero
+                val isMov = hero.type == MediaType.MOVIE
+                val logo = api.fetchTmdbTitleLogo(tid, isMovie = isMov, preferArabic = true)
+                if (logo != null) hero.copy(titleLogoUrl = logo) else hero
+            }
+        }.map { it.await() }
+
         CatalogSnapshot(
-            heroItems = heroItems,
+            heroItems = heroWithLogos,
             trendingShows = enrichedTrending.filter { !it.posterUrl.isNullOrBlank() }.take(20),
             popularMovies = enrichedMovies.filter { !it.posterUrl.isNullOrBlank() }.take(18),
             topRatedMovies = enrichedTopMovies.filter { !it.posterUrl.isNullOrBlank() }.take(10),
@@ -385,6 +411,11 @@ class MediaCatalogRepository(
             isLiveLoaded = isTmdbActive || rawShows.isNotEmpty() || rawTopAnime.isNotEmpty(),
             isTmdbActive = isTmdbActive
         )
+    }
+
+    suspend fun fetchTitleLogo(item: MediaItem, preferArabic: Boolean = true): String? {
+        val tid = item.tmdbId ?: return null
+        return api.fetchTmdbTitleLogo(tid, isMovie = item.type == MediaType.MOVIE, preferArabic = preferArabic)
     }
 
     suspend fun searchAll(query: String, userLibrary: List<LibraryItemEntity>): List<MediaItem> = coroutineScope {
@@ -441,45 +472,73 @@ class MediaCatalogRepository(
         userLibrary: List<LibraryItemEntity>
     ): List<MediaItem> = coroutineScope {
         val genrePrefs = buildGenrePreferenceWeights(userLibrary)
-        val primaryDef = async {
-            when {
-                studio.isAnimeStudio && studio.jikanProducerId != null ->
-                    api.fetchAnimeByProducer(studio.jikanProducerId)
-                studio.tmdbNetworkId != null ->
-                    api.fetchTmdbByNetwork(studio.tmdbNetworkId)
-                studio.tmdbCompanyId != null ->
-                    api.fetchTmdbByCompany(studio.tmdbCompanyId)
-                else -> emptyList()
-            }
+        studioWorksCache[studio.id]?.takeIf { it.size >= 6 }?.let { cached ->
+            return@coroutineScope cached.map { attachSmartMatch(it, genrePrefs) }
         }
-        val primary = primaryDef.await()
+        val primary = when {
+            studio.id == "crunchyroll" ->
+                api.fetchAniListPopularSimulcast(limit = 20)
+                    .ifEmpty { studio.jikanProducerId?.let { api.fetchAnimeByProducer(it) }.orEmpty() }
+            studio.isAnimeStudio ->
+                api.fetchAniListByStudio(studio.name, limit = 20)
+                    .ifEmpty { studio.jikanProducerId?.let { api.fetchAnimeByProducer(it) }.orEmpty() }
+            studio.tmdbNetworkId != null ->
+                api.fetchTmdbByNetwork(studio.tmdbNetworkId)
+            studio.tmdbCompanyId != null ->
+                api.fetchTmdbByCompany(studio.tmdbCompanyId)
+            else -> emptyList()
+        }
         if (primary.size >= 6) {
-            return@coroutineScope primary
+            val cleaned = primary
                 .filter { !it.posterUrl.isNullOrBlank() }
                 .distinctBy { it.id }
-                .map { attachSmartMatch(it, genrePrefs) }
+            studioWorksCache[studio.id] = cleaned
+            return@coroutineScope cleaned.map { attachSmartMatch(it, genrePrefs) }
         }
 
-        val fallbackDefs = studio.fallbackQueries.map { q ->
-            async {
-                if (studio.isAnimeStudio) api.searchAnime(q).take(4)
-                else (api.searchTmdbMulti(q).ifEmpty { api.searchTvMaze(q) }).take(4)
+        val fallbackItems = mutableListOf<MediaItem>()
+        if (studio.isAnimeStudio) {
+            // Sequential fallback prevents triggering Jikan HTTP 429 rate limits
+            for (q in studio.fallbackQueries) {
+                val hits = api.searchAnime(q).take(4)
+                fallbackItems.addAll(hits)
+                if (fallbackItems.size >= 14) break
             }
+        } else {
+            val fallbackDefs = studio.fallbackQueries.map { q ->
+                async { (api.searchTmdbMulti(q).ifEmpty { api.searchTvMaze(q) }).take(4) }
+            }
+            fallbackItems.addAll(fallbackDefs.flatMap { it.await() })
         }
-        val combined = (primary + fallbackDefs.flatMap { it.await() })
+        val combined = (primary + fallbackItems)
             .filter { !it.posterUrl.isNullOrBlank() }
             .distinctBy { it.id }
-            .map { attachSmartMatch(it, genrePrefs) }
+        if (combined.isNotEmpty()) {
+            studioWorksCache[studio.id] = combined
+            return@coroutineScope combined.map { attachSmartMatch(it, genrePrefs) }
+        }
 
-        if (combined.isNotEmpty()) combined
-        else if (studio.isAnimeStudio) api.fetchTopAnime().map { attachSmartMatch(it, genrePrefs) }
-        else api.fetchPopularShows().take(16).map { attachSmartMatch(it, genrePrefs) }
+        val safety = if (studio.isAnimeStudio) api.fetchTopAnime() else api.fetchPopularShows().take(16)
+        safety.map { attachSmartMatch(it, genrePrefs) }
     }
 
     suspend fun resolveImdbId(item: MediaItem): String? {
         if (!item.imdbId.isNullOrBlank()) return item.imdbId
-        val tId = item.tmdbId ?: return null
-        return api.fetchTmdbExternalImdbId(tId, item.type == MediaType.MOVIE)
+        val tId = item.tmdbId
+        if (tId != null) {
+            return api.fetchTmdbExternalImdbId(tId, item.type == MediaType.MOVIE)
+        }
+        // Cross-lookup for Jikan anime / TVMaze titles missing direct TMDB IDs so Stremio addons resolve streams
+        if (api.hasTmdbKey()) {
+            val query = item.originalTitle.ifBlank { item.title }
+            val hits = runCatching { api.searchTmdbMulti(query) }.getOrDefault(emptyList())
+            val best = hits.firstOrNull { it.tmdbId != null }
+            if (best?.tmdbId != null) {
+                val resolved = api.fetchTmdbExternalImdbId(best.tmdbId, best.type == MediaType.MOVIE)
+                if (!resolved.isNullOrBlank()) return resolved
+            }
+        }
+        return null
     }
 
     suspend fun resolveTrailerUrl(item: MediaItem): String? {
@@ -544,11 +603,23 @@ class MediaCatalogRepository(
             }
         deferreds.forEach { sources.addAll(it.await()) }
 
-        // Smart Source ranking: Debrid/direct HTTPS first, then quality/stability/latency
+        fun qualityScore(q: String): Int = when {
+            q.contains("4K", true) || q.contains("2160", true) -> 4
+            q.contains("1440", true) -> 3
+            q.contains("1080", true) -> 2
+            q.contains("720", true) -> 1
+            else -> 0
+        }
+
+        // Smart Source ranking: Debrid cached -> Direct HTTPS -> Highest-seeder P2P torrents -> Quality -> Arabic support
         sources.distinctBy { it.url }
             .sortedWith(
-                compareByDescending<StreamSource> { it.isDirect }
+                compareByDescending<StreamSource> { it.isDebridCached && it.isDirect }
+                    .thenByDescending { it.isDirect }
                     .thenByDescending { it.isDebridCached }
+                    .thenByDescending { if (it.isTorrent) it.seeders else Int.MAX_VALUE }
+                    .thenByDescending { qualityScore(it.quality) }
+                    .thenByDescending { it.hasArabicTrack }
                     .thenByDescending { it.stabilityScore }
                     .thenBy { it.latencyMs }
             )

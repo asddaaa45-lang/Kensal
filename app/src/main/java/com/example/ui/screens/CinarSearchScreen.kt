@@ -58,6 +58,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -107,6 +109,7 @@ fun CinarSearchScreen(
 ) {
     val accentPrimary = LocalCinarAccentPrimary.current
     val accentSecondary = LocalCinarAccentSecondary.current
+    val haptic = LocalHapticFeedback.current
     var filterType by remember { mutableStateOf<MediaType?>(null) }
     var searchRefineMode by remember { mutableStateOf("ALL") }
 
@@ -253,6 +256,24 @@ fun CinarSearchScreen(
                                 "TOP_RATED" -> typeFiltered.filter { it.rating >= 8.0 }
                                 "RECENT" -> typeFiltered.filter { it.year >= 2024 }
                                 "CLASSIC" -> typeFiltered.filter { it.year in 1900..2009 }
+                                "MYSTERY" -> typeFiltered.filter { item ->
+                                    item.genres.any {
+                                        it.contains("Mystery", true) || it.contains("Thriller", true) ||
+                                            it.contains("غموض") || it.contains("إثارة")
+                                    } || item.atmosphereTag.contains("غموض") || item.atmosphereTag.contains("Mystery", true)
+                                }
+                                "SCIFI" -> typeFiltered.filter { item ->
+                                    item.genres.any {
+                                        it.contains("Sci-Fi", true) || it.contains("Science", true) ||
+                                            it.contains("خيال علمي") || it.contains("Fantasy", true) || it.contains("خيال")
+                                    } || item.atmosphereTag.contains("خيال")
+                                }
+                                "ANIME_JP" -> typeFiltered.filter { item ->
+                                    item.type == MediaType.ANIME ||
+                                        item.country.contains("JP", true) ||
+                                        item.country.contains("Japan", true) ||
+                                        item.country.contains("اليابان")
+                                }
                                 else -> typeFiltered
                             }
                             if (typeFiltered.isNotEmpty()) {
@@ -261,7 +282,10 @@ fun CinarSearchScreen(
                                         Triple("ALL", "الكل", "All"),
                                         Triple("TOP_RATED", "تقييم +٨.٠", "8.0+ Rated"),
                                         Triple("RECENT", "حديث ٢٠٢٤+", "2024+ New"),
-                                        Triple("CLASSIC", "كلاسيك < ٢٠١٠", "Classic <2010")
+                                        Triple("CLASSIC", "كلاسيك < ٢٠١٠", "Classic <2010"),
+                                        Triple("MYSTERY", "غموض", "Mystery"),
+                                        Triple("SCIFI", "خيال علمي", "Sci-Fi"),
+                                        Triple("ANIME_JP", "ياباني", "Japanese")
                                     )
                                     LazyRow(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -271,17 +295,21 @@ fun CinarSearchScreen(
                                             val active = searchRefineMode == key
                                             val interaction = remember { MutableInteractionSource() }
                                             Surface(
-                                                onClick = { searchRefineMode = key },
+                                                onClick = {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    searchRefineMode = key
+                                                },
                                                 interactionSource = interaction,
                                                 shape = RoundedCornerShape(50),
-                                                color = if (active) accentPrimary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                                                color = if (active) accentPrimary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
                                                 border = BorderStroke(
                                                     1.dp,
-                                                    if (active) accentPrimary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                                    if (active) accentPrimary else CinarWarmStone.copy(alpha = 0.35f)
                                                 ),
                                                 modifier = Modifier
                                                     .height(48.dp)
                                                     .cinarPressScale(interaction, 0.95f)
+                                                    .testTag("search_refine_$key")
                                             ) {
                                                 Box(
                                                     contentAlignment = Alignment.Center,
@@ -290,8 +318,8 @@ fun CinarSearchScreen(
                                                     Text(
                                                         text = CinarStrings.t(ar, en),
                                                         style = MaterialTheme.typography.labelMedium,
-                                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                                        color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                                                        fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                                                        color = if (active) MaterialTheme.colorScheme.onPrimary else CinarPureWhite
                                                     )
                                                 }
                                             }

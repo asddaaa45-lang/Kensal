@@ -3,6 +3,7 @@ package com.example
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -57,6 +58,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -65,6 +67,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -82,6 +85,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlurEffect
@@ -95,9 +99,11 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -109,8 +115,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.Coil
 import coil.ImageLoader
+import coil.compose.AsyncImage
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
+import kotlin.math.cos
 import com.example.core.BackgroundTheme
 import com.example.core.CinarStrings
 import com.example.core.LibraryStatus
@@ -128,10 +140,15 @@ import com.example.ui.components.CinarProfileAvatar
 import com.example.ui.components.CinarRatingPill
 import com.example.ui.components.CinarSpotlightOverlay
 import com.example.ui.components.CinarTrailerSheet
+import com.example.ui.components.CinarVolumeController
+import com.example.ui.components.CinarVolumeHudOverlay
 import com.example.ui.components.GlassCircleIconButton
+import com.example.ui.components.GuidePosterSample
+import com.example.ui.components.LocalCinarVolumeController
 import com.example.ui.components.cinarPressScale
 import com.example.ui.components.cinarRoyalGlowText
 import com.example.ui.components.cinarShimmerSweep
+import androidx.compose.ui.zIndex
 import com.example.ui.screens.CinarAddonGuideScreen
 import com.example.ui.screens.CinarAddonHubScreen
 import com.example.ui.screens.CinarAiScreen
@@ -173,29 +190,56 @@ import kotlin.math.absoluteValue
 import kotlin.math.sin
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        @Volatile
+        private var coilConfigured = false
+    }
+
+    private lateinit var volumeController: CinarVolumeController
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         // STEP 1: Mandatory App Check init with launch intent BEFORE Compose UI, ViewModels, or Firebase calls
         configureAppCheck(this, intent)
+        volumeController = CinarVolumeController(applicationContext)
 
-        // STEP 2: Fast shared Coil image loader (memory + 120MB disk cache + calm crossfade)
-        Coil.setImageLoader {
-            ImageLoader.Builder(applicationContext)
-                .memoryCache {
-                    MemoryCache.Builder(applicationContext)
-                        .maxSizePercent(0.25)
-                        .build()
+        // STEP 2: Configure shared Coil ImageLoader once per process (avoid rebuilding OkHttp/DiskCache on recreate)
+        if (!coilConfigured) {
+            synchronized(MainActivity::class.java) {
+                if (!coilConfigured) {
+                    coilConfigured = true
+                    Coil.setImageLoader {
+                        val imgDispatcher = Dispatcher().apply {
+                            maxRequests = 48
+                            maxRequestsPerHost = 12
+                        }
+                        val imgHttpClient = OkHttpClient.Builder()
+                            .dispatcher(imgDispatcher)
+                            .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
+                            .connectTimeout(8, TimeUnit.SECONDS)
+                            .readTimeout(10, TimeUnit.SECONDS)
+                            .build()
+                        ImageLoader.Builder(applicationContext)
+                            .okHttpClient(imgHttpClient)
+                            .memoryCache {
+                                MemoryCache.Builder(applicationContext)
+                                    .maxSizePercent(0.25)
+                                    .build()
+                            }
+                            .diskCache {
+                                DiskCache.Builder()
+                                    .directory(cacheDir.resolve("cinar_img_cache"))
+                                    .maxSizeBytes(180L * 1024L * 1024L)
+                                    .build()
+                            }
+                            .allowRgb565(true)
+                            .crossfade(140)
+                            .respectCacheHeaders(false)
+                            .build()
+                    }
                 }
-                .diskCache {
-                    DiskCache.Builder()
-                        .directory(cacheDir.resolve("cinar_img_cache"))
-                        .maxSizeBytes(120L * 1024L * 1024L)
-                        .build()
-                }
-                .crossfade(220)
-                .respectCacheHeaders(false)
-                .build()
+            }
         }
 
         // STEP 3: Full-bleed edge-to-edge display
@@ -207,7 +251,8 @@ class MainActivity : ComponentActivity() {
 
             CompositionLocalProvider(
                 LocalIsArabic provides settings.isArabic,
-                LocalLayoutDirection provides if (settings.isArabic) LayoutDirection.Rtl else LayoutDirection.Ltr
+                LocalLayoutDirection provides if (settings.isArabic) LayoutDirection.Rtl else LayoutDirection.Ltr,
+                LocalCinarVolumeController provides volumeController
             ) {
                 CINARTheme(
                     darkTheme = settings.darkTheme,
@@ -217,10 +262,43 @@ class MainActivity : ComponentActivity() {
                     displaySettings = settings.displaySettings,
                     posterStyleSettings = settings.posterSettings
                 ) {
-                    CinarAppRoot(vm = vm)
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        CinarAppRoot(vm = vm)
+                        CinarVolumeHudOverlay(
+                            controller = volumeController,
+                            modifier = Modifier.zIndex(999f)
+                        )
+                    }
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::volumeController.isInitialized) {
+            volumeController.syncFromSystem()
+        }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (::volumeController.isInitialized) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_VOLUME_UP -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) volumeController.adjustByStep(1)
+                    return true
+                }
+                KeyEvent.KEYCODE_VOLUME_DOWN -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) volumeController.adjustByStep(-1)
+                    return true
+                }
+                KeyEvent.KEYCODE_VOLUME_MUTE -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) volumeController.toggleMute()
+                    return true
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
     }
 }
 
@@ -254,6 +332,7 @@ private sealed interface OverlayRoute {
 @Composable
 private fun CinarAppRoot(vm: CinarViewModel) {
     val context = LocalContext.current
+    val settingsLoaded by vm.settingsLoaded.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val profiles by vm.profiles.collectAsStateWithLifecycle()
     val activeProfile = remember(profiles, settings.activeProfileId) {
@@ -354,7 +433,7 @@ private fun CinarAppRoot(vm: CinarViewModel) {
 
     LaunchedEffect(Unit) {
         if (showSplash) {
-            delay(1250)
+            delay(1480)
             showSplash = false
         }
     }
@@ -371,10 +450,30 @@ private fun CinarAppRoot(vm: CinarViewModel) {
         profilesLoaded = true
     }
 
-    LaunchedEffect(settings.onboardingCompleted, settings.spotlightCompleted, showSplash) {
-        if (settings.onboardingCompleted && !settings.spotlightCompleted && !showSplash) {
+    LaunchedEffect(settingsLoaded) {
+        if (settingsLoaded && (!settings.displaySettings.openingAnimationEnabled || settings.reducedMotion)) {
+            showSplash = false
+        }
+    }
+
+    LaunchedEffect(settings.onboardingCompleted, settings.spotlightCompleted, showSplash, settingsLoaded) {
+        if (settingsLoaded && settings.onboardingCompleted && !settings.spotlightCompleted && !showSplash) {
             showSpotlight = true
         }
+    }
+
+    if (!settingsLoaded) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xFF040504))
+        ) {
+            CinarOpeningRevealOverlay(
+                visible = showSplash,
+                onDismiss = { showSplash = false }
+            )
+        }
+        return
     }
 
     if ((!settings.onboardingCompleted || (profilesLoaded && profiles.isEmpty())) && !onboardingDismissedThisSession) {
@@ -401,15 +500,16 @@ private fun CinarAppRoot(vm: CinarViewModel) {
                         isArabic = isAr,
                         monthlyGoal = goal
                     )
-                    showSpotlight = true
+                    showSpotlight = false
                 },
                 franchiseAvatars = franchiseAvatars,
                 loadingFranchiseId = loadingFranchiseId,
                 onLoadFranchise = { fr -> vm.loadFranchiseAvatars(fr) },
                 onPreloadFranchises = { vm.preloadTopFranchises() },
-                featuredPosters = (homeState.heroItems + homeState.popularMovies + homeState.trendingShows + homeState.topAnime)
+                featuredPosters = (homeState.heroItems + homeState.topRatedMovies + homeState.popularMovies + homeState.trendingShows + homeState.topAnime)
+                    .filter { (it.posterUrl?.startsWith("http") == true) || (it.backdropUrl?.startsWith("http") == true) }
                     .distinctBy { it.id }
-                    .take(10)
+                    .take(12)
             )
             CinarOpeningRevealOverlay(
                 visible = showSplash,
@@ -491,16 +591,28 @@ private fun CinarAppRoot(vm: CinarViewModel) {
             Row(modifier = Modifier.fillMaxSize()) {
                 if (useRail && overlay is OverlayRoute.None) {
                     NavigationRail(
-                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
+                        containerColor = Color(0xFF0A0D09),
+                        header = {
+                            Spacer(Modifier.height(10.dp))
+                            CinarCrestLogo(sizeDp = 42.dp, showGlowRing = true)
+                            Spacer(Modifier.height(8.dp))
+                        }
                     ) {
-                        Spacer(Modifier.height(24.dp))
+                        Spacer(Modifier.height(8.dp))
                         val railTab = MainTab.entries[tabPagerState.targetPage]
                         MainTab.entries.forEach { tab ->
                             NavigationRailItem(
                                 selected = railTab == tab,
                                 onClick = { navigateToTab(tab) },
                                 icon = { Icon(tab.icon, contentDescription = tab.labelEn) },
-                                label = { Text(CinarStrings.t(tab.labelAr, tab.labelEn)) }
+                                label = { Text(CinarStrings.t(tab.labelAr, tab.labelEn), maxLines = 1) },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = CinarPureWhite,
+                                    selectedTextColor = CinarPureWhite,
+                                    indicatorColor = Color(0xFF283222),
+                                    unselectedIconColor = CinarPureWhite.copy(alpha = 0.56f),
+                                    unselectedTextColor = CinarPureWhite.copy(alpha = 0.56f)
+                                )
                             )
                         }
                     }
@@ -586,6 +698,8 @@ private fun CinarAppRoot(vm: CinarViewModel) {
                                 },
                                 onRemoveFromLibrary = { vm.removeFromLibrary(it) },
                                 onToggleEpisodeWatched = { id, s, e, w -> vm.toggleEpisodeWatched(id, s, e, w) },
+                                reminders = reminders,
+                                onToggleReminder = { vm.toggleReminder(it) },
                                 onSimilarClick = { sim -> vm.openDetails(sim, pushToStack = true) },
                                 onLoadAiInsights = { item, force -> vm.generateAiDetailInsights(item, force) },
                                 onAskAiRecap = { item ->
@@ -830,35 +944,35 @@ private fun CinarAppRoot(vm: CinarViewModel) {
                             )
                             HorizontalPager(
                                 state = tabPagerState,
-                                beyondViewportPageCount = 1,
+                                beyondViewportPageCount = 0,
                                 flingBehavior = pagerFling,
                                 key = { MainTab.entries[it].route },
-                                modifier = Modifier.fillMaxSize()
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clipToBounds()
                             ) { page ->
                             val activeTab = MainTab.entries[page]
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
+                                    .clipToBounds()
                                     .graphicsLayer {
+                                        clip = true
                                         if (!settings.reducedMotion) {
                                             val signedOffset = (tabPagerState.currentPage - page) + tabPagerState.currentPageOffsetFraction
                                             val absOffset = signedOffset.absoluteValue.coerceIn(0f, 1f)
-                                            val smoothEase = absOffset * absOffset
+                                            // Arc is strictly 0 at rest (0f and 1f), peaking smoothly at mid-swipe (0.5f)
+                                            // so offscreen neighbor tabs NEVER bleed or cast a dark strip onto the active tab.
+                                            val swipeArc = sin(absOffset * PI).toFloat()
                                             val dirSign = if (isRtl) -1f else 1f
-                                            val depthScale = 1f - 0.045f * absOffset
+                                            val depthScale = 1f - 0.035f * swipeArc
                                             cameraDistance = 16f * density
                                             scaleX = depthScale
                                             scaleY = depthScale
-                                            rotationY = (signedOffset * -3.6f * dirSign).coerceIn(-4.2f, 4.2f)
-                                            translationX = signedOffset * size.width * 0.075f * dirSign
-                                            translationY = 10f * smoothEase * density
-                                            alpha = (1f - 0.30f * smoothEase).coerceIn(0.64f, 1f)
-                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                                val blurPx = 16f * absOffset * density
-                                                renderEffect = if (blurPx > 0.6f) {
-                                                    BlurEffect(blurPx, blurPx, TileMode.Decal)
-                                                } else null
-                                            }
+                                            rotationY = (signedOffset * -2.8f * swipeArc * dirSign).coerceIn(-3.2f, 3.2f)
+                                            translationX = 0f
+                                            translationY = 6f * swipeArc * density
+                                            alpha = (1f - 0.16f * swipeArc).coerceIn(0.82f, 1f)
                                         }
                                     }
                             ) {
@@ -899,6 +1013,7 @@ private fun CinarAppRoot(vm: CinarViewModel) {
                                         "CINAR VIBE"
                                     )
                                 },
+                                onOpenTour = { showSpotlight = true },
                                 onRetry = { vm.loadCatalog() }
                             )
 
@@ -993,10 +1108,11 @@ private fun CinarAppRoot(vm: CinarViewModel) {
                                             val absOffset = ((tabPagerState.currentPage - page) + tabPagerState.currentPageOffsetFraction)
                                                 .absoluteValue
                                                 .coerceIn(0f, 1f)
+                                            val swipeArc = sin(absOffset * PI).toFloat()
                                             alpha = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                                0.22f * absOffset * absOffset
+                                                0.16f * swipeArc
                                             } else {
-                                                0.42f * absOffset
+                                                0.28f * swipeArc
                                             }
                                         }
                                         .background(
@@ -1051,6 +1167,17 @@ private fun CinarAppRoot(vm: CinarViewModel) {
                             onClick = { vm.dismissQuickPreview(); vm.preparePlayer(preview) },
                             modifier = Modifier.weight(1f)
                         )
+                        GlassCircleIconButton(
+                            icon = Icons.Rounded.PlayCircle,
+                            contentDescription = CinarStrings.t("الإعلان الرسمي", "Official Trailer"),
+                            tint = CinarChampagneGold,
+                            containerColor = Color(0xFF1A2116),
+                            onClick = {
+                                vm.dismissQuickPreview()
+                                vm.openTrailer(preview)
+                            },
+                            tag = "quick_preview_trailer_button"
+                        )
                         val detailInteraction = remember { MutableInteractionSource() }
                         Surface(
                             onClick = {
@@ -1064,7 +1191,7 @@ private fun CinarAppRoot(vm: CinarViewModel) {
                             border = BorderStroke(1.dp, accentPrimary.copy(alpha = 0.42f)),
                             modifier = Modifier.height(50.dp).cinarPressScale(detailInteraction, 0.96f)
                         ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 18.dp)) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 16.dp)) {
                                 Text(CinarStrings.t("التفاصيل", "Details"), fontWeight = FontWeight.Bold, color = CinarChampagneGold)
                             }
                         }
@@ -1139,9 +1266,26 @@ private fun CinarAppRoot(vm: CinarViewModel) {
             }
         )
 
-        // Interactive Replayable Spotlight Walkthrough Overlay
+        // Interactive Mandatory CINAR Academy Walkthrough Overlay (no skip until graduated on first run)
         if (showSpotlight && !showSplash) {
+            val academyPosters = remember(homeState.heroItems, homeState.popularMovies, homeState.topAnime) {
+                (homeState.heroItems + homeState.popularMovies + homeState.topAnime)
+                    .filter { !it.posterUrl.isNullOrBlank() || !it.backdropUrl.isNullOrBlank() }
+                    .distinctBy { it.id }
+                    .take(8)
+                    .map {
+                        GuidePosterSample(
+                            id = it.id,
+                            title = it.title,
+                            tag = it.type.label(settings.isArabic),
+                            rating = String.format(java.util.Locale.US, "%.1f", it.rating),
+                            imageUrl = it.posterUrl ?: it.backdropUrl.orEmpty()
+                        )
+                    }
+            }
             CinarSpotlightOverlay(
+                isMandatoryFirstRun = !settings.spotlightCompleted,
+                featuredPosters = academyPosters,
                 onOpenAddonGuide = {
                     showSpotlight = false
                     vm.setSpotlightCompleted(true)
@@ -1292,7 +1436,7 @@ private fun CinarOpeningRevealOverlay(
     AnimatedVisibility(
         visible = visible,
         enter = fadeIn(tween(140)),
-        exit = fadeOut(tween(380))
+        exit = fadeOut(tween(420, easing = FastOutSlowInEasing))
     ) {
         val splashOlive = LocalCinarIconGlowCrimson.current
         val splashStone = LocalCinarIconGlowYellow.current
@@ -1300,40 +1444,44 @@ private fun CinarOpeningRevealOverlay(
         LaunchedEffect(Unit) { entered = true }
 
         val emblemScale by animateFloatAsState(
-            targetValue = if (entered) 1f else 0.78f,
-            animationSpec = spring(dampingRatio = 0.70f, stiffness = Spring.StiffnessMediumLow),
+            targetValue = if (entered) 1f else 0.72f,
+            animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMediumLow),
             label = "splash_scale"
         )
         val apertureProgress by animateFloatAsState(
             targetValue = if (entered) 1f else 0f,
-            animationSpec = tween(durationMillis = 820, easing = FastOutSlowInEasing),
+            animationSpec = tween(durationMillis = 980, easing = FastOutSlowInEasing),
             label = "splash_aperture"
+        )
+        val streakProgress by animateFloatAsState(
+            targetValue = if (entered) 1f else 0f,
+            animationSpec = tween(durationMillis = 860, delayMillis = 80, easing = FastOutSlowInEasing),
+            label = "splash_streak"
         )
         val textAlpha by animateFloatAsState(
             targetValue = if (entered) 1f else 0f,
-            animationSpec = tween(durationMillis = 520, delayMillis = 160, easing = FastOutSlowInEasing),
+            animationSpec = tween(durationMillis = 540, delayMillis = 190, easing = FastOutSlowInEasing),
             label = "splash_text_alpha"
         )
+        val textLift by animateFloatAsState(
+            targetValue = if (entered) 0f else 18f,
+            animationSpec = tween(durationMillis = 620, delayMillis = 170, easing = FastOutSlowInEasing),
+            label = "splash_text_lift"
+        )
         val wordSpacing by animateFloatAsState(
-            targetValue = if (entered) 10f else 18f,
-            animationSpec = tween(durationMillis = 720, delayMillis = 120, easing = FastOutSlowInEasing),
+            targetValue = if (entered) 11f else 21f,
+            animationSpec = tween(durationMillis = 820, delayMillis = 110, easing = FastOutSlowInEasing),
             label = "splash_letter_spacing"
         )
-
+        val lineProgress by animateFloatAsState(
+            targetValue = if (entered) 1f else 0f,
+            animationSpec = tween(durationMillis = 1320, easing = FastOutSlowInEasing),
+            label = "splash_line_progress"
+        )
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(
-                            splashOlive.copy(alpha = 0.18f * apertureProgress),
-                            splashStone.copy(alpha = 0.08f * apertureProgress),
-                            Color.Transparent
-                        ),
-                        radius = 840f
-                    )
-                )
+                .background(Color(0xFF050605))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -1341,67 +1489,94 @@ private fun CinarOpeningRevealOverlay(
                 ),
             contentAlignment = Alignment.Center
         ) {
-            // Precision animated cinema-aperture orbit rings behind crest
-            Canvas(modifier = Modifier.size(240.dp)) {
-                val cx = size.width / 2f
-                val cy = size.height / 2f
-                val outerR = (size.minDimension / 2f) * (0.72f + 0.26f * apertureProgress)
-                val innerR = (size.minDimension / 2f) * 0.56f
-                drawCircle(
-                    color = splashStone.copy(alpha = 0.16f * (1f - apertureProgress * 0.35f)),
-                    radius = outerR,
-                    style = Stroke(width = 1.dp.toPx())
-                )
-                drawArc(
-                    color = splashStone.copy(alpha = 0.58f),
-                    startAngle = -90f + apertureProgress * 125f,
-                    sweepAngle = 72f,
-                    useCenter = false,
-                    topLeft = Offset(cx - innerR, cy - innerR),
-                    size = Size(innerR * 2f, innerR * 2f),
-                    style = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round)
-                )
-                drawArc(
-                    color = splashOlive.copy(alpha = 0.68f),
-                    startAngle = 90f - apertureProgress * 110f,
-                    sweepAngle = 86f,
-                    useCenter = false,
-                    topLeft = Offset(cx - innerR, cy - innerR),
-                    size = Size(innerR * 2f, innerR * 2f),
-                    style = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round)
-                )
-            }
+            // Soft Matte Obsidian dual olive-stone cinema spotlight wash
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                splashOlive.copy(alpha = 0.24f * apertureProgress),
+                                splashStone.copy(alpha = 0.08f * apertureProgress),
+                                Color(0xCC030403)
+                            ),
+                            radius = 920f
+                        )
+                    )
+            )
+
+            // Soft Matte Obsidian ambient halo behind pure geometric C emblem
+            Box(
+                modifier = Modifier
+                    .size(220.dp)
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                splashOlive.copy(alpha = 0.22f * apertureProgress),
+                                splashStone.copy(alpha = 0.08f * apertureProgress),
+                                Color.Transparent
+                            )
+                        )
+                    )
+            )
 
             Column(
                 modifier = Modifier.scale(emblemScale),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 CinarCrestLogo(
-                    sizeDp = 110.dp,
-                    showGlowRing = true,
-                    ringWidth = 2.dp,
-                    modifier = Modifier.cinarShimmerSweep(alpha = 0.18f, durationMillis = 1500)
+                    sizeDp = 122.dp,
+                    showGlowRing = false,
+                    ringWidth = 1.6.dp
                 )
                 Text(
                     text = "CINAR",
                     style = cinarRoyalGlowText(
                         MaterialTheme.typography.displayLarge.copy(
-                            fontSize = 44.sp,
+                            fontSize = 46.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = wordSpacing.sp
                         ),
-                        crimsonAlpha = 0.32f,
-                        blurRadius = 12f
+                        crimsonAlpha = 0.52f,
+                        blurRadius = 6f
                     ),
-                    color = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.alpha(textAlpha)
+                    color = CinarPureWhite,
+                    modifier = Modifier
+                        .alpha(textAlpha)
+                        .graphicsLayer { translationY = textLift }
                 )
                 Text(
-                    text = "سينار • فخامة السينما الهادئة",
+                    text = "سينار • صالة السينما الهادئة",
                     style = MaterialTheme.typography.labelLarge,
                     color = CinarRoyalYellow,
-                    modifier = Modifier.alpha(textAlpha)
+                    modifier = Modifier
+                        .alpha(textAlpha * 0.92f)
+                        .graphicsLayer { translationY = textLift * 1.15f }
+                )
+            }
+
+            // Minimalist bottom cinema reel loading hairline
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 36.dp)
+                    .width(124.dp)
+                    .height(2.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(CinarPureWhite.copy(alpha = 0.12f))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(lineProgress)
+                        .height(2.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(splashOlive, CinarPureWhite, splashStone)
+                            )
+                        )
                 )
             }
         }
@@ -1427,12 +1602,12 @@ private fun FloatingCinarBottomBar(
     val density = LocalDensity.current
     val isNoir = display.backgroundTheme == BackgroundTheme.QUIET_OLIVE_NOIR ||
         display.backgroundTheme == BackgroundTheme.MONOCHROME_NOIR
-    val oliveGlow = Color(0xFF8E9C82)
-    val stoneGlow = Color(0xFFB3AEA2)
+    val oliveGlow = Color(0xFF8FA37D)
+    val stoneGlow = Color(0xFFB8B3A6)
     val tabCount = MainTab.entries.size
 
     val pillBgBrush = if (isNoir) {
-        Brush.horizontalGradient(listOf(Color(0xFF2B3327), Color(0xFF1B2118)))
+        Brush.horizontalGradient(listOf(Color(0xFF2D3826), Color(0xFF1A2216)))
     } else {
         Brush.horizontalGradient(
             listOf(
@@ -1498,16 +1673,10 @@ private fun FloatingCinarBottomBar(
                             val pos = pagerPositionProvider()
                             val frac = (pos - pos.toInt()).absoluteValue
                             val wave = sin(frac * PI).toFloat()
-                            val elasticStretch = if (reducedMotion) 1f else 1f + 0.14f * wave
+                            val elasticStretch = if (reducedMotion) 1f else 1f + 0.12f * wave
                             translationX = dirSign * slotWidthPx * pos
                             scaleX = elasticStretch
-                            scaleY = if (reducedMotion) 1f else 1f - 0.04f * wave
-                            if (!reducedMotion && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                val motionBlurX = 6f * wave * density.density
-                                renderEffect = if (motionBlurX > 0.6f) {
-                                    BlurEffect(motionBlurX, 0.8f * wave * density.density, TileMode.Decal)
-                                } else null
-                            }
+                            scaleY = if (reducedMotion) 1f else 1f - 0.03f * wave
                         }
                         .padding(horizontal = 2.dp)
                         .clip(RoundedCornerShape(23.dp))

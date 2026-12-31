@@ -4,6 +4,9 @@ import android.content.Intent
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,6 +20,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -50,13 +54,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -77,6 +84,7 @@ import com.example.core.formatTimeMs
 import com.example.data.repository.RoomMessageModel
 import com.example.data.repository.WatchRoomModel
 import com.example.ui.components.CinarAmbientBackground
+import com.example.ui.components.CinarGlowEmoji
 import com.example.ui.components.CinarLuxuryGlassCard
 import com.example.ui.components.CinarMetaPill
 import com.example.ui.components.GlassCircleIconButton
@@ -123,7 +131,21 @@ fun CinarWatchRoomScreen(
     var chatInput by remember { mutableStateOf("") }
     var localPosMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(1L) }
+    var floatingReaction by remember { mutableStateOf<String?>(null) }
+    var floatingReactionSeq by remember { mutableIntStateOf(0) }
+    val floatProgress = remember { Animatable(0f) }
     val chatListState = rememberLazyListState()
+
+    LaunchedEffect(floatingReactionSeq) {
+        if (floatingReactionSeq > 0 && floatingReaction != null) {
+            floatProgress.snapTo(0f)
+            floatProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 1150, easing = FastOutSlowInEasing)
+            )
+            floatingReaction = null
+        }
+    }
 
     val streamUrl = room?.streamUrl?.takeIf { it.isNotBlank() }
         ?: "https://d2zihajmogu5jn.cloudfront.net/sintel/master.m3u8"
@@ -319,6 +341,27 @@ fun CinarWatchRoomScreen(
                         )
                     }
                 }
+                floatingReaction?.let { activeEmoji ->
+                    val p = floatProgress.value
+                    val yOffset = (-12f - 108f * p).dp
+                    val popScale = if (p < 0.18f) 0.65f + (p / 0.18f) * 0.55f else 1.2f - (p * 0.25f)
+                    val fadeAlpha = if (p < 0.7f) 1f else (1f - (p - 0.7f) / 0.3f).coerceIn(0f, 1f)
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 18.dp, bottom = 10.dp)
+                            .offset(y = yOffset)
+                            .scale(popScale)
+                            .alpha(fadeAlpha)
+                    ) {
+                        CinarGlowEmoji(
+                            emoji = activeEmoji,
+                            sizeSp = 28,
+                            glowSizeDp = 46.dp,
+                            tint = CinarPureWhite
+                        )
+                    }
+                }
             }
 
             // Synced Playback Controls
@@ -503,6 +546,8 @@ fun CinarWatchRoomScreen(
                         Surface(
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                floatingReaction = emoji
+                                floatingReactionSeq++
                                 onSendMessage(emoji)
                             },
                             interactionSource = reactInteraction,
@@ -515,7 +560,12 @@ fun CinarWatchRoomScreen(
                                 .testTag("watch_room_reaction_$emoji")
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                Text(text = emoji, fontSize = 18.sp)
+                                CinarGlowEmoji(
+                                    emoji = emoji,
+                                    sizeSp = 18,
+                                    glowSizeDp = 30.dp,
+                                    tint = CinarWarmStone
+                                )
                             }
                         }
                     }

@@ -20,7 +20,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,6 +31,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -119,6 +123,7 @@ import com.example.ui.components.cinarOliveStoneGlowText
 import com.example.ui.components.cinarPressScale
 import com.example.ui.components.cinarRoyalGlowText
 import com.example.ui.components.cinarShimmerSweep
+import com.example.ui.components.cinarViewfinderCorners
 import com.example.ui.theme.CinarChampagneGold
 import com.example.ui.theme.CinarOliveMuted
 import com.example.ui.theme.CinarOliveSoft
@@ -135,6 +140,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.absoluteValue
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CinarHomeScreen(
     state: HomeUiState,
@@ -159,6 +165,7 @@ fun CinarHomeScreen(
     onOpenCalendar: () -> Unit,
     onOpenTrailer: (MediaItem) -> Unit = {},
     onOpenVibe: (String) -> Unit = { onOpenAiHub() },
+    onOpenTour: () -> Unit = {},
     onRetry: () -> Unit
 ) {
     val isArabic = LocalIsArabic.current
@@ -190,7 +197,7 @@ fun CinarHomeScreen(
         "mystery" to CinarStrings.t("غموض وتشويق", "Mystery")
     )
     var activeCategory by remember { mutableStateOf("all") }
-    var compassFilter by remember { mutableStateOf("none") } // "none", "quick", "top_rated", "fresh", "instant"
+    var compassFilter by remember { mutableStateOf("short_ep") } // Smart free-time & mood default row
 
     val animePool = remember(state.topAnime, state.seasonalAnime, state.animeMovies, allLoadedPool) {
         (state.topAnime + state.seasonalAnime + state.animeMovies + allLoadedPool.filter { it.isAnimeEntry() })
@@ -257,7 +264,7 @@ fun CinarHomeScreen(
                 contentPadding = PaddingValues(bottom = 140.dp),
                 verticalArrangement = Arrangement.spacedBy(22.dp)
             ) {
-            // Quiet-Luxury Editorial Header: Profile Avatar • Centered Minimal Monogram • Glass Actions
+            // Quiet-Luxury Editorial Header: Profile + Luminous CINAR AI Crest • Centered Monogram • Glass Actions
             item {
                 val isDarkHeader = MaterialTheme.colorScheme.background.luminance() < 0.5f
                 Row(
@@ -268,47 +275,108 @@ fun CinarHomeScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    val profileInteraction = remember { MutableInteractionSource() }
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .cinarPressScale(profileInteraction, 0.94f)
-                            .clip(CircleShape)
-                            .clickable(
-                                interactionSource = profileInteraction,
-                                indication = androidx.compose.foundation.LocalIndication.current,
-                                onClick = onOpenProfiles
-                            )
-                            .testTag("home_profile_switcher"),
-                        contentAlignment = Alignment.Center
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        CinarProfileAvatar(
-                            avatarResName = activeProfile?.avatarResName ?: "avatar_nuvio_royal",
-                            avatarFilePath = activeProfile?.avatarFilePath,
-                            avatarRemoteUrl = activeProfile?.avatarRemoteUrl,
-                            contentDescription = activeProfile?.displayName ?: profileName,
-                            sizeDp = 42.dp,
-                            borderWidth = 1.6.dp
-                        )
+                        val profileInteraction = remember { MutableInteractionSource() }
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .cinarPressScale(profileInteraction, 0.94f)
+                                .clip(CircleShape)
+                                .clickable(
+                                    interactionSource = profileInteraction,
+                                    indication = androidx.compose.foundation.LocalIndication.current,
+                                    onClick = onOpenProfiles
+                                )
+                                .testTag("home_profile_switcher"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CinarProfileAvatar(
+                                avatarResName = activeProfile?.avatarResName ?: "avatar_nuvio_royal",
+                                avatarFilePath = activeProfile?.avatarFilePath,
+                                avatarRemoteUrl = activeProfile?.avatarRemoteUrl,
+                                contentDescription = activeProfile?.displayName ?: profileName,
+                                sizeDp = 40.dp,
+                                borderWidth = 1.6.dp
+                            )
+                        }
+
+                        if (enableAi) {
+                            val aiTopInteraction = remember { MutableInteractionSource() }
+                            Surface(
+                                onClick = onOpenAiHub,
+                                interactionSource = aiTopInteraction,
+                                shape = CircleShape,
+                                color = Color(0xFF141A13),
+                                border = BorderStroke(
+                                    1.2.dp,
+                                    Brush.sweepGradient(
+                                        listOf(
+                                            CinarOliveSoft,
+                                            CinarChampagneGold.copy(alpha = 0.78f),
+                                            CinarPureWhite.copy(alpha = 0.65f),
+                                            CinarOliveSoft
+                                        )
+                                    )
+                                ),
+                                shadowElevation = 6.dp,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .cinarPressScale(aiTopInteraction, 0.92f)
+                                    .testTag("home_top_ai_crest_button")
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.radialGradient(
+                                                listOf(
+                                                    CinarOliveSoft.copy(alpha = 0.30f),
+                                                    Color.Transparent
+                                                )
+                                            )
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CinarGlowIcon(
+                                        imageVector = Icons.Rounded.AutoAwesome,
+                                        contentDescription = CinarStrings.t("ذكاء سينار", "CINAR AI"),
+                                        tint = CinarPureWhite,
+                                        iconSize = 20.dp
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        CinarCrestLogo(sizeDp = 28.dp, showGlowRing = false)
-                        Text(
-                            text = CinarStrings.t("سينار", "CINAR"),
-                            style = MaterialTheme.typography.titleLarge.copy(
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = if (isArabic) 0.5.sp else 3.2.sp,
-                                lineHeight = 22.sp
-                            ),
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
+                        CinarCrestLogo(sizeDp = 32.dp, showGlowRing = true, ringWidth = 1.1.dp)
+                        Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                            Text(
+                                text = CinarStrings.t("سينار", "CINAR"),
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontWeight = FontWeight.Black,
+                                    letterSpacing = if (isArabic) 0.5.sp else 3.2.sp,
+                                    lineHeight = 20.sp
+                                ),
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Text(
+                                text = if (isArabic) "السينما الهادئة" else "QUIET CINEMA",
+                                fontSize = 8.5.sp,
+                                letterSpacing = if (isArabic) 0.3.sp else 1.6.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = CinarOliveSoft
+                            )
+                        }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         GlassCircleIconButton(
                             icon = Icons.Rounded.Notifications,
                             contentDescription = CinarStrings.t("التقويم والتنبيهات", "Calendar"),
@@ -384,13 +452,23 @@ fun CinarHomeScreen(
                 }
             }
 
-            // Sleek Quick-Jump Ribbon (One-tap access to Swipe Discovery, AI Studio, Calendar & Addons)
+            // Sleek Quick-Jump Ribbon (Lead with ذكاء سينار, then Roulette, Swipe, Calendar, Addons & Academy)
             item {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.cinarIsolateHorizontalScroll()
                 ) {
+                    if (enableAi) {
+                        item {
+                            QuickShortcutPill(
+                                emoji = "✨",
+                                label = CinarStrings.t("ذكاء سينار", "CINAR AI"),
+                                onClick = onOpenAiHub,
+                                tag = "home_quick_ai"
+                            )
+                        }
+                    }
                     item {
                         QuickShortcutPill(
                             emoji = "🎯",
@@ -407,16 +485,6 @@ fun CinarHomeScreen(
                             tag = "home_quick_swipe"
                         )
                     }
-                    if (enableAi) {
-                        item {
-                            QuickShortcutPill(
-                                emoji = "✨",
-                                label = CinarStrings.t("استوديو AI", "AI Studio"),
-                                onClick = onOpenAiHub,
-                                tag = "home_quick_ai"
-                            )
-                        }
-                    }
                     item {
                         QuickShortcutPill(
                             emoji = "📅",
@@ -432,6 +500,14 @@ fun CinarHomeScreen(
                             else CinarStrings.t("إضافة مصادر", "Setup Addons"),
                             onClick = onOpenAddonGuide,
                             tag = "home_quick_addons"
+                        )
+                    }
+                    item {
+                        QuickShortcutPill(
+                            emoji = "🧭",
+                            label = CinarStrings.t("تعليم سينار", "CINAR Guide"),
+                            onClick = onOpenTour,
+                            tag = "home_quick_tour"
                         )
                     }
                 }
@@ -561,250 +637,309 @@ fun CinarHomeScreen(
                     }
 
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        HorizontalPager(
-                            state = pagerState,
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            pageSpacing = 14.dp,
-                            modifier = Modifier.cinarIsolateHorizontalScroll()
-                        ) { page ->
-                            val item = filteredHero[page]
-                            val rawOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
-                            val pageOffset = rawOffset.absoluteValue
-                            val isActiveSlide = page == pagerState.currentPage && pageOffset < 0.35f
-                            val heroInteraction = remember { MutableInteractionSource() }
+                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                            val isWideViewport = maxWidth >= 600.dp
+                            val heroCardHeight = if (isWideViewport) 416.dp else 432.dp
+                            val miniPosterWidth = if (isWideViewport) 82.dp else 68.dp
 
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .aspectRatio(16f / 12.6f)
-                                    .graphicsLayer {
-                                        val scale = 1f - (pageOffset * 0.055f).coerceIn(0f, 0.09f)
-                                        scaleX = scale
-                                        scaleY = scale
-                                        alpha = 1f - (pageOffset * 0.25f).coerceIn(0f, 0.35f)
-                                    }
-                                    .cinarPressScale(heroInteraction, 0.985f)
-                                    .clip(RoundedCornerShape(30.dp))
-                                    .then(
-                                        if (isActiveSlide) {
-                                            Modifier.cinarAnimatedLuxuryBorder(cornerRadius = 30.dp, borderWidth = 1.4.dp)
-                                        } else {
-                                            Modifier.border(
-                                                1.dp,
-                                                Brush.linearGradient(
-                                                    listOf(
-                                                        CinarOliveSoft.copy(alpha = 0.44f),
-                                                        Color.White.copy(alpha = 0.16f),
-                                                        CinarWarmStone.copy(alpha = 0.36f)
-                                                    )
-                                                ),
-                                                RoundedCornerShape(30.dp)
-                                            )
-                                        }
-                                    )
-                                    .clickable(interactionSource = heroInteraction, indication = null) { onItemClick(item) }
-                            ) {
-                                // Ken Burns Animated Backdrop
-                                CinarArtworkImage(
-                                    item = item,
-                                    preferBackdrop = true,
-                                    contentDescription = item.title,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .graphicsLayer {
-                                            val kbScale = if (isActiveSlide && !reducedMotion) 1f + 0.09f * heroMotion else 1.02f
-                                            scaleX = kbScale
-                                            scaleY = kbScale
-                                            translationX = (rawOffset * -32f) + if (isActiveSlide && !reducedMotion) (heroMotion - 0.5f) * 18f else 0f
-                                        }
-                                )
-                                // Velvet atmospheric tint & spotlight vignette
+                            HorizontalPager(
+                                state = pagerState,
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                pageSpacing = 14.dp,
+                                modifier = Modifier.cinarIsolateHorizontalScroll()
+                            ) { page ->
+                                val item = filteredHero[page]
+                                val rawOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
+                                val pageOffset = rawOffset.absoluteValue
+                                val isActiveSlide = page == pagerState.currentPage && pageOffset < 0.35f
+                                val heroInteraction = remember { MutableInteractionSource() }
+
                                 Box(
                                     modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(
-                                            Brush.radialGradient(
-                                                colors = listOf(
-                                                    if (posterStyle.dynamicBackdropTint) accentPrimary.copy(alpha = 0.16f) else Color.Transparent,
-                                                    Color.Transparent
-                                                ),
-                                                center = Offset(140f, 100f),
-                                                radius = 650f
-                                            )
-                                        )
-                                        .background(
-                                            Brush.verticalGradient(
-                                                colors = listOf(
-                                                    Color.Black.copy(alpha = 0.10f),
-                                                    Color.Black.copy(alpha = 0.28f),
-                                                    MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-                                                    MaterialTheme.colorScheme.background.copy(alpha = 0.98f)
-                                                )
-                                            )
-                                        )
-                                )
-
-                                // Minimal Top-Start Editorial Status + Rating (extra breathing room around mini poster)
-                                Row(
-                                    modifier = Modifier
-                                        .align(Alignment.TopStart)
-                                        .padding(14.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(50),
-                                        color = Color(0xCC0D0F0D),
-                                        border = BorderStroke(
-                                            0.9.dp,
-                                            if (item.isPlayableBuiltIn) CinarOliveSoft.copy(alpha = 0.65f) else CinarWarmStone.copy(alpha = 0.45f)
-                                        )
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(6.dp)
-                                                    .clip(CircleShape)
-                                                    .background(if (item.isPlayableBuiltIn) CinarOliveSoft else CinarChampagneGold)
-                                            )
-                                            Text(
-                                                text = if (item.isPlayableBuiltIn) {
-                                                    CinarStrings.t("تشغيل فوري", "Instant Play")
-                                                } else {
-                                                    CinarStrings.t("مختار", "Featured")
-                                                },
-                                                color = CinarPureWhite,
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
-                                    }
-                                    CinarRatingPill(item.rating)
-                                }
-
-                                // Floating 3D Miniature Portrait Poster with Parallax Offset
-                                Surface(
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant,
-                                    border = BorderStroke(
-                                        1.2.dp,
-                                        Brush.verticalGradient(listOf(CinarChampagneGold.copy(alpha = 0.78f), accentSecondary.copy(alpha = 0.45f)))
-                                    ),
-                                    shadowElevation = 16.dp,
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(top = 14.dp, end = 14.dp)
-                                        .width(74.dp)
-                                        .aspectRatio(0.68f)
+                                        .fillMaxWidth()
+                                        .heightIn(min = heroCardHeight, max = 468.dp)
                                         .graphicsLayer {
-                                            translationX = rawOffset * 28f
-                                            translationY = if (isActiveSlide && !reducedMotion) (heroMotion - 0.5f) * -8f else 0f
+                                            val scale = 1f - (pageOffset * 0.055f).coerceIn(0f, 0.09f)
+                                            scaleX = scale
+                                            scaleY = scale
+                                            alpha = 1f - (pageOffset * 0.25f).coerceIn(0f, 0.35f)
                                         }
+                                        .cinarPressScale(heroInteraction, 0.985f)
+                                        .clip(RoundedCornerShape(30.dp))
+                                        .then(
+                                            if (isActiveSlide) {
+                                                Modifier
+                                                    .cinarAnimatedLuxuryBorder(cornerRadius = 30.dp, borderWidth = 1.4.dp)
+                                                    .cinarViewfinderCorners(
+                                                        color = CinarPureWhite.copy(alpha = 0.42f),
+                                                        cornerLength = 15.dp,
+                                                        inset = 12.dp,
+                                                        strokeWidth = 1.3.dp
+                                                    )
+                                            } else {
+                                                Modifier.border(
+                                                    1.dp,
+                                                    Brush.linearGradient(
+                                                        listOf(
+                                                            CinarOliveSoft.copy(alpha = 0.44f),
+                                                            Color.White.copy(alpha = 0.16f),
+                                                            CinarWarmStone.copy(alpha = 0.36f)
+                                                        )
+                                                    ),
+                                                    RoundedCornerShape(30.dp)
+                                                )
+                                            }
+                                        )
+                                        .clickable(interactionSource = heroInteraction, indication = null) { onItemClick(item) }
                                 ) {
+                                    // Ken Burns Animated Backdrop
                                     CinarArtworkImage(
                                         item = item,
-                                        preferBackdrop = false,
+                                        preferBackdrop = true,
                                         contentDescription = item.title,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                }
-
-                                // Bottom Luxury Title, Metadata & Action Bar
-                                Column(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomStart)
-                                        .fillMaxWidth()
-                                        .padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        item { CinarMetaPill(item.year.toString(), accent = CinarPureWhite) }
-                                        item { CinarMetaPill(item.type.label(isArabic), accent = CinarPureWhite) }
-                                        item {
-                                            val durationBadge = if (item.type == MediaType.SERIES && item.seasonsCount > 1) {
-                                                CinarStrings.t("${item.seasonsCount} مواسم", "${item.seasonsCount} Seasons")
-                                            } else {
-                                                CinarStrings.t("${item.runtimeMinutes} د", "${item.runtimeMinutes}m")
+                                        modifier = Modifier
+                                            .matchParentSize()
+                                            .graphicsLayer {
+                                                val kbScale = if (isActiveSlide && !reducedMotion) 1f + 0.09f * heroMotion else 1.02f
+                                                scaleX = kbScale
+                                                scaleY = kbScale
+                                                translationX = (rawOffset * -32f) + if (isActiveSlide && !reducedMotion) (heroMotion - 0.5f) * 18f else 0f
                                             }
-                                            CinarMetaPill(durationBadge)
-                                        }
-                                        if (item.atmosphereTag.isNotBlank()) {
-                                            item { CinarMetaPill(item.atmosphereTag, accent = CinarChampagneGold) }
-                                        }
-                                        items(item.genres.take(1)) { g -> CinarMetaPill(g) }
-                                    }
-                                    if (displaySettings.showTitleLogo) {
-                                        Text(
-                                            text = CinarStrings.t("عرض سينار الحصري", "CINAR PREMIERE"),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            letterSpacing = if (isArabic) 0.5.sp else 2.4.sp,
-                                            color = CinarChampagneGold.copy(alpha = 0.92f)
-                                        )
-                                    }
-                                    Text(
-                                        text = item.title,
-                                        style = if (displaySettings.showTitleLogo) {
-                                            cinarRoyalGlowText(
-                                                MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Black),
-                                                crimsonAlpha = 0.56f,
-                                                blurRadius = 20f
+                                    )
+                                    // High-contrast top & bottom cinema scrim so bright posters never wash out text or pills
+                                    Box(
+                                        modifier = Modifier
+                                            .matchParentSize()
+                                            .background(
+                                                Brush.radialGradient(
+                                                    colors = listOf(
+                                                        if (posterStyle.dynamicBackdropTint) accentPrimary.copy(alpha = 0.14f) else Color.Transparent,
+                                                        Color.Transparent
+                                                    ),
+                                                    center = Offset(140f, 100f),
+                                                    radius = 650f
+                                                )
                                             )
-                                        } else {
-                                            MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold)
-                                        },
-                                        color = Color.White,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                            .background(
+                                                Brush.verticalGradient(
+                                                    colorStops = arrayOf(
+                                                        0.0f to Color.Black.copy(alpha = 0.48f),
+                                                        0.24f to Color.Black.copy(alpha = 0.16f),
+                                                        0.50f to Color.Black.copy(alpha = 0.46f),
+                                                        0.76f to Color(0xD9070807),
+                                                        1.0f to Color(0xFA050605)
+                                                    )
+                                                )
+                                            )
                                     )
-                                    Text(
-                                        text = item.synopsis,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = Color.White.copy(alpha = 0.84f),
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
+
+                                    // Collision-free vertical structure: Top row (status + rating vs mini poster) + guaranteed gap + Bottom metadata
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = heroCardHeight)
+                                            .padding(16.dp),
+                                        verticalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            CinarGradientButton(
-                                                text = CinarStrings.t("شاهد الآن", "Watch Now"),
-                                                onClick = { onPlayNow(item) },
-                                                tag = "hero_watch_button"
-                                            )
-                                            GlassCircleIconButton(
-                                                icon = Icons.Rounded.PlayCircle,
-                                                contentDescription = CinarStrings.t("الإعلان الرسمي", "Official Trailer"),
-                                                tint = CinarChampagneGold,
-                                                onClick = { onOpenTrailer(item) },
-                                                tag = "hero_trailer_button"
-                                            )
-                                            GlassCircleIconButton(
-                                                icon = Icons.Rounded.BookmarkAdd,
-                                                contentDescription = CinarStrings.t("إضافة للقائمة", "Add to watchlist"),
-                                                onClick = { onAddWatchlist(item, LibraryStatus.WATCHLIST) },
-                                                tag = "hero_watchlist_button"
-                                            )
-                                            GlassCircleIconButton(
-                                                icon = Icons.Rounded.Shuffle,
-                                                contentDescription = CinarStrings.t("قرعة السهرة", "Tonight's Roulette"),
-                                                onClick = {
-                                                    if (allLoadedPool.isNotEmpty()) showNightRoulette = true
-                                                },
-                                                tag = "hero_shuffle_button"
-                                            )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                            verticalAlignment = Alignment.Top
+                                        ) {
+                                            FlowRow(
+                                                modifier = Modifier.weight(1f),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(50),
+                                                    color = Color(0xE00A0C0B),
+                                                    border = BorderStroke(
+                                                        0.9.dp,
+                                                        if (item.isPlayableBuiltIn) CinarOliveSoft.copy(alpha = 0.68f) else CinarWarmStone.copy(alpha = 0.50f)
+                                                    )
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                    ) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(6.dp)
+                                                                .clip(CircleShape)
+                                                                .background(if (item.isPlayableBuiltIn) CinarOliveSoft else CinarChampagneGold)
+                                                        )
+                                                        Text(
+                                                            text = if (item.isPlayableBuiltIn) {
+                                                                CinarStrings.t("تشغيل فوري", "Instant Play")
+                                                            } else {
+                                                                CinarStrings.t("مختار", "Featured")
+                                                            },
+                                                            color = CinarPureWhite,
+                                                            fontSize = 11.sp,
+                                                            fontWeight = FontWeight.Bold
+                                                        )
+                                                    }
+                                                }
+                                                CinarRatingPill(item.rating)
+                                            }
+
+                                            // Floating 3D Miniature Portrait Poster safely anchored in Top Row
+                                            Surface(
+                                                shape = RoundedCornerShape(16.dp),
+                                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                                border = BorderStroke(
+                                                    1.2.dp,
+                                                    Brush.verticalGradient(listOf(CinarChampagneGold.copy(alpha = 0.78f), accentSecondary.copy(alpha = 0.45f)))
+                                                ),
+                                                shadowElevation = 16.dp,
+                                                modifier = Modifier
+                                                    .width(miniPosterWidth)
+                                                    .aspectRatio(0.68f)
+                                                    .graphicsLayer {
+                                                        translationX = rawOffset * 20f
+                                                        translationY = if (isActiveSlide && !reducedMotion) (heroMotion - 0.5f) * -6f else 0f
+                                                    }
+                                            ) {
+                                                CinarArtworkImage(
+                                                    item = item,
+                                                    preferBackdrop = false,
+                                                    contentDescription = item.title,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                            }
                                         }
-                                        GlassCircleIconButton(
-                                            icon = Icons.Rounded.Info,
-                                            contentDescription = CinarStrings.t("التفاصيل", "Details"),
-                                            onClick = { onItemClick(item) }
-                                        )
+
+                                        Spacer(Modifier.height(14.dp))
+
+                                        // Bottom Luxury Title, High-Contrast Pills & Action Bar
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                item { CinarMetaPill(item.year.toString(), accent = CinarPureWhite, onArtwork = true) }
+                                                item { CinarMetaPill(item.type.label(isArabic), accent = CinarPureWhite, onArtwork = true) }
+                                                item {
+                                                    val durationBadge = if (item.type == MediaType.SERIES && item.seasonsCount > 1) {
+                                                        CinarStrings.t("${item.seasonsCount} مواسم", "${item.seasonsCount} Seasons")
+                                                    } else {
+                                                        CinarStrings.t("${item.runtimeMinutes} د", "${item.runtimeMinutes}m")
+                                                    }
+                                                    CinarMetaPill(durationBadge, onArtwork = true)
+                                                }
+                                                if (item.atmosphereTag.isNotBlank()) {
+                                                    item { CinarMetaPill(item.atmosphereTag, accent = CinarChampagneGold, onArtwork = true) }
+                                                }
+                                                items(item.genres.take(2)) { g -> CinarMetaPill(g, onArtwork = true) }
+                                            }
+                                            val heroLogoUrl = item.titleLogoUrl
+                                            var heroLogoFailed by remember(heroLogoUrl) { mutableStateOf(false) }
+                                            if (displaySettings.showTitleLogo && !heroLogoUrl.isNullOrBlank() && !heroLogoFailed) {
+                                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    Text(
+                                                        text = CinarStrings.t("عرض سينار الحصري", "CINAR PREMIERE"),
+                                                        style = cinarOliveStoneGlowText(
+                                                            MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                            isDarkSurface = true
+                                                        ),
+                                                        letterSpacing = if (isArabic) 0.4.sp else 2.2.sp,
+                                                        color = CinarChampagneGold
+                                                    )
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth(0.76f)
+                                                            .heightIn(min = 46.dp, max = 76.dp),
+                                                        contentAlignment = Alignment.CenterStart
+                                                    ) {
+                                                        AsyncImage(
+                                                            model = heroLogoUrl,
+                                                            contentDescription = item.title,
+                                                            contentScale = ContentScale.Fit,
+                                                            alignment = Alignment.CenterStart,
+                                                            onError = { heroLogoFailed = true },
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .heightIn(max = 72.dp)
+                                                        )
+                                                    }
+                                                }
+                                            } else {
+                                                if (displaySettings.showTitleLogo) {
+                                                    Text(
+                                                        text = CinarStrings.t("عرض سينار الحصري", "CINAR PREMIERE"),
+                                                        style = cinarOliveStoneGlowText(
+                                                            MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                            isDarkSurface = true
+                                                        ),
+                                                        letterSpacing = if (isArabic) 0.4.sp else 2.2.sp,
+                                                        color = CinarChampagneGold
+                                                    )
+                                                }
+                                                Text(
+                                                    text = item.title,
+                                                    style = if (displaySettings.showTitleLogo) {
+                                                        cinarRoyalGlowText(
+                                                            MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Black),
+                                                            crimsonAlpha = 0.62f,
+                                                            blurRadius = 5f
+                                                        )
+                                                    } else {
+                                                        MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold)
+                                                    },
+                                                    color = Color.White,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Text(
+                                                text = item.synopsis,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = Color.White.copy(alpha = 0.88f),
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                    CinarGradientButton(
+                                                        text = CinarStrings.t("شاهد الآن", "Watch Now"),
+                                                        onClick = { onPlayNow(item) },
+                                                        tag = "hero_watch_button"
+                                                    )
+                                                    GlassCircleIconButton(
+                                                        icon = Icons.Rounded.PlayCircle,
+                                                        contentDescription = CinarStrings.t("الإعلان الرسمي", "Official Trailer"),
+                                                        tint = CinarChampagneGold,
+                                                        onClick = { onOpenTrailer(item) },
+                                                        tag = "hero_trailer_button"
+                                                    )
+                                                    GlassCircleIconButton(
+                                                        icon = Icons.Rounded.BookmarkAdd,
+                                                        contentDescription = CinarStrings.t("إضافة للقائمة", "Add to watchlist"),
+                                                        onClick = { onAddWatchlist(item, LibraryStatus.WATCHLIST) },
+                                                        tag = "hero_watchlist_button"
+                                                    )
+                                                    GlassCircleIconButton(
+                                                        icon = Icons.Rounded.Shuffle,
+                                                        contentDescription = CinarStrings.t("قرعة السهرة", "Tonight's Roulette"),
+                                                        onClick = {
+                                                            if (allLoadedPool.isNotEmpty()) showNightRoulette = true
+                                                        },
+                                                        tag = "hero_shuffle_button"
+                                                    )
+                                                }
+                                                GlassCircleIconButton(
+                                                    icon = Icons.Rounded.Info,
+                                                    contentDescription = CinarStrings.t("التفاصيل", "Details"),
+                                                    onClick = { onItemClick(item) }
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1036,9 +1171,16 @@ fun CinarHomeScreen(
                     }
                     val compassMatches = remember(compassPool, compassFilter) {
                         when (compassFilter) {
+                            "short_ep" -> compassPool.filter { it.runtimeMinutes in 1..48 || it.isAnimeEntry() }.sortedByDescending { it.rating }.take(12)
                             "quick" -> compassPool.filter { it.runtimeMinutes in 1..95 }.sortedByDescending { it.rating }.take(12)
                             "classic" -> compassPool.filter { it.runtimeMinutes in 96..130 }.sortedByDescending { it.rating }.take(12)
                             "epic" -> compassPool.filter { it.runtimeMinutes > 130 }.sortedByDescending { it.rating }.take(12)
+                            "mood_chill" -> compassPool.filter {
+                                it.genres.any { g -> g.contains("دراما") || g.contains("Drama") || g.contains("خيال") || g.contains("Sci-Fi") }
+                            }.sortedByDescending { it.rating }.take(12)
+                            "mood_thrill" -> compassPool.filter {
+                                it.isMysteryEntry() || it.genres.any { g -> g.contains("أكشن") || g.contains("Action") || g.contains("إثارة") || g.contains("Thriller") }
+                            }.sortedByDescending { it.rating }.take(12)
                             "top_rated" -> compassPool.filter { it.rating >= 8.0 }.sortedByDescending { it.rating }.take(12)
                             "fresh" -> compassPool.filter { it.year >= 2024 }.sortedByDescending { it.year }.take(12)
                             "instant" -> compassPool.filter { it.isPlayableBuiltIn }.ifEmpty { compassPool.sortedByDescending { it.rating } }.take(12)
@@ -1053,12 +1195,13 @@ fun CinarHomeScreen(
                         else -> CinarStrings.t("سينما منتصف الليل", "Late Night Reel")
                     }
                     val compassChips = listOf(
-                        Triple("quick", "⏱️", CinarStrings.t("سريع <95 د", "Quick <95m")),
-                        Triple("classic", "🎬", CinarStrings.t("متوازن 95–130 د", "95–130m")),
-                        Triple("epic", "🎞️", CinarStrings.t("ملحمة +130 د", "Epic 130m+")),
+                        Triple("short_ep", "⚡", CinarStrings.t("أقل من ٤٥ د", "< 45m")),
+                        Triple("quick", "⏱️", CinarStrings.t("ساعة ونصف", "~90m")),
+                        Triple("epic", "🎞️", CinarStrings.t("سهرة كاملة +130 د", "Epic 130m+")),
+                        Triple("mood_chill", "🌙", CinarStrings.t("هادي وعميق", "Calm & Deep")),
+                        Triple("mood_thrill", "🔥", CinarStrings.t("حماس وتشويق", "Thrill & Action")),
                         Triple("top_rated", "⭐", CinarStrings.t("روائع +٨.٠", "8.0+ Gems")),
-                        Triple("fresh", "🆕", CinarStrings.t("إصدارات ٢٠٢٤+", "2024+ Fresh")),
-                        Triple("instant", "⚡", CinarStrings.t("تشغيل فوري", "Instant Play"))
+                        Triple("fresh", "🆕", CinarStrings.t("إصدارات ٢٠٢٤+", "2024+ Fresh"))
                     )
 
                     CinarLuxuryGlassCard(
@@ -1104,15 +1247,15 @@ fun CinarHomeScreen(
                                                 MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                                 isDarkSurface = MaterialTheme.colorScheme.background.luminance() < 0.45f
                                             ),
-                                            color = MaterialTheme.colorScheme.onBackground
+                                            color = CinarPureWhite
                                         )
                                         Text(
                                             text = CinarStrings.t(
-                                                "${compassPool.size} عمل متاح • اختر مزاج سهرتك بسرعة",
-                                                "${compassPool.size} titles ready • filter tonight's mood"
+                                                "${compassPool.size} عمل متاح • اختر حسب وقت فراغك ومزاجك",
+                                                "${compassPool.size} titles ready • pick by time & mood"
                                             ),
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            color = CinarPureWhite.copy(alpha = 0.78f)
                                         )
                                     }
                                 }
@@ -1168,8 +1311,8 @@ fun CinarHomeScreen(
                                             Text(
                                                 text = label,
                                                 style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                                color = if (selected) CinarPureWhite else MaterialTheme.colorScheme.onSurfaceVariant
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                                color = if (selected) CinarPureWhite else CinarPureWhite.copy(alpha = 0.84f)
                                             )
                                         }
                                     }
@@ -1256,68 +1399,7 @@ fun CinarHomeScreen(
                 }
             }
 
-            // "Ask CINAR AI" Monochrome Noir Card with Glowing Icon
-            if (enableAi) {
-                item {
-                    CinarStaggeredReveal(index = 0) {
-                        CinarLuxuryGlassCard(
-                            onClick = onOpenAiHub,
-                            shape = RoundedCornerShape(26.dp),
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.92f),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp)
-                                .testTag("home_ask_ai_card")
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .cinarShimmerSweep(alpha = 0.06f, durationMillis = 4200)
-                                    .padding(18.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        CinarGlowEmoji(emoji = "✨", sizeSp = 17, glowSizeDp = 26.dp)
-                                        Text(
-                                            text = CinarStrings.t("مساعد سينار الذكي", "Ask CINAR AI"),
-                                            style = MaterialTheme.typography.titleLarge,
-                                            fontWeight = FontWeight.Black,
-                                            color = MaterialTheme.colorScheme.onBackground
-                                        )
-                                    }
-                                    Text(
-                                        text = CinarStrings.t(
-                                            "محتار ماذا تشاهد الليلة؟ صف مزاجك أو مشهداً وسيقترح لك الأنسب.",
-                                            "Describe your mood or a movie scene and get smart picks."
-                                        ),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 2
-                                    )
-                                }
-                                Spacer(Modifier.width(12.dp))
-                                Box(
-                                    modifier = Modifier
-                                        .size(52.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0xFF141614))
-                                        .border(1.4.dp, Brush.sweepGradient(listOf(CinarPureWhite, CinarWarmStone, CinarOliveSoft, CinarPureWhite)), CircleShape),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    CinarGlowIcon(
-                                        imageVector = Icons.Rounded.AutoAwesome,
-                                        contentDescription = CinarStrings.t("فتح المساعد الذكي", "Open AI"),
-                                        tint = CinarPureWhite,
-                                        iconSize = 24.dp
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            // CINAR AI now lives elegantly in the Top Header Crest & Mood Hub so poster feeds stay pure & uninterrupted.
 
             // Subtle Addon Onboarding Prompt when user has 0 external addons
             if (addonsCount == 0) {
