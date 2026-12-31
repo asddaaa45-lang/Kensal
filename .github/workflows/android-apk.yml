@@ -28,7 +28,9 @@ jobs:
       - name: Build Debug APK
         env:
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
-        run: ./gradlew assembleDebug
+        run: |
+          echo "TMDB_API_KEY=\"$TMDB_API_KEY\"" > .env
+          ./gradlew assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
