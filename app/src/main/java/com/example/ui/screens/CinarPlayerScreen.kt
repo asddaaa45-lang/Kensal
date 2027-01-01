@@ -178,9 +178,11 @@ import com.example.core.LocalIsArabic
 import com.example.core.LocalIsInPipMode
 import com.example.core.MediaType
 import com.example.core.PlayerSettings
+import com.example.core.SkipMarkerState
 import com.example.core.StreamSource
 import com.example.core.SubtitleStyleSettings
 import com.example.core.SubtitleTrack
+import com.example.core.computeSkipMarkerState
 import com.example.core.displaySubtitle
 import com.example.core.displayTitle
 import com.example.core.formatTimeMs
@@ -193,6 +195,7 @@ import com.example.ui.components.CinarGradientButton
 import com.example.ui.components.CinarLuxuryGlassCard
 import com.example.ui.components.CinarMetaPill
 import com.example.ui.components.CinarP2pConsentDialog
+import com.example.ui.components.CinarTorrentManagerSheet
 import com.example.ui.components.GlassCircleIconButton
 import com.example.ui.components.LocalCinarVolumeController
 import com.example.ui.components.cinarAnimatedLuxuryBorder
@@ -334,15 +337,28 @@ fun CinarPlayerScreen(
     var showEpisodesSheet by remember { mutableStateOf(false) }
     var showChaptersSheet by remember { mutableStateOf(false) }
     var showMoreToolsSheet by remember { mutableStateOf(false) }
+    var showTorrentManagerSheet by remember { mutableStateOf(false) }
     var showRemainingTime by remember { mutableStateOf(true) }
     var isMuted by remember { mutableStateOf(false) }
     var autoSyncPillText by remember { mutableStateOf<String?>(null) }
     var lastAutoSyncedSubId by remember(session.item.id) { mutableStateOf<String?>(null) }
-    LaunchedEffect(primarySubtitle?.id) {
-        val sub = primarySubtitle ?: return@LaunchedEffect
-        if (sub.id != lastAutoSyncedSubId) {
-            lastAutoSyncedSubId = sub.id
-            autoSyncPillText = tr("تمت مزامنة الترجمة مع العمل", "Subtitle auto-synced to title")
+    LaunchedEffect(primarySubtitle?.id, secondarySubtitle?.id) {
+        val sub = primarySubtitle ?: run {
+            lastAutoSyncedSubId = null
+            return@LaunchedEffect
+        }
+        val sig = "${sub.id}|${secondarySubtitle?.id.orEmpty()}"
+        if (sig != lastAutoSyncedSubId) {
+            lastAutoSyncedSubId = sig
+            val offSec = subtitleSettings.offsetMs / 1000.0
+            autoSyncPillText = if (subtitleSettings.offsetMs != 0L) {
+                tr(
+                    "تمت مزامنة الترجمة (${String.format(Locale.US, "%+.1fs", offSec)})",
+                    "Subtitle synced (${String.format(Locale.US, "%+.1fs", offSec)})"
+                )
+            } else {
+                tr("تمت مزامنة الترجمة مع العمل", "Subtitle auto-synced to title")
+            }
         }
     }
     LaunchedEffect(autoSyncPillText) {
@@ -1366,13 +1382,31 @@ fun CinarPlayerScreen(
                             shape = RoundedCornerShape(50),
                             color = CinarOliveDeep.copy(alpha = 0.85f),
                             border = BorderStroke(1.dp, CinarOliveSoft.copy(alpha = 0.56f)),
-                            modifier = Modifier.minimumInteractiveComponentSize().height(36.dp)
+                            modifier = Modifier.height(48.dp).testTag("player_p2p_pause_btn")
                         ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
                                 Text(
                                     text = if (torrentMetrics.isPaused) tr("استئناف", "Resume") else tr("إيقاف", "Pause"),
                                     color = CinarPureWhite,
-                                    fontSize = 10.5.sp,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                        Surface(
+                            onClick = { showTorrentManagerSheet = true },
+                            shape = RoundedCornerShape(50),
+                            color = Color(0xFF131713),
+                            border = BorderStroke(1.dp, CinarChampagneGold.copy(alpha = 0.45f)),
+                            modifier = Modifier.height(48.dp).testTag("player_p2p_manager_btn")
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
+                                Text(
+                                    text = tr("إدارة", "Manage"),
+                                    color = CinarChampagneGold,
+                                    fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     softWrap = false
@@ -2074,9 +2108,8 @@ fun CinarPlayerScreen(
                                 resumePromptDismissed = true
                             }
                         }
-                        val showSkipIntro = shouldShowSkipIntroPill(session.item.type, ticker.positionMs, durationMs)
                         val showSmartResume = shouldShowSmartResumePrompt(session.resumePositionMs, resumePromptDismissed, ticker.positionMs)
-                        if (showSkipIntro || showSmartResume) {
+                        if (showSmartResume) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -2084,87 +2117,53 @@ fun CinarPlayerScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                if (showSmartResume) {
-                                    Surface(
-                                        onClick = {
-                                            exoPlayer.seekTo(0L)
-                                            ticker.positionMs = 0L
-                                            resumePromptDismissed = true
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        },
-                                        shape = RoundedCornerShape(50),
-                                        color = Color(0xE8101410),
-                                        border = BorderStroke(1.dp, CinarOliveSoft.copy(alpha = 0.55f)),
-                                        modifier = Modifier.height(48.dp).testTag("player_restart_from_zero_btn")
+                                Surface(
+                                    onClick = {
+                                        exoPlayer.seekTo(0L)
+                                        ticker.positionMs = 0L
+                                        resumePromptDismissed = true
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    },
+                                    shape = RoundedCornerShape(50),
+                                    color = Color(0xE8101410),
+                                    border = BorderStroke(1.dp, CinarOliveSoft.copy(alpha = 0.55f)),
+                                    modifier = Modifier.height(48.dp).testTag("player_restart_from_zero_btn")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 14.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Icon(Icons.Rounded.Refresh, contentDescription = null, tint = CinarWarmStone, modifier = Modifier.size(16.dp))
-                                            Text(
-                                                text = CinarStrings.t("من البداية", "Restart"),
-                                                color = CinarPureWhite,
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                softWrap = false
-                                            )
-                                        }
-                                    }
-                                    Surface(
-                                        onClick = {
-                                            resumePromptDismissed = true
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        },
-                                        shape = RoundedCornerShape(50),
-                                        color = Color(0xF0F6F3EB),
-                                        modifier = Modifier.height(48.dp).testTag("player_keep_resume_btn")
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
-                                            Text(
-                                                text = CinarStrings.t(
-                                                    "أكمل ${formatTimeMs(session.resumePositionMs)}",
-                                                    "Resume ${formatTimeMs(session.resumePositionMs)}"
-                                                ),
-                                                color = Color(0xFF060806),
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Black,
-                                                softWrap = false
-                                            )
-                                        }
+                                        Icon(Icons.Rounded.Refresh, contentDescription = null, tint = CinarWarmStone, modifier = Modifier.size(16.dp))
+                                        Text(
+                                            text = CinarStrings.t("من البداية", "Restart"),
+                                            color = CinarPureWhite,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            softWrap = false
+                                        )
                                     }
                                 }
-                                if (showSkipIntro) {
-                                    Surface(
-                                        onClick = {
-                                            val jumpTarget = (exoPlayer.currentPosition + SKIP_INTRO_JUMP_MS)
-                                                .coerceAtMost(durationMs.coerceAtLeast(SKIP_INTRO_JUMP_MS))
-                                            exoPlayer.seekTo(jumpTarget)
-                                            ticker.positionMs = jumpTarget
-                                            quickActionEmoji = "⏭"
-                                            quickActionToast = tr("تم تخطي المقدمة", "Intro skipped")
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        },
-                                        shape = RoundedCornerShape(50),
-                                        color = Color(0xF0F6F3EB),
-                                        shadowElevation = 8.dp,
-                                        modifier = Modifier.height(48.dp).testTag("player_skip_intro_pill")
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 16.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Icon(Icons.Rounded.SkipNext, contentDescription = null, tint = Color(0xFF060806), modifier = Modifier.size(18.dp))
-                                            Text(
-                                                text = CinarStrings.t("تخطي المقدمة", "Skip Intro"),
-                                                color = Color(0xFF060806),
-                                                fontSize = 12.5.sp,
-                                                fontWeight = FontWeight.Black,
-                                                softWrap = false
-                                            )
-                                        }
+                                Surface(
+                                    onClick = {
+                                        resumePromptDismissed = true
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    },
+                                    shape = RoundedCornerShape(50),
+                                    color = Color(0xF0F6F3EB),
+                                    modifier = Modifier.height(48.dp).testTag("player_keep_resume_btn")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
+                                        Text(
+                                            text = CinarStrings.t(
+                                                "أكمل ${formatTimeMs(session.resumePositionMs)}",
+                                                "Resume ${formatTimeMs(session.resumePositionMs)}"
+                                            ),
+                                            color = Color(0xFF060806),
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Black,
+                                            softWrap = false
+                                        )
                                     }
                                 }
                             }
@@ -3613,6 +3612,19 @@ fun CinarPlayerScreen(
             }
         )
     }
+
+    if (showTorrentManagerSheet) {
+        CinarTorrentManagerSheet(
+            onDismiss = { showTorrentManagerSheet = false },
+            onPlayCachedTorrent = { cachedSource ->
+                val idx = session.sources.indexOfFirst { it.url == cachedSource.url }
+                if (idx >= 0) {
+                    activeSourceIndex = idx
+                    sourceLoadNonce++
+                }
+            }
+        )
+    }
 }
 
 @Stable
@@ -3671,6 +3683,13 @@ private fun BoxScope.PlayerSubtitlesOverlay(
                     Text(
                         text = cleanedSecondary,
                         color = CinarChampagneGold,
+                        style = androidx.compose.ui.text.TextStyle(
+                            shadow = androidx.compose.ui.graphics.Shadow(
+                                color = Color.Black.copy(alpha = 0.92f),
+                                offset = Offset(0f, 1.5f),
+                                blurRadius = 4f
+                            )
+                        ),
                         fontFamily = subFontFamily,
                         fontSize = (subSizeStep * 0.85f).sp,
                         lineHeight = (subSizeStep * 0.85f * subtitleSettings.lineSpacingMultiplier).sp,
@@ -3698,6 +3717,13 @@ private fun BoxScope.PlayerSubtitlesOverlay(
                     Text(
                         text = cleanedPrimary,
                         color = Color(subtitleSettings.textColorHex),
+                        style = androidx.compose.ui.text.TextStyle(
+                            shadow = androidx.compose.ui.graphics.Shadow(
+                                color = Color.Black.copy(alpha = 0.95f),
+                                offset = Offset(0f, 1.8f),
+                                blurRadius = 5f
+                            )
+                        ),
                         fontFamily = subFontFamily,
                         fontSize = subSizeStep.sp,
                         lineHeight = (subSizeStep * subtitleSettings.lineSpacingMultiplier).sp,
@@ -3735,16 +3761,19 @@ private fun BoxScope.PlayerSmartSkipsAndNextOverlay(
     val posMs = ticker.positionMs
     val isNearEnd = durationMs > 20_000L && (durationMs - posMs) <= 15_000L && !isBuffering
     val showSmartNextBanner = nextEpisode != null && playerSettings.autoNextEpisode && isNearEnd && !smartNextDismissed
-    val showIntroSkip = playerSettings.smartIntroSkip &&
-        session.episode != null &&
-        posMs in 12_000L..92_000L &&
-        !isInPip &&
-        !isLocked
-    val showOutroSkip = playerSettings.skipOutroEnabled &&
-        durationMs > 90_000L &&
-        posMs in (durationMs - 26_000L)..(durationMs - 3_500L) &&
-        !isInPip &&
-        !isLocked
+    val isEpisodic = session.episode != null ||
+        session.item.type == MediaType.SERIES ||
+        session.item.type == MediaType.ANIME
+    val skipMarkerState = computeSkipMarkerState(
+        positionMs = posMs,
+        durationMs = durationMs,
+        isEpisodic = isEpisodic,
+        hasNextEpisode = nextEpisode != null,
+        introEnabled = playerSettings.smartIntroSkip,
+        outroEnabled = playerSettings.skipOutroEnabled
+    )
+    val showIntroSkip = skipMarkerState == SkipMarkerState.INTRO && !isInPip && !isLocked
+    val showOutroSkip = skipMarkerState == SkipMarkerState.OUTRO && !isInPip && !isLocked
 
     var autoNextCountdown by remember(session.episode?.id) { mutableIntStateOf(10) }
     LaunchedEffect(showSmartNextBanner, nextEpisode?.id) {
@@ -3753,9 +3782,9 @@ private fun BoxScope.PlayerSmartSkipsAndNextOverlay(
             autoNextCountdown = 10
             while (autoNextCountdown > 0 && showSmartNextBanner) {
                 delay(1000L)
-                autoNextCountdown--
+                if (!isBuffering) autoNextCountdown--
             }
-            if (autoNextCountdown == 0 && !smartNextDismissed) {
+            if (autoNextCountdown == 0 && !smartNextDismissed && !isBuffering) {
                 onPlayEpisode(nextEp)
             }
         }
@@ -3780,7 +3809,7 @@ private fun BoxScope.PlayerSmartSkipsAndNextOverlay(
             color = CinarPureWhite,
             border = BorderStroke(1.dp, CinarPureWhite),
             shadowElevation = 12.dp,
-            modifier = Modifier.height(48.dp)
+            modifier = Modifier.height(48.dp).testTag("player_skip_intro_pill")
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 18.dp),
@@ -3816,7 +3845,7 @@ private fun BoxScope.PlayerSmartSkipsAndNextOverlay(
             color = Color(0xFF141614),
             border = BorderStroke(1.dp, CinarOliveSoft.copy(alpha = 0.65f)),
             shadowElevation = 12.dp,
-            modifier = Modifier.height(48.dp)
+            modifier = Modifier.height(48.dp).testTag("player_skip_outro_pill")
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 18.dp),
@@ -3858,13 +3887,18 @@ private fun BoxScope.PlayerSmartSkipsAndNextOverlay(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        val nextThumb = nextEp.thumbnailUrl ?: session.item.posterUrl
+                        val isNextPortrait = nextThumb == session.item.posterUrl &&
+                            (session.item.backdropUrl.isNullOrBlank() || session.item.backdropUrl == session.item.posterUrl)
                         AsyncImage(
-                            model = nextEp.thumbnailUrl ?: session.item.posterUrl,
+                            model = nextThumb,
                             contentDescription = nextEp.title,
-                            contentScale = ContentScale.Crop,
+                            contentScale = if (isNextPortrait) ContentScale.Fit else ContentScale.Crop,
+                            alignment = if (isNextPortrait) Alignment.Center else Alignment.TopCenter,
                             modifier = Modifier
                                 .size(width = 62.dp, height = 46.dp)
                                 .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0xFF101310))
                                 .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(10.dp))
                         )
                         Column(modifier = Modifier.weight(1f)) {

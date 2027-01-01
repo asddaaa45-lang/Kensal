@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import com.example.core.CinarStrings
+
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -925,24 +927,37 @@ fun CinarLanguageInfoScreen(
     val accentSecondary = LocalCinarAccentSecondary.current
     BackHandler(onBack = onBack)
     var keyDraft by remember { mutableStateOf(displaySettings.customTmdbKey) }
-    val regions = listOf("SA" to "السعودية", "AE" to "الإمارات", "EG" to "مصر", "KW" to "الكويت", "US" to "عالمي")
+    val regions = listOf(
+        "SA" to CinarStrings.t("السعودية", "Saudi Arabia"),
+        "AE" to CinarStrings.t("الإمارات", "UAE"),
+        "EG" to CinarStrings.t("مصر", "Egypt"),
+        "KW" to CinarStrings.t("الكويت", "Kuwait"),
+        "US" to CinarStrings.t("عالمي", "Global")
+    )
 
     CinarAmbientBackground(accentPrimary = accentPrimary, accentSecondary = accentSecondary) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().widthIn(max = 880.dp),
             contentPadding = PaddingValues(bottom = 110.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            item { StudioTopBar("اللغة والمنطقة و TMDB", "إعدادات المحتوى العربي ومفتاح TMDB الاختياري", onBack) }
+            item {
+                StudioTopBar(
+                    CinarStrings.t("اللغة والمنطقة و TMDB", "Language, Region & TMDB"),
+                    CinarStrings.t("إعدادات المحتوى العربي ومفتاح TMDB الاختياري", "Language preference and optional TMDB key"),
+                    onBack
+                )
+            }
 
             item {
-                StudioSectionCard("لغة الواجهة") {
-                    StudioSwitchRow("الواجهة العربية (RTL)", isArabic) { onSetArabic(it) }
+                StudioSectionCard(CinarStrings.t("لغة الواجهة", "Interface Language")) {
+                    StudioSwitchRow(CinarStrings.t("الواجهة العربية (RTL)", "Arabic Interface (RTL)"), isArabic) { onSetArabic(it) }
                 }
             }
 
             item {
-                StudioSectionCard("الدولة / المنطقة") {
+                StudioSectionCard(CinarStrings.t("الدولة / المنطقة", "Country / Region")) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(regions) { (code, label) ->
                             val selected = displaySettings.regionCode == code
@@ -961,7 +976,8 @@ fun CinarLanguageInfoScreen(
                                     selected = selected,
                                     borderColor = Color.White.copy(alpha = 0.14f),
                                     selectedBorderColor = accentPrimary
-                                )
+                                ),
+                                modifier = Modifier.height(48.dp)
                             )
                         }
                     }
@@ -969,34 +985,61 @@ fun CinarLanguageInfoScreen(
             }
 
             item {
-                StudioSectionCard("مفتاح TMDB (اختياري للمستخدمين المتقدمين)") {
+                StudioSectionCard(CinarStrings.t("مفتاح TMDB (اختياري للمستخدمين المتقدمين)", "TMDB API Key (Optional)")) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Rounded.Key, contentDescription = null, tint = if (hasActiveTmdb) CinarSuccess else CinarChampagneGold)
                         CinarMetaPill(
-                            if (hasActiveTmdb) "متصل بـ TMDB ✓" else "يعمل بالوضع الاحتياطي (TVMaze + Jikan)",
+                            if (hasActiveTmdb) CinarStrings.t("متصل بـ TMDB ✓", "TMDB Connected ✓")
+                            else CinarStrings.t("يعمل بالوضع الاحتياطي (TVMaze + Jikan)", "Fallback mode (TVMaze + Jikan)"),
                             accent = if (hasActiveTmdb) CinarSuccess else CinarChampagneGold
                         )
                     }
+                    Text(
+                        text = CinarStrings.t(
+                            "عند تركه فارغًا يعمل التطبيق تلقائيًا بمصادر TVMaze و Jikan مع التخزين المؤقت المحلي.",
+                            "When empty, the app automatically uses TVMaze & Jikan catalogs with local caching."
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     OutlinedTextField(
                         value = keyDraft,
                         onValueChange = { keyDraft = it },
-                        label = { Text("مفتاح TMDB v3 الخاص بك (اختياري)") },
+                        label = { Text(CinarStrings.t("مفتاح TMDB v3 الخاص بك (اختياري)", "Your TMDB v3 key (optional)")) },
                         singleLine = true,
                         shape = RoundedCornerShape(16.dp),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = accentPrimary,
                             unfocusedBorderColor = Color.White.copy(alpha = 0.22f)
                         ),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().testTag("tmdb_key_input")
                     )
-                    CinarGradientButton(
-                        text = "حفظ وتحديث الكتالوج",
-                        icon = Icons.Rounded.CheckCircle,
-                        onClick = { onSaveCustomTmdbKey(keyDraft.trim()) },
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CinarGradientButton(
+                            text = CinarStrings.t("حفظ وتحديث الكتالوج", "Save & Refresh"),
+                            icon = Icons.Rounded.CheckCircle,
+                            onClick = { onSaveCustomTmdbKey(keyDraft.trim()) },
+                            modifier = Modifier.weight(1f).testTag("tmdb_key_save_button")
+                        )
+                        if (keyDraft.isNotBlank() || displaySettings.customTmdbKey.isNotBlank()) {
+                            OutlinedButton(
+                                onClick = {
+                                    keyDraft = ""
+                                    onSaveCustomTmdbKey("")
+                                },
+                                modifier = Modifier.height(48.dp).testTag("tmdb_key_clear_button")
+                            ) {
+                                Text(CinarStrings.t("مسح", "Clear"))
+                            }
+                        }
+                    }
                 }
             }
+        }
         }
     }
 }
@@ -1008,7 +1051,7 @@ private fun StudioTopBar(title: String, subtitle: String, onBack: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        GlassCircleIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "رجوع", onBack)
+        GlassCircleIconButton(Icons.AutoMirrored.Rounded.ArrowBack, CinarStrings.t("رجوع", "Back"), onBack)
         Column {
             Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.onBackground)
             Text(subtitle, style = MaterialTheme.typography.labelSmall, color = CinarChampagneGold)

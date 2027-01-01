@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -102,6 +103,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
+import coil.request.ImageRequest
 import com.example.core.CalendarItem
 import com.example.core.CinarStrings
 import com.example.core.Episode
@@ -234,8 +237,30 @@ fun CinarDetailScreen(
     val seasons = remember(state.episodes) {
         state.episodes.map { it.season }.distinct().sorted().ifEmpty { listOf(1) }
     }
-    val seasonEpisodes = remember(state.episodes, selectedSeason) {
+    val rawSeasonEpisodes = remember(state.episodes, selectedSeason) {
         state.episodes.filter { it.season == selectedSeason }
+    }
+    val fillerCountInSeason = remember(rawSeasonEpisodes) {
+        rawSeasonEpisodes.count { it.isFiller }
+    }
+    var hideFillerEpisodes by remember(item.id, selectedSeason) { mutableStateOf(false) }
+    val seasonEpisodes = remember(rawSeasonEpisodes, hideFillerEpisodes) {
+        if (hideFillerEpisodes) rawSeasonEpisodes.filterNot { it.isFiller } else rawSeasonEpisodes
+    }
+    val episodeChunkSize = 50
+    val useEpisodeChunks = seasonEpisodes.size > 60
+    val episodeChunkCount = if (useEpisodeChunks) ((seasonEpisodes.size + episodeChunkSize - 1) / episodeChunkSize) else 1
+    var selectedEpisodeChunk by remember(item.id, selectedSeason) { mutableIntStateOf(0) }
+    var showAllEpisodes by remember(item.id, selectedSeason) { mutableStateOf(false) }
+    val displayedEpisodes = remember(seasonEpisodes, useEpisodeChunks, showAllEpisodes, selectedEpisodeChunk) {
+        if (!useEpisodeChunks || showAllEpisodes) {
+            seasonEpisodes
+        } else {
+            val safeChunk = selectedEpisodeChunk.coerceIn(0, (episodeChunkCount - 1).coerceAtLeast(0))
+            val start = (safeChunk * episodeChunkSize).coerceAtMost(seasonEpisodes.size)
+            val end = (start + episodeChunkSize).coerceAtMost(seasonEpisodes.size)
+            seasonEpisodes.subList(start, end)
+        }
     }
     val mediaReviews = remember(reviews, item.id) {
         val cleanId = item.id.replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
@@ -307,65 +332,107 @@ fun CinarDetailScreen(
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
                             )
-                            // Gentle edge vignette only — keeps characters clearly visible
+                            // Clean bottom gradient scrim keeps title logo & progress bar razor-sharp
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .background(
                                         Brush.verticalGradient(
                                             colorStops = arrayOf(
-                                                0.0f to Color.Black.copy(alpha = 0.12f),
-                                                0.55f to Color.Transparent,
-                                                1.0f to Color.Black.copy(alpha = 0.62f)
+                                                0.0f to Color.Black.copy(alpha = 0.10f),
+                                                0.48f to Color.Transparent,
+                                                0.82f to Color(0xAA050605),
+                                                1.0f to Color(0xE0050605)
                                             )
                                         )
                                     )
                             )
-                            // Compact bottom-start rating/year pill (clean, non-intrusive)
-                            if (watchedPct > 0) {
-                                val animatedWatchFraction by animateFloatAsState(
-                                    targetValue = (watchedPct / 100f).coerceIn(0f, 1f),
-                                    animationSpec = tween(durationMillis = if (reducedMotion) 120 else 720),
-                                    label = "detail_hero_watch_progress"
-                                )
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = Color(0xDF080A08),
-                                    border = BorderStroke(0.9.dp, CinarOliveSoft.copy(alpha = 0.55f)),
-                                    modifier = Modifier
-                                        .align(Alignment.BottomStart)
-                                        .padding(12.dp)
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                            // Official Title Logo (or crisp fallback title) + optional progress bar
+                            Column(
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .fillMaxWidth(0.86f)
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                val heroLogoUrl = item.titleLogoUrl
+                                var heroLogoFailed by remember(heroLogoUrl) { mutableStateOf(false) }
+                                if (displaySettings.showTitleLogo && !heroLogoUrl.isNullOrBlank() && !heroLogoFailed) {
+                                    val logoReq = remember(heroLogoUrl, context) {
+                                        ImageRequest.Builder(context)
+                                            .data(heroLogoUrl)
+                                            .crossfade(120)
+                                            .memoryCachePolicy(CachePolicy.ENABLED)
+                                            .diskCachePolicy(CachePolicy.ENABLED)
+                                            .build()
+                                    }
+                                    AsyncImage(
+                                        model = logoReq,
+                                        contentDescription = item.title,
+                                        contentScale = ContentScale.Fit,
+                                        alignment = Alignment.CenterStart,
+                                        onError = { heroLogoFailed = true },
+                                        modifier = Modifier
+                                            .fillMaxWidth(0.78f)
+                                            .heightIn(min = 34.dp, max = 64.dp)
+                                            .testTag("detail_hero_title_logo")
+                                    )
+                                } else {
+                                    Text(
+                                        text = item.title,
+                                        style = cinarRoyalGlowText(
+                                            MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black),
+                                            crimsonAlpha = 0.58f,
+                                            blurRadius = 6f
+                                        ),
+                                        color = CinarPureWhite,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.testTag("detail_hero_title_text")
+                                    )
+                                }
+                                if (watchedPct > 0) {
+                                    val animatedWatchFraction by animateFloatAsState(
+                                        targetValue = (watchedPct / 100f).coerceIn(0f, 1f),
+                                        animationSpec = tween(durationMillis = if (reducedMotion) 120 else 720),
+                                        label = "detail_hero_watch_progress"
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = Color(0xDF080A08),
+                                        border = BorderStroke(0.9.dp, CinarOliveSoft.copy(alpha = 0.55f))
                                     ) {
-                                        Text(
-                                            text = if (watchedPct >= 95) {
-                                                CinarStrings.t("مكتمل ($watchedPct%)", "Completed ($watchedPct%)")
-                                            } else {
-                                                CinarStrings.t("شاهدت $watchedPct%", "$watchedPct% watched")
-                                            },
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = CinarPureWhite
-                                        )
-                                        Box(
-                                            modifier = Modifier
-                                                .width(120.dp)
-                                                .height(4.dp)
-                                                .clip(RoundedCornerShape(50))
-                                                .background(CinarPureWhite.copy(alpha = 0.18f))
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
+                                            Text(
+                                                text = if (watchedPct >= 95) {
+                                                    CinarStrings.t("مكتمل ($watchedPct%)", "Completed ($watchedPct%)")
+                                                } else {
+                                                    CinarStrings.t("شاهدت $watchedPct%", "$watchedPct% watched")
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = CinarPureWhite
+                                            )
                                             Box(
                                                 modifier = Modifier
-                                                    .fillMaxWidth(animatedWatchFraction)
+                                                    .width(120.dp)
                                                     .height(4.dp)
                                                     .clip(RoundedCornerShape(50))
-                                                    .background(
-                                                        Brush.horizontalGradient(listOf(CinarOliveSoft, CinarChampagneGold))
-                                                    )
-                                            )
+                                                    .background(CinarPureWhite.copy(alpha = 0.18f))
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth(animatedWatchFraction)
+                                                        .height(4.dp)
+                                                        .clip(RoundedCornerShape(50))
+                                                        .background(
+                                                            Brush.horizontalGradient(listOf(CinarOliveSoft, CinarChampagneGold))
+                                                        )
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -733,13 +800,14 @@ fun CinarDetailScreen(
                                             )
                                         }
                                     }
+                                    val directorRoleLabel = CinarStrings.t("مخرج", "Director")
                                     Surface(
                                         onClick = {
                                             onPersonClick(
                                                 PersonCredit(
                                                     id = -1,
                                                     name = primaryDirector,
-                                                    roleLabel = CinarStrings.t("مخرج", "Director"),
+                                                    roleLabel = directorRoleLabel,
                                                     profileUrl = null
                                                 )
                                             )
@@ -1639,7 +1707,6 @@ fun CinarDetailScreen(
             val episodesSection: LazyListScope.() -> Unit = {
                 // Seasons & Episodes Guide
                 if (state.episodes.isNotEmpty()) {
-                    val displayedEpisodes = seasonEpisodes.take(25)
                     val optionalAboveCount =
                         (if (item.chapters.isNotEmpty()) 1 else 0) +
                         (if (state.crewCredits.isNotEmpty()) 1 else 0) +
@@ -1691,6 +1758,51 @@ fun CinarDetailScreen(
                                             color = toggleFg,
                                             fontWeight = FontWeight.Bold
                                         )
+                                    }
+                                }
+                            }
+                            if (fillerCountInSeason > 0) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = CinarStrings.t(
+                                            "يحتوي على $fillerCountInSeason حلقة فلر",
+                                            "Contains $fillerCountInSeason filler episodes"
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = CinarWarmStone
+                                    )
+                                    Surface(
+                                        onClick = { hideFillerEpisodes = !hideFillerEpisodes },
+                                        shape = RoundedCornerShape(50),
+                                        color = if (hideFillerEpisodes) CinarOliveDeep else MaterialTheme.colorScheme.surfaceContainer,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (hideFillerEpisodes) CinarChampagneGold.copy(alpha = 0.72f) else CinarOliveSoft.copy(alpha = 0.36f)
+                                        ),
+                                        modifier = Modifier.height(48.dp).testTag("detail_episode_filler_toggle")
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.padding(horizontal = 14.dp)
+                                        ) {
+                                            Text(
+                                                text = if (hideFillerEpisodes) {
+                                                    CinarStrings.t("إظهار الفلر ($fillerCountInSeason)", "Show Filler ($fillerCountInSeason)")
+                                                } else {
+                                                    CinarStrings.t("إخفاء الفلر ($fillerCountInSeason)", "Hide Filler ($fillerCountInSeason)")
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (hideFillerEpisodes) CinarChampagneGold else CinarPureWhite,
+                                                fontWeight = FontWeight.Bold,
+                                                softWrap = false
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1877,11 +1989,18 @@ fun CinarDetailScreen(
                                                     detailHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                     val key = "s${nextUnwatchedEp.season}_e${nextUnwatchedEp.number}"
                                                     highlightedEpisodeKey = key
-                                                    val epOffset = displayedEpisodes.indexOfFirst {
+                                                    val fullIdx = seasonEpisodes.indexOfFirst {
                                                         it.season == nextUnwatchedEp.season && it.number == nextUnwatchedEp.number
                                                     }.coerceAtLeast(0)
+                                                    if (useEpisodeChunks && !showAllEpisodes) {
+                                                        selectedEpisodeChunk = fullIdx / episodeChunkSize
+                                                    }
+                                                    val epOffset = if (useEpisodeChunks && !showAllEpisodes) {
+                                                        fullIdx % episodeChunkSize
+                                                    } else fullIdx
                                                     scope.launch {
                                                         runCatching {
+                                                            delay(60)
                                                             detailListState.animateScrollToItem(episodesHeaderIndex + 1 + epOffset)
                                                         }
                                                     }
@@ -2016,6 +2135,64 @@ fun CinarDetailScreen(
                                     }
                                 }
                             }
+                            if (useEpisodeChunks) {
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.testTag("detail_episode_ranges_row")
+                                ) {
+                                    items(episodeChunkCount, key = { "range_$it" }) { chunkIdx ->
+                                        val startEp = chunkIdx * episodeChunkSize + 1
+                                        val endEp = ((chunkIdx + 1) * episodeChunkSize).coerceAtMost(seasonEpisodes.size)
+                                        val active = !showAllEpisodes && selectedEpisodeChunk == chunkIdx
+                                        Surface(
+                                            onClick = {
+                                                showAllEpisodes = false
+                                                selectedEpisodeChunk = chunkIdx
+                                            },
+                                            shape = RoundedCornerShape(50),
+                                            color = if (active) CinarOliveDeep else MaterialTheme.colorScheme.surfaceContainer,
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (active) CinarChampagneGold.copy(alpha = 0.72f) else CinarOliveSoft.copy(alpha = 0.28f)
+                                            ),
+                                            modifier = Modifier.height(48.dp).testTag("detail_ep_range_$chunkIdx")
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
+                                                Text(
+                                                    text = "$startEp–$endEp",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = if (active) CinarChampagneGold else MaterialTheme.colorScheme.onSurface,
+                                                    fontWeight = if (active) FontWeight.Black else FontWeight.SemiBold,
+                                                    softWrap = false
+                                                )
+                                            }
+                                        }
+                                    }
+                                    item(key = "range_all") {
+                                        Surface(
+                                            onClick = { showAllEpisodes = !showAllEpisodes },
+                                            shape = RoundedCornerShape(50),
+                                            color = if (showAllEpisodes) CinarOliveDeep else MaterialTheme.colorScheme.surfaceContainer,
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (showAllEpisodes) CinarChampagneGold.copy(alpha = 0.72f) else CinarOliveSoft.copy(alpha = 0.36f)
+                                            ),
+                                            modifier = Modifier.height(48.dp).testTag("detail_ep_range_all")
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
+                                                Text(
+                                                    text = CinarStrings.t("عرض الكل (${seasonEpisodes.size})", "All (${seasonEpisodes.size})"),
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = if (showAllEpisodes) CinarChampagneGold else MaterialTheme.colorScheme.onSurface,
+                                                    fontWeight = FontWeight.Bold,
+                                                    softWrap = false
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                     items(displayedEpisodes, key = { "ep_${it.season}_${it.number}" }) { ep ->
@@ -2060,21 +2237,41 @@ fun CinarDetailScreen(
                                                 contentAlignment = Alignment.Center
                                             ) {
                                                 if (epPoster != null) {
-                                                    val epReq = remember(epPoster, context) {
+                                                    val isPortraitFallback = epPoster == item.posterUrl &&
+                                                        (item.backdropUrl.isNullOrBlank() || item.backdropUrl == item.posterUrl)
+                                                    val epReq = remember(epPoster, context, isPortraitFallback) {
                                                         com.example.core.TmdbImageOptimizer.buildRequest(
                                                             context = context,
                                                             rawUrl = epPoster,
                                                             targetWidthPx = 320,
-                                                            isBackdrop = true,
-                                                            crossfadeMs = 120
+                                                            isBackdrop = !isPortraitFallback,
+                                                            crossfadeMs = 90
                                                         )
                                                     }
-                                                    AsyncImage(
-                                                        model = epReq,
-                                                        contentDescription = ep.title,
-                                                        contentScale = ContentScale.Crop,
-                                                        modifier = Modifier.fillMaxSize()
-                                                    )
+                                                    if (isPortraitFallback) {
+                                                        AsyncImage(
+                                                            model = epReq,
+                                                            contentDescription = null,
+                                                            contentScale = ContentScale.Crop,
+                                                            alpha = 0.25f,
+                                                            modifier = Modifier.fillMaxSize()
+                                                        )
+                                                        AsyncImage(
+                                                            model = epReq,
+                                                            contentDescription = ep.title,
+                                                            contentScale = ContentScale.Fit,
+                                                            alignment = Alignment.Center,
+                                                            modifier = Modifier.fillMaxSize().padding(vertical = 2.dp)
+                                                        )
+                                                    } else {
+                                                        AsyncImage(
+                                                            model = epReq,
+                                                            contentDescription = ep.title,
+                                                            contentScale = ContentScale.Crop,
+                                                            alignment = Alignment.TopCenter,
+                                                            modifier = Modifier.fillMaxSize()
+                                                        )
+                                                    }
                                                     Box(
                                                         modifier = Modifier
                                                             .fillMaxSize()
@@ -2199,7 +2396,6 @@ fun CinarDetailScreen(
                         }
                     }
                 }
-            }
 
             val reviewsSection: LazyListScope.() -> Unit = {
                 // Spoiler-Safe Community Reviews

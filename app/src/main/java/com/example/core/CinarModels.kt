@@ -30,6 +30,7 @@ enum class CinemaThemePreset(val labelAr: String, val labelEn: String) {
 }
 
 enum class BackgroundTheme(val labelAr: String, val labelEn: String, val bgHex: Long, val surfaceHex: Long, val cardHex: Long) {
+    OLED_TRUE_BLACK("أوليد أسود نقي (توفير البطارية)", "True OLED Black", 0xFF000000, 0xFF060606, 0xFF0C0C0C),
     QUIET_OLIVE_NOIR("أوبسيديان أسود مطفي وزيتي", "Matte Obsidian Olive", 0xFF050605, 0xFF0B0D0B, 0xFF121412),
     MONOCHROME_NOIR("أوبسيديان أسود مطفي نقي", "Pure Matte Obsidian", 0xFF040404, 0xFF0A0A0A, 0xFF111211),
     OBSIDIAN("أوبسيديان حجري مطفي", "Stone Matte Obsidian", 0xFF060706, 0xFF0D0E0D, 0xFF151714),

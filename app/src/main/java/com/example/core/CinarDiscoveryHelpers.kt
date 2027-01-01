@@ -1,6 +1,8 @@
 package com.example.core
 
 import com.example.data.local.LibraryItemEntity
+import com.example.data.local.WatchProgressEntity
+import com.example.data.repository.CommunityReviewModel
 import kotlin.math.abs
 
 /**
@@ -109,7 +111,7 @@ fun rankForYouMedia(
         val weight = when (entry.listStatus) {
             LibraryStatus.FAVORITE.name -> 4
             LibraryStatus.WATCHED.name -> 3
-            LibraryStatus.WATCHING.name -> 2
+            LibraryStatus.WANT_TO_WATCH.name -> 2
             else -> 1
         }
         entry.genresCsv.split(",").forEach { raw ->
@@ -214,3 +216,249 @@ fun buildCoWatchMatchPrompt(
         "Shared Watch Match for two: my taste leans toward ($mine) while my partner prefers ($secondClean). Recommend 3 titles we'll both enjoy with posters."
     }
 }
+
+data class UpNextEpisodeEntry(
+    val mediaId: String,
+    val title: String,
+    val posterUrl: String?,
+    val mediaType: String,
+    val season: Int,
+    val episode: Int,
+    val nextEpisodeSuggestion: Int,
+    val progressPercent: Int,
+    val isEpisodeFinished: Boolean,
+    val updatedAt: Long
+)
+
+fun computeUpNextEntries(
+    progressItems: List<WatchProgressEntity>,
+    limit: Int = 10
+): List<UpNextEpisodeEntry> {
+    if (progressItems.isEmpty()) return emptyList()
+    return progressItems
+        .sortedByDescending { it.updatedAt }
+        .distinctBy { it.mediaId }
+        .mapNotNull { entry ->
+            val pct = if (entry.durationMs > 0L) {
+                ((entry.positionMs * 100f) / entry.durationMs).toInt().coerceIn(0, 100)
+            } else 0
+            val isEpisodic = entry.mediaType == MediaType.SERIES.name ||
+                entry.mediaType == MediaType.ANIME.name ||
+                entry.mediaType == MediaType.CARTOON.name ||
+                entry.season > 0 || entry.episode > 0
+            if (!isEpisodic && pct >= 95) return@mapNotNull null
+            val finishedEp = isEpisodic && pct >= 90
+            val safeSeason = entry.season.coerceAtLeast(1)
+            val safeEpisode = entry.episode.coerceAtLeast(1)
+            UpNextEpisodeEntry(
+                mediaId = entry.mediaId,
+                title = entry.title,
+                posterUrl = entry.posterUrl,
+                mediaType = entry.mediaType,
+                season = safeSeason,
+                episode = safeEpisode,
+                nextEpisodeSuggestion = if (finishedEp) safeEpisode + 1 else safeEpisode,
+                progressPercent = pct,
+                isEpisodeFinished = finishedEp,
+                updatedAt = entry.updatedAt
+            )
+        }
+        .take(limit)
+}
+
+data class SourceHealthSummary(
+    val totalCount: Int,
+    val directCount: Int,
+    val debridCount: Int,
+    val p2pCount: Int,
+    val arabicTrackCount: Int,
+    val fastestLatencyMs: Int?,
+    val avgStability: Int
+)
+
+fun computeSourceHealthSummary(sources: List<StreamSource>): SourceHealthSummary {
+    if (sources.isEmpty()) {
+        return SourceHealthSummary(0, 0, 0, 0, 0, null, 0)
+    }
+    val direct = sources.count { !it.isTorrent && !it.isDebridCached && it.externalUrl == null && it.ytId == null }
+    val debrid = sources.count { it.isDebridCached }
+    val p2p = sources.count { it.isTorrent }
+    val arabic = sources.count { it.hasArabicTrack }
+    val fastest = sources.mapNotNull { s -> s.latencyMs.takeIf { it > 0 } }.minOrNull()
+    val avgStab = sources.map { it.stabilityScore.coerceIn(0, 100) }.average().toInt()
+    return SourceHealthSummary(
+        totalCount = sources.size,
+        directCount = direct,
+        debridCount = debrid,
+        p2pCount = p2p,
+        arabicTrackCount = arabic,
+        fastestLatencyMs = fastest,
+        avgStability = avgStab
+    )
+}
+
+fun sourceQualityRankValue(quality: String): Int = when {
+    quality.contains("4K", true) || quality.contains("2160", true) -> 4
+    quality.contains("1440", true) -> 3
+    quality.contains("1080", true) -> 2
+    quality.contains("720", true) -> 1
+    else -> 0
+}
+
+fun filterAndRankSources(
+    sources: List<StreamSource>,
+    tierFilter: String,
+    providerFilter: String,
+    sortMode: String,
+    builtInLabel: String
+): List<IndexedValue<StreamSource>> {
+    val base = sources.withIndex().filter { (_, src) ->
+        val passTier = when (tierFilter) {
+            "DIRECT" -> !src.isTorrent && !src.isDebridCached && src.externalUrl == null && src.ytId == null
+            "P2P" -> src.isTorrent
+            "DEBRID" -> src.isDebridCached
+            "4K" -> src.quality.contains("4K", true) || src.quality.contains("2160", true)
+            "1080" -> src.quality.contains("1080", true)
+            "AR" -> src.hasArabicTrack
+            else -> true
+        }
+        val srcProv = src.addonName.ifBlank { builtInLabel }
+        val passProvider = providerFilter == "ALL" || srcProv == providerFilter
+        passTier && passProvider
+    }
+    return when (sortMode) {
+        "SEEDERS" -> base.sortedWith(
+            compareByDescending<IndexedValue<StreamSource>> { it.value.seeders }
+                .thenByDescending { it.value.isDebridCached }
+                .thenByDescending { it.value.stabilityScore }
+        )
+        "FASTEST" -> base.sortedWith(
+            compareBy<IndexedValue<StreamSource>> { if (it.value.latencyMs > 0) it.value.latencyMs else Int.MAX_VALUE }
+                .thenByDescending { it.value.stabilityScore }
+        )
+        "QUALITY" -> base.sortedWith(
+            compareByDescending<IndexedValue<StreamSource>> { sourceQualityRankValue(it.value.quality) }
+                .thenByDescending { it.value.isDebridCached }
+                .thenByDescending { it.value.stabilityScore }
+        )
+        else -> base.sortedWith(
+            compareByDescending<IndexedValue<StreamSource>> { it.value.isDebridCached }
+                .thenByDescending { !it.value.isTorrent }
+                .thenByDescending { if (it.value.isTorrent) it.value.seeders else Int.MAX_VALUE }
+                .thenByDescending { sourceQualityRankValue(it.value.quality) }
+                .thenByDescending { it.value.stabilityScore }
+        )
+    }
+}
+
+private val arabicDiacriticsRegex = Regex("[\u064B-\u065F\u0670\u0640]")
+private val multiSpaceRegex = Regex("\\s+")
+
+fun normalizeArabicForSearch(input: String): String {
+    if (input.isBlank()) return ""
+    return input
+        .lowercase(java.util.Locale.ROOT)
+        .replace(arabicDiacriticsRegex, "")
+        .replace('\u0623', '\u0627') // أ -> ا
+        .replace('\u0625', '\u0627') // إ -> ا
+        .replace('\u0622', '\u0627') // آ -> ا
+        .replace('\u0671', '\u0627') // ٱ -> ا
+        .replace('\u0649', '\u064A') // ى -> ي
+        .replace('\u0629', '\u0647') // ة -> ه
+        .replace('\u0624', '\u0648') // ؤ -> و
+        .replace('\u0626', '\u064A') // ئ -> ي
+        .replace(multiSpaceRegex, " ")
+        .trim()
+}
+
+fun matchesSmartSearchQuery(item: MediaItem, rawQuery: String): Boolean {
+    val needle = normalizeArabicForSearch(rawQuery)
+    if (needle.isBlank()) return false
+    if (normalizeArabicForSearch(item.title).contains(needle)) return true
+    if (normalizeArabicForSearch(item.originalTitle).contains(needle)) return true
+    if (normalizeArabicForSearch(item.director).contains(needle)) return true
+    if (normalizeArabicForSearch(item.synopsis).contains(needle)) return true
+    if (item.genres.any { normalizeArabicForSearch(it).contains(needle) }) return true
+    if (item.cast.any { normalizeArabicForSearch(it).contains(needle) }) return true
+    return false
+}
+
+fun sortFranchiseWatchOrder(parts: List<MediaItem>): List<MediaItem> =
+    parts.distinctBy { it.id }.sortedWith(
+        compareBy<MediaItem> { if (it.year > 1900) it.year else Int.MAX_VALUE }
+            .thenBy { it.title.lowercase(java.util.Locale.ROOT) }
+    )
+
+data class LibraryQuickStats(
+    val totalSaved: Int,
+    val favoritesCount: Int,
+    val completedCount: Int,
+    val watchingCount: Int,
+    val avgPersonalRating: Double?,
+    val watchedHours: Double,
+    val topGenre: String?
+)
+
+fun computeLibraryQuickStats(
+    items: List<LibraryItemEntity>,
+    progressItems: List<WatchProgressEntity>
+): LibraryQuickStats {
+    val favorites = items.count { it.listStatus == LibraryStatus.FAVORITE.name }
+    val completed = items.count { it.listStatus == LibraryStatus.WATCHED.name }
+    val watching = items.count { it.listStatus == LibraryStatus.WATCHLIST.name }
+    val rated = items.mapNotNull { it.personalRating?.takeIf { r -> r > 0.0 } }
+    val avgRating = if (rated.isNotEmpty()) rated.average() else null
+    val watchedMs = progressItems.sumOf { it.positionMs.coerceAtLeast(0L) }
+    val watchedHours = watchedMs / 3_600_000.0
+    val topGenre = items
+        .flatMap { it.genresCsv.split(",") }
+        .map { it.trim() }
+        .filter { it.isNotBlank() }
+        .groupingBy { it }
+        .eachCount()
+        .maxByOrNull { it.value }
+        ?.key
+    return LibraryQuickStats(
+        totalSaved = items.size,
+        favoritesCount = favorites,
+        completedCount = completed,
+        watchingCount = watching,
+        avgPersonalRating = avgRating,
+        watchedHours = watchedHours,
+        topGenre = topGenre
+    )
+}
+
+fun pickDailySurprise(pool: List<MediaItem>, dayOfYear: Int): MediaItem? {
+    val eligible = pool.distinctBy { it.id }.filter { !it.posterUrl.isNullOrBlank() }
+        .ifEmpty { pool.distinctBy { it.id } }
+    if (eligible.isEmpty()) return null
+    val sorted = eligible.sortedByDescending { it.rating }
+    val window = sorted.take(minOf(sorted.size, 30))
+    val idx = ((dayOfYear % window.size) + window.size) % window.size
+    return window[idx]
+}
+
+fun pickComparisonPair(pool: List<MediaItem>, seed: Int): Pair<MediaItem, MediaItem>? {
+    val eligible = pool.distinctBy { it.id }.filter { !it.posterUrl.isNullOrBlank() }
+        .ifEmpty { pool.distinctBy { it.id } }
+    if (eligible.size < 2) return null
+    val sorted = eligible.sortedByDescending { it.rating }.take(minOf(eligible.size, 40))
+    val firstIdx = ((seed * 7) % sorted.size + sorted.size) % sorted.size
+    var secondIdx = ((seed * 13 + 5) % sorted.size + sorted.size) % sorted.size
+    if (secondIdx == firstIdx) secondIdx = (firstIdx + 1) % sorted.size
+    return sorted[firstIdx] to sorted[secondIdx]
+}
+
+fun pickBestSourceIndex(sources: List<StreamSource>, preferArabic: Boolean = true): Int? {
+    if (sources.isEmpty()) return null
+    return sources.withIndex().maxByOrNull { (_, s) ->
+        (if (s.isDebridCached) 55 else 0) +
+            (if (!s.isTorrent && s.externalUrl == null && s.ytId == null) 30 else 0) +
+            (if (s.isTorrent) s.seeders.coerceAtMost(180) / 5 else 0) +
+            sourceQualityRankValue(s.quality) * 12 +
+            s.stabilityScore / 5 +
+            (if (preferArabic && s.hasArabicTrack) 14 else if (s.hasArabicTrack) 6 else 0)
+    }?.index
+}
+

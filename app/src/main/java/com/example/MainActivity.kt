@@ -885,6 +885,9 @@ private fun CinarAppRoot(
                                 onWatchNow = { item -> vm.preparePlayer(item) },
                                 onOpenTrailer = { item -> vm.openTrailer(item) },
                                 savedIds = libraryItems.map { it.mediaId }.toSet(),
+                                libraryItems = libraryItems,
+                                followedPeople = settings.followedPeople,
+                                favoriteGenres = settings.favoriteGenres,
                                 onSaveItem = { item ->
                                     vm.saveToLibrary(item, com.example.core.LibraryStatus.WATCHLIST)
                                 },
@@ -1111,6 +1114,9 @@ private fun CinarAppRoot(
                                 MainTab.HOME -> CinarHomeScreen(
                                 state = effectiveHomeState,
                                 watchProgress = watchProgress,
+                                libraryItems = libraryItems,
+                                followedPeople = settings.followedPeople,
+                                favoriteGenres = settings.favoriteGenres,
                                 homeSectionOrder = settings.homeSectionOrder,
                                 enableAi = settings.featureFlags.enableAiFeatures,
                                 addonsCount = addons.size,
@@ -1194,6 +1200,7 @@ private fun CinarAppRoot(
                                 customLists = customLists,
                                 bookmarks = bookmarks,
                                 watchGoalMonthly = settings.watchGoalMonthly,
+                                progressItems = watchProgress,
                                 onItemOpen = { item -> vm.openDetails(item); overlay = OverlayRoute.Detail },
                                 onItemLongClick = { item -> vm.openQuickPreview(item) },
                                 onRemoveItem = { vm.removeFromLibrary(it) },

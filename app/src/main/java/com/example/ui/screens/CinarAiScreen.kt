@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -73,6 +74,9 @@ import com.example.core.CinarStrings
 import com.example.core.LocalIsArabic
 import com.example.core.MediaItem
 import com.example.core.UiState
+import com.example.core.buildCoWatchMatchPrompt
+import com.example.core.buildTasteAnalysisPrompt
+import com.example.data.local.LibraryItemEntity
 import com.example.data.repository.AiBlindPick
 import com.example.data.repository.AiChatMessage
 import com.example.data.repository.AiQuizQuestion
@@ -137,6 +141,9 @@ fun CinarAiScreen(
     onWatchNow: (MediaItem) -> Unit = {},
     onOpenTrailer: (MediaItem) -> Unit = {},
     savedIds: Set<String> = emptySet(),
+    libraryItems: List<LibraryItemEntity> = emptyList(),
+    followedPeople: Set<String> = emptySet(),
+    favoriteGenres: List<String> = emptyList(),
     onSaveItem: (MediaItem) -> Unit = {},
     onBack: () -> Unit,
     onSendPrompt: (String, String) -> Unit,
@@ -188,7 +195,8 @@ fun CinarAiScreen(
     BackHandler(onBack = onBack)
 
     CinarAmbientBackground(accentPrimary = accentPrimary, accentSecondary = accentSecondary) {
-        Column(modifier = Modifier.fillMaxSize()) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Column(modifier = Modifier.fillMaxSize().widthIn(max = 880.dp)) {
             // Quiet-Luxury Minimal Top Bar with CINAR Monogram & Speed Tier Toggle
             Row(
                 modifier = Modifier
@@ -395,8 +403,12 @@ fun CinarAiScreen(
 
             // Instant One-Tap Mood Chips Row
             val isArabicUi = LocalIsArabic.current
-            val quickMoodChips = remember(isArabicUi) {
+            val tasteAnalysisPrompt = remember(libraryItems, followedPeople, favoriteGenres, isArabicUi) {
+                buildTasteAnalysisPrompt(libraryItems, followedPeople, favoriteGenres, isArabicUi)
+            }
+            val quickMoodChips = remember(isArabicUi, tasteAnalysisPrompt) {
                 listOf(
+                    "🎯" to ((if (isArabicUi) "تحليل ذوقي" else "Taste Profile") to tasteAnalysisPrompt),
                     "🌙" to ((if (isArabicUi) "غموض ليلي" else "Late Mystery") to "رشّح لي 3 أفلام غموض هادية آخر الليل بنهاية ذكية مع البوسترات"),
                     "🚀" to ((if (isArabicUi) "خيال علمي" else "Mind Sci-Fi") to "رشّح لي 3 أفلام خيال علمي فاخرة تلعب بالعقل"),
                     "⚡" to ((if (isArabicUi) "أنمي داكن" else "Dark Anime") to "رشّح لي 3 أنميات داكنة وأسطورية تشدني من أول حلقة"),
@@ -462,6 +474,63 @@ fun CinarAiScreen(
                                     onSendPrompt(prompt, "ask")
                                 }
                             )
+                        }
+                    }
+                    "duo" -> {
+                        item(key = "ai_cowatch_form") {
+                            var partnerTaste by remember { mutableStateOf("") }
+                            CinarLuxuryGlassCard(
+                                shape = RoundedCornerShape(24.dp),
+                                containerColor = if (isDark) Color(0xFF0A0D0A) else MaterialTheme.colorScheme.surfaceContainer,
+                                accentPrimary = CinarOliveSoft,
+                                accentSecondary = CinarChampagneGold,
+                                modifier = Modifier.fillMaxWidth().testTag("ai_cowatch_card")
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        text = CinarStrings.t("توافق سهرة لاثنين", "Shared Watch Match"),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Black,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = CinarStrings.t(
+                                            "سأدمج ذوقك من مكتبتك مع ذوق الشخص الثاني لأقترح 3 أعمال تجمعكما.",
+                                            "Combines your library taste with a partner's preference for 3 shared picks."
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    OutlinedTextField(
+                                        value = partnerTaste,
+                                        onValueChange = { partnerTaste = it },
+                                        placeholder = {
+                                            Text(
+                                                CinarStrings.t("مثال: كوميديا خفيفة، أكشن سريع...", "e.g., light comedy, fast thriller...")
+                                            )
+                                        },
+                                        singleLine = true,
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedBorderColor = CinarOliveSoft,
+                                            unfocusedBorderColor = Color.White.copy(alpha = 0.16f)
+                                        ),
+                                        modifier = Modifier.fillMaxWidth().testTag("ai_cowatch_input")
+                                    )
+                                    CinarGradientButton(
+                                        text = CinarStrings.t("اعثر على خياراتنا المشتركة", "Find Shared Picks"),
+                                        onClick = {
+                                            val prompt = buildCoWatchMatchPrompt(libraryItems, partnerTaste, isArabicUi)
+                                            mode = "ask"
+                                            onSendPrompt(prompt, "ask")
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        tag = "ai_cowatch_submit_btn"
+                                    )
+                                }
+                            }
                         }
                     }
                     "blind" -> {
@@ -1220,6 +1289,7 @@ fun CinarAiScreen(
                     }
                 }
             }
+        }
         }
     }
 }

@@ -93,11 +93,15 @@ import com.example.core.CinarStrings
 import com.example.core.LibraryStatus
 import com.example.core.MediaItem
 import com.example.core.MediaType
+import com.example.core.computeLibraryQuickStats
+import com.example.core.computeUpNextEntries
 import com.example.core.formatTimeMs
 import com.example.data.local.CustomListEntity
 import com.example.data.local.LibraryItemEntity
 import com.example.data.local.SceneBookmarkEntity
+import com.example.data.local.WatchProgressEntity
 import com.example.ui.components.CinarAmbientBackground
+import com.example.ui.components.CinarArtworkImage
 import com.example.ui.components.CinarGlowEmoji
 import com.example.ui.components.CinarGlowIcon
 import com.example.ui.components.CinarGoalApertureRing
@@ -127,6 +131,7 @@ fun CinarLibraryScreen(
     customLists: List<CustomListEntity>,
     bookmarks: List<SceneBookmarkEntity>,
     watchGoalMonthly: Int,
+    progressItems: List<WatchProgressEntity> = emptyList(),
     onItemOpen: (MediaItem) -> Unit,
     onItemLongClick: (MediaItem) -> Unit = {},
     onRemoveItem: (String) -> Unit,
@@ -157,6 +162,7 @@ fun CinarLibraryScreen(
     var backupBannerMsg by remember { mutableStateOf<String?>(null) }
 
     val recapStats = remember(items) { computeLibraryRecapStats(items) }
+    val upNextEntries = remember(progressItems) { computeUpNextEntries(progressItems, limit = 10) }
     val journalItems = remember(items) {
         items.filter { it.personalRating != null || it.journalNote.isNotBlank() }
             .sortedByDescending { it.updatedAt }
@@ -383,6 +389,196 @@ fun CinarLibraryScreen(
                                 Text(msg, style = MaterialTheme.typography.labelMedium, color = CinarPureWhite, modifier = Modifier.weight(1f))
                                 TextButton(onClick = { backupBannerMsg = null }) {
                                     Text(CinarStrings.t("حسناً", "OK"), color = CinarChampagneGold, fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (libraryTab == "library" && items.isNotEmpty()) {
+                item(key = "lib_quick_stats_strip") {
+                    val quickStats = remember(items, progressItems) {
+                        computeLibraryQuickStats(items, progressItems)
+                    }
+                    CinarLuxuryGlassCard(
+                        shape = RoundedCornerShape(20.dp),
+                        containerColor = Color(0xFF0E120E),
+                        accentPrimary = CinarOliveSoft,
+                        accentSecondary = CinarChampagneGold,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .testTag("library_quick_stats_strip")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = CinarStrings.t("ملخص مكتبتك", "Library Snapshot"),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Black,
+                                    color = CinarPureWhite
+                                )
+                                quickStats.topGenre?.let { genre ->
+                                    CinarMetaPill(
+                                        text = CinarStrings.t("المفضل: $genre", "Top: $genre"),
+                                        accent = CinarChampagneGold
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                val metrics = listOf(
+                                    quickStats.totalSaved.toString() to CinarStrings.t("محفوظ", "Saved"),
+                                    quickStats.favoritesCount.toString() to CinarStrings.t("مفضلة", "Favs"),
+                                    quickStats.completedCount.toString() to CinarStrings.t("مكتمل", "Done"),
+                                    (quickStats.avgPersonalRating?.let { String.format(java.util.Locale.US, "%.1f", it) } ?: "—") to CinarStrings.t("متوسطك", "Avg"),
+                                    "${String.format(java.util.Locale.US, "%.1f", quickStats.watchedHours)}h" to CinarStrings.t("مشاهدة", "Hours")
+                                )
+                                metrics.forEach { (value, label) ->
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text(
+                                            text = value,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Black,
+                                            color = CinarChampagneGold
+                                        )
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = CinarWarmStone
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (libraryTab == "library" && upNextEntries.isNotEmpty()) {
+                item(key = "lib_up_next_tracker") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("library_up_next_section"),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = CinarStrings.t("تتبّع الحلقات القادمة", "Up-Next Episode Tracker"),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Black,
+                                color = CinarPureWhite
+                            )
+                            CinarMetaPill(
+                                text = "${upNextEntries.size}",
+                                accent = CinarOliveSoft
+                            )
+                        }
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.cinarIsolateHorizontalScroll()
+                        ) {
+                            items(upNextEntries, key = { "upnext_${it.mediaId}" }) { ep ->
+                                val interaction = remember { MutableInteractionSource() }
+                                val matchedMedia = remember(ep.mediaId, items) {
+                                    items.firstOrNull { it.mediaId == ep.mediaId }
+                                }
+                                val epMediaItem = remember(ep, matchedMedia) {
+                                    MediaItem(
+                                        id = ep.mediaId,
+                                        title = ep.title,
+                                        type = MediaType.entries.firstOrNull { it.name == ep.mediaType } ?: MediaType.SERIES,
+                                        posterUrl = ep.posterUrl,
+                                        rating = matchedMedia?.rating ?: 0.0,
+                                        year = matchedMedia?.year ?: 2024
+                                    )
+                                }
+                                Surface(
+                                    onClick = { onItemOpen(epMediaItem) },
+                                    interactionSource = interaction,
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = Color(0xFF0C0F0C),
+                                    border = BorderStroke(
+                                        0.9.dp,
+                                        if (ep.isEpisodeFinished) CinarSuccess.copy(alpha = 0.45f)
+                                        else CinarOliveSoft.copy(alpha = 0.35f)
+                                    ),
+                                    modifier = Modifier
+                                        .width(236.dp)
+                                        .cinarPressScale(interaction, 0.96f)
+                                        .testTag("library_up_next_card_${ep.mediaId}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(10.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        CinarArtworkImage(
+                                            item = epMediaItem,
+                                            preferBackdrop = false,
+                                            contentDescription = ep.title,
+                                            modifier = Modifier
+                                                .size(width = 50.dp, height = 72.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                        )
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text(
+                                                text = ep.title,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = CinarPureWhite,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = if (ep.isEpisodeFinished) {
+                                                    CinarStrings.t(
+                                                        "الحلقة التالية: م${ep.season} ح${ep.nextEpisodeSuggestion}",
+                                                        "Next up: S${ep.season} E${ep.nextEpisodeSuggestion}"
+                                                    )
+                                                } else {
+                                                    CinarStrings.t(
+                                                        "متابعة: م${ep.season} ح${ep.episode} • ${ep.progressPercent}%",
+                                                        "Resume: S${ep.season} E${ep.episode} • ${ep.progressPercent}%"
+                                                    )
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (ep.isEpisodeFinished) CinarSuccess else CinarChampagneGold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            LinearProgressIndicator(
+                                                progress = { (ep.progressPercent / 100f).coerceIn(0f, 1f) },
+                                                color = if (ep.isEpisodeFinished) CinarSuccess else CinarOliveSoft,
+                                                trackColor = CinarPureWhite.copy(alpha = 0.12f),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(4.dp)
+                                                    .clip(RoundedCornerShape(50))
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }

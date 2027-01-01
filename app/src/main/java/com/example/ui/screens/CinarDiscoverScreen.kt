@@ -84,6 +84,7 @@ import com.example.core.CalendarItem
 import com.example.core.CinarStrings
 import com.example.core.LibraryStatus
 import com.example.core.MediaItem
+import com.example.core.MediaType
 import com.example.core.MoodPreset
 import com.example.data.local.ReminderEntity
 import com.example.data.repository.WatchRoomModel
@@ -152,7 +153,7 @@ fun CinarDiscoverScreen(
     val allMedia = remember(homeState) {
         (homeState.heroItems + homeState.popularMovies + homeState.topRatedMovies +
             homeState.topRatedSeries + homeState.cinemaPicks + homeState.trendingShows +
-            homeState.topAnime + homeState.seasonalAnime + homeState.classics).distinctBy { it.id }
+            homeState.topAnime + homeState.animeMovies + homeState.seasonalAnime + homeState.classics).distinctBy { it.id }
     }
     var swipeIndex by remember { mutableIntStateOf(0) }
     var lastSwipeDirection by remember { mutableIntStateOf(1) } // 1=next, -1=undo
@@ -282,6 +283,200 @@ fun CinarDiscoverScreen(
                                         accent = accentPrimary,
                                         onClick = { onOpenAiStudio("duo") }
                                     )
+                                }
+                            }
+                        }
+                    }
+
+                    // Daily Surprise Pick & Side-by-Side Quick Compare
+                    if (allMedia.size >= 2) {
+                        item(key = "discover_surprise_and_compare") {
+                            val daySeed = remember {
+                                java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_YEAR)
+                            }
+                            var compareSeed by remember { mutableIntStateOf(daySeed) }
+                            val surpriseItem = remember(allMedia, daySeed) {
+                                com.example.core.pickDailySurprise(allMedia, daySeed)
+                            }
+                            val comparePair = remember(allMedia, compareSeed) {
+                                com.example.core.pickComparisonPair(allMedia, compareSeed)
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                surpriseItem?.let { pick ->
+                                    CinarLuxuryGlassCard(
+                                        onClick = { onItemClick(pick) },
+                                        shape = RoundedCornerShape(22.dp),
+                                        containerColor = Color(0xFF0E130E),
+                                        accentPrimary = CinarChampagneGold,
+                                        accentSecondary = CinarOliveSoft,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("discover_daily_surprise_card")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(width = 64.dp, height = 92.dp)
+                                                    .clip(RoundedCornerShape(14.dp))
+                                            ) {
+                                                CinarArtworkImage(
+                                                    item = pick,
+                                                    preferBackdrop = false,
+                                                    contentDescription = pick.title,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                            }
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                CinarMetaPill(
+                                                    text = CinarStrings.t("اختيار اليوم المفاجئ", "Daily Surprise Pick"),
+                                                    accent = CinarChampagneGold
+                                                )
+                                                Text(
+                                                    text = pick.title,
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.Black,
+                                                    color = CinarPureWhite,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "${pick.year} • ★ ${String.format(java.util.Locale.US, "%.1f", pick.rating)} • ${pick.genres.take(2).joinToString(" / ")}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = CinarWarmStone,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                comparePair?.let { (first, second) ->
+                                    CinarLuxuryGlassCard(
+                                        shape = RoundedCornerShape(22.dp),
+                                        containerColor = Color(0xFF0C100C),
+                                        accentPrimary = CinarOliveSoft,
+                                        accentSecondary = CinarWarmStone,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("discover_quick_compare_card")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = CinarStrings.t("محتار؟ قارن بين عملين", "Can't Decide? Compare 2"),
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Black,
+                                                    color = CinarPureWhite
+                                                )
+                                                Surface(
+                                                    onClick = {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        compareSeed++
+                                                    },
+                                                    shape = RoundedCornerShape(50),
+                                                    color = CinarOliveDeep.copy(alpha = 0.72f),
+                                                    border = BorderStroke(0.9.dp, CinarOliveSoft.copy(alpha = 0.55f)),
+                                                    modifier = Modifier.height(48.dp).testTag("discover_compare_shuffle_btn")
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
+                                                        Text(
+                                                            text = CinarStrings.t("تبديل", "Shuffle"),
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = CinarPureWhite,
+                                                            fontWeight = FontWeight.Bold
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                listOf(first, second).forEach { candidate ->
+                                                    val isWinner = candidate.rating >= (if (candidate.id == first.id) second.rating else first.rating)
+                                                    Surface(
+                                                        onClick = { onItemClick(candidate) },
+                                                        shape = RoundedCornerShape(16.dp),
+                                                        color = Color(0xFF131813),
+                                                        border = BorderStroke(
+                                                            1.dp,
+                                                            if (isWinner) CinarChampagneGold.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.12f)
+                                                        ),
+                                                        modifier = Modifier.weight(1f)
+                                                    ) {
+                                                        Column(
+                                                            modifier = Modifier.padding(8.dp),
+                                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                        ) {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth()
+                                                                    .aspectRatio(2f / 3f)
+                                                                    .clip(RoundedCornerShape(12.dp))
+                                                            ) {
+                                                                CinarArtworkImage(
+                                                                    item = candidate,
+                                                                    preferBackdrop = false,
+                                                                    contentDescription = candidate.title,
+                                                                    modifier = Modifier.fillMaxSize()
+                                                                )
+                                                                if (isWinner) {
+                                                                    Surface(
+                                                                        shape = RoundedCornerShape(50),
+                                                                        color = CinarChampagneGold,
+                                                                        modifier = Modifier
+                                                                            .align(Alignment.TopStart)
+                                                                            .padding(6.dp)
+                                                                    ) {
+                                                                        Text(
+                                                                            text = CinarStrings.t("الأعلى", "Top"),
+                                                                            color = Color(0xFF060706),
+                                                                            fontSize = 9.sp,
+                                                                            fontWeight = FontWeight.Black,
+                                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                                        )
+                                                                    }
+                                                                }
+                                                            }
+                                                            Text(
+                                                                text = candidate.title,
+                                                                style = MaterialTheme.typography.labelMedium,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = CinarPureWhite,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                            Text(
+                                                                text = "★ ${String.format(java.util.Locale.US, "%.1f", candidate.rating)} • ${candidate.year}",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = CinarWarmStone,
+                                                                maxLines = 1
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -817,6 +1012,8 @@ fun CinarDiscoverScreen(
                         }
                         val calFilters = listOf(
                             "ALL" to CinarStrings.t("الكل", "All"),
+                            "ANIME" to CinarStrings.t("أنمي", "Anime"),
+                            "SERIES" to CinarStrings.t("مسلسلات", "Series"),
                             "TODAY" to CinarStrings.t("اليوم", "Today"),
                             "WEEK" to CinarStrings.t("هذا الأسبوع", "This Week"),
                             "REMINDERS" to CinarStrings.t("تذكيراتي (${reminders.size})", "Reminders (${reminders.size})")
@@ -918,7 +1115,11 @@ fun CinarDiscoverScreen(
                                                     CinarMetaPill(countdown, accent = CinarChampagneGold)
                                                 }
                                                 Text(cal.episodeLabel, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                Text("${cal.airDate} • ${cal.airTime}", style = MaterialTheme.typography.labelSmall, color = accentPrimary)
+                                                Text(
+                                                    "${cal.mediaType.label(isArCalendar)} • ${cal.airDate} • ${cal.airTime}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = accentPrimary
+                                                )
                                             }
                                             Surface(
                                                 onClick = { onToggleReminder(cal) },
@@ -1138,6 +1339,8 @@ internal fun filterCalendarItems(
         val d = parseIsoDateToEpochDay(cal.airDate)
         d != null && (d - todayEpochDay) in 0L..7L
     }
+    "ANIME" -> items.filter { it.mediaType == MediaType.ANIME }
+    "SERIES" -> items.filter { it.mediaType == MediaType.SERIES }
     "REMINDERS" -> items.filter { it.id in reminderIds }
     else -> items
 }

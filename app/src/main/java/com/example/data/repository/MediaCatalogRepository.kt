@@ -385,12 +385,40 @@ class MediaCatalogRepository(
         preferArabicPosters: Boolean = true
     ): CatalogSnapshot = coroutineScope {
         suspend fun upgradeArabicList(items: List<MediaItem>, maxCount: Int): List<MediaItem> {
-            if (!preferArabicPosters || !api.hasTmdbKey() || items.isEmpty()) return items
+            if (!api.hasTmdbKey() || items.isEmpty()) return items
             val head = items.take(maxCount).map { item ->
                 async {
-                    val tid = item.tmdbId ?: return@async item
-                    val arPoster = api.fetchTmdbArabicPosterUrl(tid, isMovie = item.type == MediaType.MOVIE)
-                    if (!arPoster.isNullOrBlank()) item.copy(posterUrl = arPoster) else item
+                    val tid = item.tmdbId
+                    if (tid != null) {
+                        val isMov = item.type == MediaType.MOVIE ||
+                            (item.type == MediaType.ANIME && item.seasonsCount == 0)
+                        val arPosterDef = async {
+                            if (preferArabicPosters) api.fetchTmdbArabicPosterUrl(tid, isMovie = isMov) else null
+                        }
+                        val logoDef = async { api.fetchTmdbTitleLogo(tid, isMovie = isMov, preferArabic = preferArabicPosters) }
+                        val arPoster = arPosterDef.await()
+                        val logo = logoDef.await()
+                        item.copy(
+                            posterUrl = arPoster ?: item.posterUrl,
+                            titleLogoUrl = logo ?: item.titleLogoUrl
+                        )
+                    } else if (item.type == MediaType.ANIME) {
+                        val enriched = api.enrichFromTmdbByTitle(
+                            query = item.title.ifBlank { item.originalTitle },
+                            preferMovie = item.seasonsCount == 0,
+                            year = item.year,
+                            preferArabic = preferArabicPosters
+                        ) ?: return@async item
+                        item.copy(
+                            tmdbId = item.tmdbId ?: enriched.tmdbId,
+                            posterUrl = if (preferArabicPosters) (enriched.arabicPosterUrl ?: item.posterUrl) else item.posterUrl,
+                            backdropUrl = item.backdropUrl?.takeIf { it.isNotBlank() && it != item.posterUrl } ?: enriched.backdropUrl,
+                            titleLogoUrl = enriched.titleLogoUrl ?: item.titleLogoUrl,
+                            trailerUrl = item.trailerUrl ?: enriched.trailerUrls.firstOrNull()
+                        )
+                    } else {
+                        item
+                    }
                 }
             }.map { it.await() }
             return head + items.drop(maxCount)
@@ -399,18 +427,35 @@ class MediaCatalogRepository(
         val heroDef = async {
             snapshot.heroItems.map { hero ->
                 async {
-                    val tid = hero.tmdbId ?: return@async hero
-                    val isMov = hero.type == MediaType.MOVIE
-                    val logoDef = async { api.fetchTmdbTitleLogo(tid, isMovie = isMov, preferArabic = preferArabicPosters) }
-                    val arPosterDef = async {
-                        if (preferArabicPosters) api.fetchTmdbArabicPosterUrl(tid, isMovie = isMov) else null
+                    val tid = hero.tmdbId
+                    val isMov = hero.type == MediaType.MOVIE ||
+                        (hero.type == MediaType.ANIME && hero.seasonsCount == 0)
+                    if (tid != null) {
+                        val logoDef = async { api.fetchTmdbTitleLogo(tid, isMovie = isMov, preferArabic = preferArabicPosters) }
+                        val arPosterDef = async {
+                            if (preferArabicPosters) api.fetchTmdbArabicPosterUrl(tid, isMovie = isMov) else null
+                        }
+                        val logo = logoDef.await()
+                        val arPoster = arPosterDef.await()
+                        hero.copy(
+                            titleLogoUrl = logo ?: hero.titleLogoUrl,
+                            posterUrl = arPoster ?: hero.posterUrl
+                        )
+                    } else {
+                        val enriched = api.enrichFromTmdbByTitle(
+                            query = hero.title.ifBlank { hero.originalTitle },
+                            preferMovie = isMov,
+                            year = hero.year,
+                            preferArabic = preferArabicPosters
+                        ) ?: return@async hero
+                        hero.copy(
+                            tmdbId = enriched.tmdbId,
+                            titleLogoUrl = enriched.titleLogoUrl ?: hero.titleLogoUrl,
+                            posterUrl = if (preferArabicPosters) (enriched.arabicPosterUrl ?: hero.posterUrl) else hero.posterUrl,
+                            backdropUrl = hero.backdropUrl?.takeIf { it.isNotBlank() && it != hero.posterUrl } ?: enriched.backdropUrl,
+                            trailerUrl = hero.trailerUrl ?: enriched.trailerUrls.firstOrNull()
+                        )
                     }
-                    val logo = logoDef.await()
-                    val arPoster = arPosterDef.await()
-                    hero.copy(
-                        titleLogoUrl = logo ?: hero.titleLogoUrl,
-                        posterUrl = arPoster ?: hero.posterUrl
-                    )
                 }
             }.map { it.await() }
         }
@@ -418,6 +463,8 @@ class MediaCatalogRepository(
         val popularDef = async { upgradeArabicList(snapshot.popularMovies, 18) }
         val topMovDef = async { upgradeArabicList(snapshot.topRatedMovies, 10) }
         val topSeriesDef = async { upgradeArabicList(snapshot.topRatedSeries, 10) }
+        val topAnimeDef = async { upgradeArabicList(snapshot.topAnime, 14) }
+        val animeMoviesDef = async { upgradeArabicList(snapshot.animeMovies, 14) }
         val classicsDef = async { upgradeArabicList(snapshot.classics, 15) }
         val upcomingDef = async { upgradeArabicList(snapshot.upcomingMovies, 15) }
 
@@ -466,24 +513,59 @@ class MediaCatalogRepository(
             popularMovies = popularDef.await(),
             topRatedMovies = topMovDef.await(),
             topRatedSeries = topSeriesDef.await(),
+            topAnime = topAnimeDef.await(),
+            animeMovies = animeMoviesDef.await(),
             classics = classicsDef.await(),
             upcomingMovies = upcomingDef.await(),
             studioPreviewPosters = studiosDef.await()
         )
         // Warm Coil memory/disk cache for rapid zero-jank scrolling on Home
         val warmUrls = buildList {
-            hydrated.heroItems.forEach { it.backdropUrl?.let(::add); it.posterUrl?.let(::add) }
+            hydrated.heroItems.forEach { it.backdropUrl?.let(::add); it.posterUrl?.let(::add); it.titleLogoUrl?.let(::add) }
             hydrated.trendingShows.take(12).forEach { it.posterUrl?.let(::add) }
             hydrated.popularMovies.take(12).forEach { it.posterUrl?.let(::add) }
             hydrated.topAnime.take(10).forEach { it.posterUrl?.let(::add) }
+            hydrated.animeMovies.take(10).forEach { it.posterUrl?.let(::add) }
         }
         com.example.core.TmdbImageOptimizer.preloadPosters(warmUrls, targetWidthPx = 342, isBackdrop = false)
         hydrated
     }
 
+    suspend fun enrichItemArtwork(item: MediaItem, preferArabic: Boolean = true): MediaItem {
+        if (!api.hasTmdbKey()) return item
+        val isMov = item.type == MediaType.MOVIE || (item.type == MediaType.ANIME && item.seasonsCount == 0)
+        val enriched = api.enrichFromTmdbByTitle(
+            query = item.title.ifBlank { item.originalTitle },
+            preferMovie = isMov,
+            year = item.year,
+            preferArabic = preferArabic,
+            existingTmdbId = item.tmdbId
+        ) ?: return item
+        val safeExistingBackdrop = item.backdropUrl?.takeIf { it.isNotBlank() && it != item.posterUrl }
+        return item.copy(
+            tmdbId = item.tmdbId ?: enriched.tmdbId,
+            titleLogoUrl = enriched.titleLogoUrl ?: item.titleLogoUrl,
+            posterUrl = if (preferArabic) (enriched.arabicPosterUrl ?: item.posterUrl) else (item.posterUrl ?: enriched.arabicPosterUrl),
+            backdropUrl = enriched.backdropUrl ?: safeExistingBackdrop,
+            synopsis = if (preferArabic && item.synopsis.length < 30 && !enriched.arabicSynopsis.isNullOrBlank()) enriched.arabicSynopsis else item.synopsis,
+            trailerUrl = item.trailerUrl?.takeIf { it.contains("youtube", true) || it.contains("youtu.be", true) }
+                ?: enriched.trailerUrls.firstOrNull()
+                ?: item.trailerUrl
+        )
+    }
+
     suspend fun fetchTitleLogo(item: MediaItem, preferArabic: Boolean = true): String? {
-        val tid = item.tmdbId ?: return null
-        return api.fetchTmdbTitleLogo(tid, isMovie = item.type == MediaType.MOVIE, preferArabic = preferArabic)
+        val isMov = item.type == MediaType.MOVIE || (item.type == MediaType.ANIME && item.seasonsCount == 0)
+        val tid = item.tmdbId
+        if (tid != null) {
+            return api.fetchTmdbTitleLogo(tid, isMovie = isMov, preferArabic = preferArabic)
+        }
+        return api.enrichFromTmdbByTitle(
+            query = item.title.ifBlank { item.originalTitle },
+            preferMovie = isMov,
+            year = item.year,
+            preferArabic = preferArabic
+        )?.titleLogoUrl
     }
 
     suspend fun searchAll(query: String, userLibrary: List<LibraryItemEntity>): List<MediaItem> = coroutineScope {
@@ -492,9 +574,7 @@ class MediaCatalogRepository(
         val tvDef = async { api.searchTvMaze(query) }
         val animeDef = async { api.searchAnime(query) }
         val localMatches = openCinemaCatalog.filter {
-            it.title.contains(query, ignoreCase = true) ||
-                it.synopsis.contains(query, ignoreCase = true) ||
-                it.genres.any { g -> g.contains(query, ignoreCase = true) }
+            com.example.core.matchesSmartSearchQuery(it, query)
         }
         val genrePrefs = buildGenrePreferenceWeights(userLibrary)
         (tmdbDef.await() + localMatches + tvDef.await() + animeDef.await())
@@ -635,19 +715,30 @@ class MediaCatalogRepository(
 
         val tmdbId = item.tmdbId
         if (tmdbId != null) {
-            api.fetchTmdbTrailerUrls(tmdbId, item.type == MediaType.MOVIE).forEach { candidates.add(it) }
+            val isMov = item.type == MediaType.MOVIE || (item.type == MediaType.ANIME && item.seasonsCount == 0)
+            api.fetchTmdbTrailerUrls(tmdbId, isMov).forEach { candidates.add(it) }
+        }
+        if (candidates.size < 2 && item.malId != null) {
+            runCatching { api.fetchAnimeTrailerUrl(item.malId) }.getOrNull()
+                ?.takeIf { it.contains("youtube", true) || it.contains("youtu.be", true) }
+                ?.let { candidates.add(it) }
         }
         if (candidates.size < 2 && (item.type == MediaType.ANIME || item.malId != null)) {
             val animeHits = runCatching { api.searchAnime(item.originalTitle.ifBlank { item.title }) }.getOrDefault(emptyList())
             animeHits.mapNotNull { it.trailerUrl?.takeIf { u -> u.contains("youtube", true) || u.contains("youtu.be", true) } }
                 .forEach { candidates.add(it) }
         }
-        if (candidates.isEmpty() && tmdbId == null && api.hasTmdbKey()) {
-            val tmdbHits = runCatching { api.searchTmdbMulti(item.originalTitle.ifBlank { item.title }) }.getOrDefault(emptyList())
-            val matched = tmdbHits.firstOrNull { it.tmdbId != null }
-            if (matched?.tmdbId != null) {
-                api.fetchTmdbTrailerUrls(matched.tmdbId, matched.type == MediaType.MOVIE).forEach { candidates.add(it) }
-            }
+        if (candidates.size < 2 && tmdbId == null && api.hasTmdbKey()) {
+            val isMov = item.type == MediaType.MOVIE || (item.type == MediaType.ANIME && item.seasonsCount == 0)
+            val enriched = runCatching {
+                api.enrichFromTmdbByTitle(
+                    query = item.title.ifBlank { item.originalTitle },
+                    preferMovie = isMov,
+                    year = item.year,
+                    preferArabic = true
+                )
+            }.getOrNull()
+            enriched?.trailerUrls?.forEach { candidates.add(it) }
         }
         if (candidates.isEmpty()) {
             item.trailerUrl?.trim()?.takeIf { it.startsWith("http") }?.let { candidates.add(it) }

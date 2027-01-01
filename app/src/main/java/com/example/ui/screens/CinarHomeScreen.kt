@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -99,6 +100,8 @@ import com.example.core.MediaType
 import com.example.core.PersonCredit
 import com.example.core.StudioTile
 import com.example.core.formatTimeMs
+import com.example.core.rankForYouMedia
+import com.example.data.local.LibraryItemEntity
 import com.example.data.local.UserProfileEntity
 import com.example.data.local.WatchProgressEntity
 import com.example.ui.HomeUiState
@@ -151,6 +154,9 @@ import kotlin.math.absoluteValue
 fun CinarHomeScreen(
     state: HomeUiState,
     watchProgress: List<WatchProgressEntity>,
+    libraryItems: List<LibraryItemEntity> = emptyList(),
+    followedPeople: Set<String> = emptySet(),
+    favoriteGenres: List<String> = emptyList(),
     homeSectionOrder: List<String>,
     enableAi: Boolean,
     addonsCount: Int,
@@ -284,15 +290,25 @@ fun CinarHomeScreen(
         pickBecauseYouWatchedRecommendations(latestId, allLoadedPool, limit = 10)
     }
 
+    val forYouRanked = remember(allLoadedPool, libraryItems, followedPeople, favoriteGenres) {
+        rankForYouMedia(
+            pool = allLoadedPool,
+            libraryItems = libraryItems,
+            followedPeople = followedPeople,
+            favoriteGenres = favoriteGenres,
+            limit = 14
+        )
+    }
+
     CinarAmbientBackground(accentPrimary = accentPrimary, accentSecondary = accentSecondary) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             PullToRefreshBox(
                 isRefreshing = isRefreshing,
                 onRefresh = {
                     isRefreshing = true
                     onRetry()
                 },
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.fillMaxSize().widthIn(max = 1280.dp)
             ) {
             LazyColumn(
                 state = homeListState,
@@ -723,7 +739,8 @@ fun CinarHomeScreen(
                                         )
                                         .clickable(interactionSource = heroInteraction, indication = null) { onItemClick(item) }
                                 ) {
-                                    // Ken Burns Animated Backdrop
+                                    // Gentle Ken Burns Animated Backdrop (minimal motion for portrait-safe anime frames)
+                                    val heroHasLandscape = !item.backdropUrl.isNullOrBlank() && item.backdropUrl != item.posterUrl
                                     CinarArtworkImage(
                                         item = item,
                                         preferBackdrop = true,
@@ -731,10 +748,12 @@ fun CinarHomeScreen(
                                         modifier = Modifier
                                             .matchParentSize()
                                             .graphicsLayer {
-                                                val kbScale = if (isActiveSlide && !reducedMotion) 1f + 0.09f * heroMotion else 1.02f
+                                                val maxKb = if (heroHasLandscape) 0.06f else 0.02f
+                                                val kbScale = if (isActiveSlide && !reducedMotion) 1f + maxKb * heroMotion else 1f
                                                 scaleX = kbScale
                                                 scaleY = kbScale
-                                                translationX = (rawOffset * -32f) + if (isActiveSlide && !reducedMotion) (heroMotion - 0.5f) * 18f else 0f
+                                                val shift = if (heroHasLandscape) 14f else 0f
+                                                translationX = (rawOffset * -24f) + if (isActiveSlide && !reducedMotion) (heroMotion - 0.5f) * shift else 0f
                                             }
                                     )
                                     // High-contrast top & bottom cinema scrim so bright posters never wash out text or pills
@@ -1095,7 +1114,7 @@ fun CinarHomeScreen(
                     id = prog.mediaId,
                     title = prog.title,
                     posterUrl = prog.posterUrl,
-                    backdropUrl = prog.posterUrl,
+                    backdropUrl = null,
                     type = MediaType.entries.firstOrNull { it.name == prog.mediaType } ?: MediaType.MOVIE
                 )
             }
@@ -1665,6 +1684,46 @@ fun CinarHomeScreen(
                                     )
                                 }
                             }
+                            if (activeCategory == "all" && forYouRanked.isNotEmpty()) {
+                                item(key = "sec_for_you_ranked") {
+                                    val forYouRowState = rememberLazyListState()
+                                    CinarPosterPrefetchEffect(forYouRowState, forYouRanked)
+                                    Column(
+                                        modifier = Modifier.testTag("home_for_you_section"),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        SectionHeader(
+                                            title = CinarStrings.t("مختارات لك", "Picked For You"),
+                                            subtitle = if (followedPeople.isNotEmpty()) {
+                                                CinarStrings.t(
+                                                    "بناءً على مكتبتك ومبدعيك المتابَعين",
+                                                    "Based on your library & followed creators"
+                                                )
+                                            } else {
+                                                CinarStrings.t(
+                                                    "مرتبة حسب ذوقك وتقييمك",
+                                                    "Ranked for your taste"
+                                                )
+                                            }
+                                        )
+                                        LazyRow(
+                                            state = forYouRowState,
+                                            contentPadding = PaddingValues(horizontal = 16.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(posterSpacing),
+                                            modifier = Modifier.cinarIsolateHorizontalScroll()
+                                        ) {
+                                            items(forYouRanked, key = { "fy_${it.id}" }) { media ->
+                                                CinarPosterCard(
+                                                    item = media,
+                                                    onClick = { onItemClick(media) },
+                                                    onLongClick = { onItemLongClick(media) },
+                                                    showMatchBadge = true
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
 
                         "top10_movies" -> if (activeCategory == "all" || activeCategory == "movies" || activeCategory == "mystery") {
@@ -2180,7 +2239,7 @@ private fun ContinueWatchingRowSection(
                     id = prog.mediaId,
                     title = prog.title,
                     posterUrl = prog.posterUrl,
-                    backdropUrl = prog.posterUrl,
+                    backdropUrl = null,
                     type = MediaType.entries.firstOrNull { it.name == prog.mediaType } ?: MediaType.MOVIE
                 )
                 val progressFraction = if (prog.durationMs > 0L) {

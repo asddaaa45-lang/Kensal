@@ -170,6 +170,7 @@ import com.example.core.PosterStyleSettings
 import com.example.core.StudioTile
 import com.example.ui.theme.CinarChampagneGold
 import com.example.ui.theme.CinarDanger
+import com.example.ui.theme.CinarOliveDeep
 import com.example.ui.theme.CinarOliveMuted
 import com.example.ui.theme.CinarOliveSoft
 import com.example.ui.theme.CinarPitchBlack
@@ -601,16 +602,19 @@ fun CinarArtworkImage(
     preferBackdrop: Boolean,
     contentDescription: String,
     modifier: Modifier = Modifier,
-    contentScale: ContentScale = ContentScale.Crop
+    contentScale: ContentScale = ContentScale.Crop,
+    alignment: Alignment = Alignment.Center
 ) {
+    val hasDistinctLandscapeBackdrop = !item.backdropUrl.isNullOrBlank() && item.backdropUrl != item.posterUrl
+    val usePortraitSafeFit = preferBackdrop && !hasDistinctLandscapeBackdrop && !item.posterUrl.isNullOrBlank()
     val remoteModel: String? = when {
-        preferBackdrop && !item.backdropUrl.isNullOrBlank() -> item.backdropUrl
+        preferBackdrop && hasDistinctLandscapeBackdrop -> item.backdropUrl
         !item.posterUrl.isNullOrBlank() -> item.posterUrl
+        !item.backdropUrl.isNullOrBlank() -> item.backdropUrl
         else -> null
     }
     val model: Any? = when {
         remoteModel != null -> remoteModel
-        preferBackdrop && item.localBackdropRes != null -> item.localBackdropRes
         item.localBackdropRes != null -> item.localBackdropRes
         else -> null
     }
@@ -620,19 +624,19 @@ fun CinarArtworkImage(
 
     val context = LocalContext.current
     val targetWidthPx = if (preferBackdrop) 720 else 342
-    val request = remember(model, context, preferBackdrop) {
+    val request = remember(model, context, preferBackdrop, usePortraitSafeFit) {
         when (model) {
             is String -> com.example.core.TmdbImageOptimizer.buildRequest(
                 context = context,
                 rawUrl = model,
                 targetWidthPx = targetWidthPx,
-                isBackdrop = preferBackdrop,
-                crossfadeMs = 80
+                isBackdrop = preferBackdrop && !usePortraitSafeFit,
+                crossfadeMs = 90
             )
             null -> null
             else -> ImageRequest.Builder(context)
                 .data(model)
-                .crossfade(80)
+                .crossfade(90)
                 .memoryCachePolicy(CachePolicy.ENABLED)
                 .diskCachePolicy(CachePolicy.ENABLED)
                 .build()
@@ -646,15 +650,48 @@ fun CinarArtworkImage(
         contentAlignment = Alignment.Center
     ) {
         if (request != null && !failed) {
-            AsyncImage(
-                model = request,
-                contentDescription = contentDescription,
-                placeholder = previewPainter,
-                contentScale = contentScale,
-                onSuccess = { isLoading = false; failed = false },
-                onError = { isLoading = false; failed = true },
-                modifier = Modifier.fillMaxSize()
-            )
+            if (usePortraitSafeFit) {
+                // Ambient dimmed backdrop fill avoids ugly bars and zero GPU blur cost for 60fps
+                AsyncImage(
+                    model = request,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    alignment = Alignment.Center,
+                    alpha = 0.24f,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(Color(0x33080A08), Color(0xCC060806))
+                            )
+                        )
+                )
+                // Crisp full-frame portrait poster with ZERO zoom or cutoff!
+                AsyncImage(
+                    model = request,
+                    contentDescription = contentDescription,
+                    placeholder = previewPainter,
+                    contentScale = ContentScale.Fit,
+                    alignment = Alignment.Center,
+                    onSuccess = { isLoading = false; failed = false },
+                    onError = { isLoading = false; failed = true },
+                    modifier = Modifier.fillMaxSize().padding(vertical = 4.dp)
+                )
+            } else {
+                AsyncImage(
+                    model = request,
+                    contentDescription = contentDescription,
+                    placeholder = previewPainter,
+                    contentScale = contentScale,
+                    alignment = if (preferBackdrop && alignment == Alignment.Center) Alignment.TopCenter else alignment,
+                    onSuccess = { isLoading = false; failed = false },
+                    onError = { isLoading = false; failed = true },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
             if (isLoading && !LocalInspectionMode.current) {
                 // Static lightweight obsidian gradient avoids 20+ simultaneous shimmer loops killing scroll FPS
                 Box(
@@ -1597,14 +1634,39 @@ fun CinarPosterCard(
                     .padding(top = 7.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Text(
-                    text = item.title,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = if (isPolaroid) Color(0xFF161311) else if (isGlass || isMovieBox) CinarPureWhite else MaterialTheme.colorScheme.onBackground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                val cardDisplaySettings = LocalCinarDisplaySettings.current
+                val cardLogoUrl = item.titleLogoUrl
+                val cardContext = LocalContext.current
+                var cardLogoFailed by remember(cardLogoUrl) { mutableStateOf(false) }
+                if (cardDisplaySettings.showTitleLogo && !cardLogoUrl.isNullOrBlank() && !cardLogoFailed && !isPolaroid) {
+                    val logoRequest = remember(cardLogoUrl, cardContext) {
+                        ImageRequest.Builder(cardContext)
+                            .data(cardLogoUrl)
+                            .crossfade(90)
+                            .memoryCachePolicy(CachePolicy.ENABLED)
+                            .diskCachePolicy(CachePolicy.ENABLED)
+                            .build()
+                    }
+                    AsyncImage(
+                        model = logoRequest,
+                        contentDescription = item.title,
+                        contentScale = ContentScale.Fit,
+                        alignment = Alignment.CenterStart,
+                        onError = { cardLogoFailed = true },
+                        modifier = Modifier
+                            .fillMaxWidth(0.92f)
+                            .height(22.dp)
+                    )
+                } else {
+                    Text(
+                        text = item.title,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isPolaroid) Color(0xFF161311) else if (isGlass || isMovieBox) CinarPureWhite else MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,

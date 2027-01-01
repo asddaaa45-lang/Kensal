@@ -70,6 +70,9 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import coil.compose.AsyncImage
+import coil.request.CachePolicy
+import coil.request.ImageRequest
 import com.example.core.CinarStrings
 import com.example.core.MediaItem
 import com.example.ui.theme.CinarChampagneGold
@@ -493,13 +496,34 @@ fun CinarInlineTrailerCard(
                     )
                 }
             } else {
-                CinarArtworkImage(
-                    item = item,
-                    preferBackdrop = true,
-                    contentDescription = CinarStrings.t("تشغيل الإعلان مباشرة", "Watch trailer"),
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
+                val hasDistinctBackdrop = !item.backdropUrl.isNullOrBlank() && item.backdropUrl != item.posterUrl
+                val ytThumbUrl = targets.videoId?.let { "https://img.youtube.com/vi/$it/hqdefault.jpg" }
+                var ytThumbFailed by remember(ytThumbUrl) { mutableStateOf(false) }
+                if (!hasDistinctBackdrop && !ytThumbUrl.isNullOrBlank() && !ytThumbFailed) {
+                    val thumbReq = remember(ytThumbUrl, context) {
+                        ImageRequest.Builder(context)
+                            .data(ytThumbUrl)
+                            .crossfade(120)
+                            .memoryCachePolicy(CachePolicy.ENABLED)
+                            .diskCachePolicy(CachePolicy.ENABLED)
+                            .build()
+                    }
+                    AsyncImage(
+                        model = thumbReq,
+                        contentDescription = CinarStrings.t("تشغيل الإعلان مباشرة", "Watch trailer"),
+                        contentScale = ContentScale.Crop,
+                        onError = { ytThumbFailed = true },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    CinarArtworkImage(
+                        item = item,
+                        preferBackdrop = true,
+                        contentDescription = CinarStrings.t("تشغيل الإعلان مباشرة", "Watch trailer"),
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -571,6 +595,7 @@ fun CinarInlineTrailerCard(
                             text = when {
                                 resolvingMeta -> CinarStrings.t("جارٍ تجهيز الإعلان الرسمي...", "Preparing official trailer...")
                                 isFetchingStream -> CinarStrings.t("جارٍ فتح مشغل سينار السريع...", "Loading fast inline trailer...")
+                                streamUnavailableFallback -> CinarStrings.t("اضغط لفتح الإعلان بجودة كاملة في يوتيوب", "Tap to open full HD trailer on YouTube")
                                 !targets.videoId.isNullOrBlank() -> CinarStrings.t("تشغيل فوري بدون حظر يوتيوب", "Instant inline trailer (no bot check)")
                                 else -> CinarStrings.t("اضغط لمشاهدة الإعلان الآن", "Tap to watch official trailer")
                             },

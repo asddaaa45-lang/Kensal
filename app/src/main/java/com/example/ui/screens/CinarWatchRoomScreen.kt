@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -220,9 +221,11 @@ fun CinarWatchRoomScreen(
     }
 
     CinarAmbientBackground(accentPrimary = accentPrimary, accentSecondary = accentSecondary) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .widthIn(max = 1200.dp)
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
@@ -320,6 +323,7 @@ fun CinarWatchRoomScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .testTag("watch_room_preview_banner")
                 ) {
                     Text(
                         text = CinarStrings.t(
@@ -762,6 +766,7 @@ fun CinarWatchRoomScreen(
                     }
                 }
             }
+        }
         }
     }
 }

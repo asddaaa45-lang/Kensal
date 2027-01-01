@@ -253,22 +253,21 @@ fun CinarSearchScreen(
     val quickLocalHits = remember(query, trendingSuggestions) {
         val clean = query.trim()
         if (clean.length < 2) emptyList()
-        else trendingSuggestions.filter {
-            it.title.contains(clean, true) ||
-                it.originalTitle.contains(clean, true) ||
-                it.director.contains(clean, true) ||
-                it.genres.any { g -> g.contains(clean, true) }
-        }.take(8)
+        else trendingSuggestions.filter { com.example.core.matchesSmartSearchQuery(it, clean) }.take(8)
     }
 
     // Group matching directors / creators from real loaded catalog & search results
     val groupedPeople = remember(query, resultsState, trendingSuggestions) {
         val pool = ((resultsState as? UiState.Success)?.data.orEmpty() + trendingSuggestions).distinctBy { it.id }
-        val clean = query.trim()
+        val clean = com.example.core.normalizeArabicForSearch(query)
         pool.filter { it.director.isNotBlank() }
             .groupBy { it.director.trim() }
             .filter { (director, works) ->
-                director.length >= 3 && (clean.isBlank() || director.contains(clean, true) || works.any { it.title.contains(clean, true) })
+                director.length >= 3 && (
+                    clean.isBlank() ||
+                        com.example.core.normalizeArabicForSearch(director).contains(clean) ||
+                        works.any { com.example.core.matchesSmartSearchQuery(it, query) }
+                    )
             }
             .entries
             .sortedByDescending { it.value.size }

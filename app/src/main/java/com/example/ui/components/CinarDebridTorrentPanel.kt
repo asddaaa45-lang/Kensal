@@ -85,6 +85,7 @@ fun CinarDebridTorrentPanel(
     var torboxCachedOnly by remember { mutableStateOf(TorrentEngine.settingsConfig.torboxOnlyIfCached) }
     var keepOfflineCache by remember { mutableStateOf(TorrentEngine.settingsConfig.keepOfflineCache) }
     var cacheBytes by remember { mutableLongStateOf(TorrentEngine.currentCacheBytes()) }
+    var showManagerSheet by remember { mutableStateOf(false) }
     val imageStats = remember { TmdbImageOptimizer.snapshotStats() }
 
     Surface(
@@ -336,24 +337,42 @@ fun CinarDebridTorrentPanel(
                         )
                     }
                 }
-                Surface(
-                    onClick = {
-                        TorrentEngine.clearCache()
-                        cacheBytes = TorrentEngine.currentCacheBytes()
-                        cachedItems = TorrentEngine.listCachedTorrents()
-                    },
-                    shape = RoundedCornerShape(50),
-                    color = CinarOliveDeep.copy(alpha = 0.65f),
-                    border = BorderStroke(1.dp, CinarOliveSoft.copy(alpha = 0.45f)),
-                    modifier = Modifier.height(48.dp).testTag("clear_torrent_cache_btn")
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 14.dp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Surface(
+                        onClick = { showManagerSheet = true },
+                        shape = RoundedCornerShape(50),
+                        color = Color(0xFF121612),
+                        border = BorderStroke(1.dp, CinarChampagneGold.copy(alpha = 0.45f)),
+                        modifier = Modifier.height(48.dp).testTag("open_torrent_manager_btn")
                     ) {
-                        Icon(Icons.Rounded.CleaningServices, contentDescription = null, tint = CinarPureWhite, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(CinarStrings.t("تنظيف", "Clear"), color = CinarPureWhite, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 12.dp)
+                        ) {
+                            Icon(Icons.Rounded.Storage, contentDescription = null, tint = CinarChampagneGold, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text(CinarStrings.t("الإدارة", "Manage"), color = CinarPureWhite, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Surface(
+                        onClick = {
+                            TorrentEngine.clearCache()
+                            cacheBytes = TorrentEngine.currentCacheBytes()
+                            cachedItems = TorrentEngine.listCachedTorrents()
+                        },
+                        shape = RoundedCornerShape(50),
+                        color = CinarOliveDeep.copy(alpha = 0.65f),
+                        border = BorderStroke(1.dp, CinarOliveSoft.copy(alpha = 0.45f)),
+                        modifier = Modifier.height(48.dp).testTag("clear_torrent_cache_btn")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 14.dp)
+                        ) {
+                            Icon(Icons.Rounded.CleaningServices, contentDescription = null, tint = CinarPureWhite, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(CinarStrings.t("تنظيف", "Clear"), color = CinarPureWhite, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
@@ -444,6 +463,16 @@ fun CinarDebridTorrentPanel(
                 }
             }
         }
+    }
+
+    if (showManagerSheet) {
+        CinarTorrentManagerSheet(
+            onDismiss = {
+                showManagerSheet = false
+                cacheBytes = TorrentEngine.currentCacheBytes()
+            },
+            onPlayCachedTorrent = onPlayCachedTorrent
+        )
     }
 }
 

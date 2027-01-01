@@ -53,8 +53,11 @@ import androidx.compose.ui.unit.sp
 import com.example.core.CinarStrings
 import com.example.core.LocalIsArabic
 import com.example.core.StreamSource
+import com.example.core.computeSourceHealthSummary
 import com.example.core.displaySubtitle
 import com.example.core.displayTitle
+import com.example.core.filterAndRankSources
+import com.example.core.sourceQualityRankValue
 import com.example.ui.components.CinarMetaPill
 import com.example.ui.components.cinarPressScale
 import com.example.ui.theme.CinarChampagneGold
@@ -64,13 +67,7 @@ import com.example.ui.theme.CinarPureWhite
 import com.example.ui.theme.CinarSuccess
 import com.example.ui.theme.CinarWarmStone
 
-internal fun streamQualityRank(q: String): Int = when {
-    q.contains("4K", true) || q.contains("2160", true) -> 4
-    q.contains("1440", true) -> 3
-    q.contains("1080", true) -> 2
-    q.contains("720", true) -> 1
-    else -> 0
-}
+internal fun streamQualityRank(q: String): Int = sourceQualityRankValue(q)
 
 private fun streamQualityShortBadge(q: String): String = when {
     q.contains("4K", true) || q.contains("2160", true) -> "4K"
@@ -102,12 +99,15 @@ fun CinarSmartSourcesSheet(
     var providerFilter by remember { mutableStateOf("ALL") }
     var sortMode by remember { mutableStateOf("BEST") }
 
-    val tierCounts = remember(sources) {
+    val healthSummary = remember(sources) { computeSourceHealthSummary(sources) }
+
+    val tierCounts = remember(sources, healthSummary) {
         mapOf(
-            "ALL" to sources.size,
-            "DIRECT" to sources.count { !it.isTorrent && !it.isDebridCached && it.externalUrl == null && it.ytId == null },
-            "P2P" to sources.count { it.isTorrent },
-            "DEBRID" to sources.count { it.isDebridCached },
+            "ALL" to healthSummary.totalCount,
+            "DIRECT" to healthSummary.directCount,
+            "P2P" to healthSummary.p2pCount,
+            "DEBRID" to healthSummary.debridCount,
+            "AR" to healthSummary.arabicTrackCount,
             "4K" to sources.count { it.quality.contains("4K", true) || it.quality.contains("2160", true) },
             "1080" to sources.count { it.quality.contains("1080", true) }
         )
@@ -122,52 +122,18 @@ fun CinarSmartSourcesSheet(
     }
 
     val bestSourceIndexed = remember(sources) {
-        sources.withIndex().maxByOrNull { (_, s) ->
-            (if (s.isDebridCached) 55 else 0) +
-                (if (!s.isTorrent) 28 else (s.seeders.coerceAtMost(180) / 5)) +
-                streamQualityRank(s.quality) * 10 +
-                s.stabilityScore / 5 +
-                (if (s.hasArabicTrack) 6 else 0)
-        }
+        val idx = com.example.core.pickBestSourceIndex(sources, preferArabic = true)
+        idx?.let { IndexedValue(it, sources[it]) }
     }
 
     val filteredSources = remember(sources, tierFilter, providerFilter, sortMode, builtInLabel) {
-        val base = sources.withIndex().filter { (_, src) ->
-            val passTier = when (tierFilter) {
-                "DIRECT" -> !src.isTorrent && !src.isDebridCached && src.externalUrl == null && src.ytId == null
-                "P2P" -> src.isTorrent
-                "DEBRID" -> src.isDebridCached
-                "4K" -> src.quality.contains("4K", true) || src.quality.contains("2160", true)
-                "1080" -> src.quality.contains("1080", true)
-                else -> true
-            }
-            val srcProv = src.addonName.ifBlank { builtInLabel }
-            val passProvider = providerFilter == "ALL" || srcProv == providerFilter
-            passTier && passProvider
-        }
-        when (sortMode) {
-            "SEEDERS" -> base.sortedWith(
-                compareByDescending<IndexedValue<StreamSource>> { it.value.seeders }
-                    .thenByDescending { it.value.isDebridCached }
-                    .thenByDescending { it.value.stabilityScore }
-            )
-            "FASTEST" -> base.sortedWith(
-                compareBy<IndexedValue<StreamSource>> { if (it.value.latencyMs > 0) it.value.latencyMs else Int.MAX_VALUE }
-                    .thenByDescending { it.value.stabilityScore }
-            )
-            "QUALITY" -> base.sortedWith(
-                compareByDescending<IndexedValue<StreamSource>> { streamQualityRank(it.value.quality) }
-                    .thenByDescending { it.value.isDebridCached }
-                    .thenByDescending { it.value.stabilityScore }
-            )
-            else -> base.sortedWith(
-                compareByDescending<IndexedValue<StreamSource>> { it.value.isDebridCached }
-                    .thenByDescending { !it.value.isTorrent }
-                    .thenByDescending { if (it.value.isTorrent) it.value.seeders else Int.MAX_VALUE }
-                    .thenByDescending { streamQualityRank(it.value.quality) }
-                    .thenByDescending { it.value.stabilityScore }
-            )
-        }
+        filterAndRankSources(
+            sources = sources,
+            tierFilter = tierFilter,
+            providerFilter = providerFilter,
+            sortMode = sortMode,
+            builtInLabel = builtInLabel
+        )
     }
 
     ModalBottomSheet(
@@ -227,13 +193,52 @@ fun CinarSmartSourcesSheet(
                 }
             }
 
+            if (sources.isNotEmpty()) {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    modifier = Modifier.testTag("sources_health_summary_strip")
+                ) {
+                    item(key = "health_stab") {
+                        CinarMetaPill(
+                            text = CinarStrings.t("ثبات ${healthSummary.avgStability}%", "Stability ${healthSummary.avgStability}%"),
+                            accent = if (healthSummary.avgStability >= 75) CinarSuccess else CinarChampagneGold
+                        )
+                    }
+                    if (healthSummary.fastestLatencyMs != null) {
+                        item(key = "health_lat") {
+                            CinarMetaPill(
+                                text = CinarStrings.t("أسرع ${healthSummary.fastestLatencyMs}ms", "Fastest ${healthSummary.fastestLatencyMs}ms"),
+                                accent = CinarOliveSoft
+                            )
+                        }
+                    }
+                    if (healthSummary.debridCount > 0) {
+                        item(key = "health_debrid") {
+                            CinarMetaPill(
+                                text = "Debrid: ${healthSummary.debridCount}",
+                                accent = CinarChampagneGold
+                            )
+                        }
+                    }
+                    if (healthSummary.arabicTrackCount > 0) {
+                        item(key = "health_ar") {
+                            CinarMetaPill(
+                                text = CinarStrings.t("عربي: ${healthSummary.arabicTrackCount}", "Arabic: ${healthSummary.arabicTrackCount}"),
+                                accent = CinarSuccess
+                            )
+                        }
+                    }
+                }
+            }
+
             // Dual Count-Badged Filter Pill Rows
             if (sources.size > 1) {
                 val tierChips = listOf(
                     "ALL" to CinarStrings.t("الكل", "All"),
                     "DIRECT" to CinarStrings.t("مباشر", "Direct"),
-                    "P2P" to "P2P",
                     "DEBRID" to "Debrid",
+                    "AR" to CinarStrings.t("عربي", "Arabic"),
+                    "P2P" to "P2P",
                     "4K" to "4K",
                     "1080" to "1080p"
                 ).filter { (k, _) -> k == "ALL" || (tierCounts[k] ?: 0) > 0 }

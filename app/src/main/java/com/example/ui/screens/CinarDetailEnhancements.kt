@@ -44,8 +44,8 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Icon
 import androidx.compose.ui.platform.testTag
 import com.example.core.CinarStrings
-import com.example.core.CommunityReviewModel
 import com.example.core.CrewCredit
+import com.example.data.repository.CommunityReviewModel
 import com.example.core.FranchiseCollection
 import com.example.core.MediaItem
 import com.example.core.PersonCredit
@@ -458,12 +458,15 @@ fun CinarFranchiseAndVibeRows(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(22.dp)) {
         if (collection != null && collection.parts.size >= 2) {
+            val orderedParts = remember(collection.parts) {
+                com.example.core.sortFranchiseWatchOrder(collection.parts)
+            }
             val colRowState = rememberLazyListState()
-            CinarPosterPrefetchEffect(colRowState, collection.parts)
+            CinarPosterPrefetchEffect(colRowState, orderedParts)
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 SectionHeader(
-                    title = CinarStrings.t("أجزاء السلسلة", "Franchise Parts"),
-                    subtitle = collection.name
+                    title = CinarStrings.t("ترتيب مشاهدة السلسلة", "Watch Order • Franchise"),
+                    subtitle = "${collection.name} • ${orderedParts.size} ${CinarStrings.t("أجزاء", "parts")}"
                 )
                 LazyRow(
                     state = colRowState,
@@ -471,13 +474,35 @@ fun CinarFranchiseAndVibeRows(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.cinarIsolateHorizontalScroll()
                 ) {
-                    items(collection.parts, key = { "col_${it.id}" }) { part ->
-                        CinarPosterCard(
-                            item = part,
-                            isWatched = part.id == currentItemId,
-                            onClick = { if (part.id != currentItemId) onItemClick(part) },
-                            showMatchBadge = true
-                        )
+                    items(orderedParts.withIndex().toList(), key = { "col_${it.value.id}" }) { (idx, part) ->
+                        val isCurrent = part.id == currentItemId
+                        Box {
+                            CinarPosterCard(
+                                item = part,
+                                isWatched = isCurrent,
+                                onClick = { if (!isCurrent) onItemClick(part) },
+                                showMatchBadge = true
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (isCurrent) CinarChampagneGold else Color(0xE0060806),
+                                border = BorderStroke(
+                                    0.9.dp,
+                                    if (isCurrent) CinarChampagneGold else CinarOliveSoft.copy(alpha = 0.65f)
+                                ),
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(6.dp)
+                            ) {
+                                Text(
+                                    text = if (isCurrent) "#${idx + 1} • ${CinarStrings.t("الآن", "Now")}" else "#${idx + 1}",
+                                    color = if (isCurrent) Color(0xFF060706) else CinarPureWhite,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Black,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }

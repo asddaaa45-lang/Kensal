@@ -829,7 +829,7 @@ class CinarViewModel @JvmOverloads constructor(
                                 originalTitle = existing?.originalTitle ?: cloud.title,
                                 mediaType = cloud.mediaType,
                                 posterUrl = cloud.posterUrl ?: existing?.posterUrl,
-                                backdropUrl = existing?.backdropUrl ?: cloud.posterUrl,
+                                backdropUrl = existing?.backdropUrl?.takeIf { it.isNotBlank() && it != existing.posterUrl },
                                 rating = cloud.rating,
                                 year = existing?.year ?: 2024,
                                 country = existing?.country ?: "",
@@ -1109,29 +1109,71 @@ class CinarViewModel @JvmOverloads constructor(
         }
 
         viewModelScope.launch {
-            val eps = catalogRepo.loadEpisodesFor(item)
-            val castCredits = catalogRepo.loadCastCreditsFor(item)
-            val crewCredits = catalogRepo.loadCrewCreditsFor(item)
-            val collection = catalogRepo.loadCollectionPartsFor(item)
-            if (_detailState.value.item?.id == item.id) {
-                _detailState.value = _detailState.value.copy(
-                    episodes = eps,
-                    cast = castCredits.map { it.name },
-                    castCredits = castCredits,
-                    crewCredits = crewCredits,
-                    collection = collection,
-                    isLoadingExtras = false
-                )
+            coroutineScope {
+                val enrichDef = async {
+                    runCatching { catalogRepo.enrichItemArtwork(item, preferArabic = settings.value.isArabic) }
+                        .getOrDefault(item)
+                }
+                val epsDef = async {
+                    runCatching { catalogRepo.loadEpisodesFor(item) }.getOrDefault(emptyList())
+                }
+                val castDef = async {
+                    runCatching { catalogRepo.loadCastCreditsFor(item) }.getOrDefault(emptyList())
+                }
+                val crewDef = async {
+                    runCatching { catalogRepo.loadCrewCreditsFor(item) }.getOrDefault(emptyList())
+                }
+                val collectionDef = async {
+                    runCatching { catalogRepo.loadCollectionPartsFor(item) }.getOrNull()
+                }
+
+                // Publish enriched Arabic poster/logo/landscape backdrop as soon as it resolves
+                val enriched = enrichDef.await()
+                if (_detailState.value.item?.id == item.id && enriched != item) {
+                    _detailState.value = _detailState.value.copy(item = enriched)
+                }
+
+                var eps = epsDef.await()
+                if (eps.isEmpty() && enriched.tmdbId != null && item.tmdbId == null) {
+                    eps = runCatching { catalogRepo.loadEpisodesFor(enriched) }.getOrDefault(emptyList())
+                }
+                val castCredits = castDef.await().ifEmpty {
+                    if (enriched.tmdbId != null && item.tmdbId == null) {
+                        runCatching { catalogRepo.loadCastCreditsFor(enriched) }.getOrDefault(emptyList())
+                    } else emptyList()
+                }
+                val crewCredits = crewDef.await().ifEmpty {
+                    if (enriched.tmdbId != null && item.tmdbId == null) {
+                        runCatching { catalogRepo.loadCrewCreditsFor(enriched) }.getOrDefault(emptyList())
+                    } else emptyList()
+                }
+                val collection = collectionDef.await() ?: if (enriched.tmdbId != null && item.tmdbId == null) {
+                    runCatching { catalogRepo.loadCollectionPartsFor(enriched) }.getOrNull()
+                } else null
+
+                if (_detailState.value.item?.id == item.id) {
+                    _detailState.value = _detailState.value.copy(
+                        item = if (enriched != item) enriched else _detailState.value.item,
+                        episodes = eps,
+                        cast = castCredits.map { it.name },
+                        castCredits = castCredits,
+                        crewCredits = crewCredits,
+                        collection = collection,
+                        isLoadingExtras = false
+                    )
+                }
             }
         }
 
         viewModelScope.launch {
             val enabledAddons = dao.getEnabledAddons()
             val sources = catalogRepo.resolveSources(item, enabledAddons)
-            _detailState.value = _detailState.value.copy(
-                sources = sources,
-                isLoadingSources = false
-            )
+            if (_detailState.value.item?.id == item.id) {
+                _detailState.value = _detailState.value.copy(
+                    sources = sources,
+                    isLoadingSources = false
+                )
+            }
         }
     }
 

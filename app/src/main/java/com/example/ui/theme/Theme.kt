@@ -51,7 +51,9 @@ fun CINARTheme(
 ) {
     val accent = displaySettings.accentSwatch
     val bgTheme = displaySettings.backgroundTheme
-    val isQuietNoir = bgTheme == BackgroundTheme.QUIET_OLIVE_NOIR || bgTheme == BackgroundTheme.MONOCHROME_NOIR
+    val isQuietNoir = bgTheme == BackgroundTheme.OLED_TRUE_BLACK ||
+        bgTheme == BackgroundTheme.QUIET_OLIVE_NOIR ||
+        bgTheme == BackgroundTheme.MONOCHROME_NOIR
 
     val targetPrimary = when {
         dynamicAccent != null && !isQuietNoir -> dynamicAccent
