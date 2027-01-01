@@ -34,20 +34,29 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.MovieCreation
 import androidx.compose.material.icons.rounded.Person
+import android.app.Activity
+import android.content.Intent
+import android.speech.RecognizerIntent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -86,12 +95,15 @@ import com.example.ui.components.CinarGlowIcon
 import com.example.ui.components.CinarLuxuryGlassCard
 import com.example.ui.components.CinarMetaPill
 import com.example.ui.components.CinarPosterCard
+import com.example.ui.components.CinarPosterPrefetchEffect
 import com.example.ui.components.CinarRatingPill
 import com.example.ui.components.CinarSearchSkeleton
 import com.example.ui.components.CinarSmartEmptyState
 import com.example.ui.components.CinarSmartErrorCard
 import com.example.ui.components.CinarStaggeredReveal
 import com.example.ui.components.CinarStudioLogoMark
+import com.example.ui.components.cinarIsolateHorizontalScroll
+import com.example.ui.components.cinarOutgoingSectionBlur
 import com.example.ui.components.cinarPressScale
 import com.example.ui.theme.CinarChampagneGold
 import com.example.ui.theme.CinarOliveDeep
@@ -100,6 +112,7 @@ import com.example.ui.theme.CinarPureWhite
 import com.example.ui.theme.CinarWarmStone
 import com.example.ui.theme.LocalCinarAccentPrimary
 import com.example.ui.theme.LocalCinarAccentSecondary
+import com.example.ui.theme.LocalCinarReducedMotion
 
 private data class GenreFilterChip(val key: String, val ar: String, val en: String, val keywords: List<String>)
 private data class YearFilterChip(val key: String, val ar: String, val en: String, val match: (Int) -> Boolean)
@@ -142,6 +155,7 @@ fun CinarSearchScreen(
     history: List<SearchHistoryEntity>,
     trendingSuggestions: List<MediaItem> = emptyList(),
     studios: List<StudioTile> = emptyList(),
+    watchedIds: Set<String> = emptySet(),
     onQueryChange: (String) -> Unit,
     onSearch: (String) -> Unit,
     onClearHistory: () -> Unit,
@@ -151,19 +165,40 @@ fun CinarSearchScreen(
 ) {
     val accentPrimary = LocalCinarAccentPrimary.current
     val accentSecondary = LocalCinarAccentSecondary.current
+    val reducedMotion = LocalCinarReducedMotion.current
     val haptic = LocalHapticFeedback.current
+    val listState = rememberLazyListState()
 
     var showAdvancedFilters by remember { mutableStateOf(false) }
     var filterType by remember { mutableStateOf<MediaType?>(null) }
     var selectedGenreKey by remember { mutableStateOf("ALL") }
     var selectedYearKey by remember { mutableStateOf("ALL") }
     var selectedRatingKey by remember { mutableStateOf("ALL") }
+    var unwatchedOnly by remember { mutableStateOf(false) }
+
+    val context = LocalContext.current
+    val voiceLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+            if (!spoken.isNullOrBlank()) {
+                onQueryChange(spoken)
+                onSearch(spoken)
+            }
+        }
+    }
+    val voicePromptText = CinarStrings.t("تحدث باسم الفيلم أو المسلسل", "Say a movie or series title")
 
     val activeFilterCount = listOf(
         filterType != null,
         selectedGenreKey != "ALL",
         selectedYearKey != "ALL",
-        selectedRatingKey != "ALL"
+        selectedRatingKey != "ALL",
+        unwatchedOnly
     ).count { it }
 
     val selectedGenre = remember(selectedGenreKey) { genreFilterOptions.firstOrNull { it.key == selectedGenreKey } ?: genreFilterOptions.first() }
@@ -175,6 +210,7 @@ fun CinarSearchScreen(
         selectedGenreKey = "ALL"
         selectedYearKey = "ALL"
         selectedRatingKey = "ALL"
+        unwatchedOnly = false
     }
 
     fun applyFilters(list: List<MediaItem>): List<MediaItem> = list.filter { item ->
@@ -184,7 +220,8 @@ fun CinarSearchScreen(
         } || (selectedGenre.key == "MYSTERY" && item.atmosphereTag.contains("غموض", true))
         val yearOk = selectedYear.match(item.year)
         val ratingOk = selectedRating.minRating <= 0.0 || item.rating >= selectedRating.minRating
-        typeOk && genreOk && yearOk && ratingOk
+        val watchedOk = !unwatchedOnly || item.id !in watchedIds
+        typeOk && genreOk && yearOk && ratingOk && watchedOk
     }
 
     val quickLocalHits = remember(query, trendingSuggestions) {
@@ -292,9 +329,27 @@ fun CinarSearchScreen(
                         CinarGlowIcon(Icons.Rounded.Search, contentDescription = null, tint = CinarOliveSoft, iconSize = 20.dp)
                     },
                     trailingIcon = {
-                        if (query.isNotEmpty()) {
-                            IconButton(onClick = { onQueryChange(""); onSearch("") }) {
-                                Icon(Icons.Rounded.Close, contentDescription = CinarStrings.t("مسح البحث", "Clear search"), tint = MaterialTheme.colorScheme.onBackground)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = {
+                                    val voiceIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                        putExtra(RecognizerIntent.EXTRA_PROMPT, voicePromptText)
+                                    }
+                                    runCatching { voiceLauncher.launch(voiceIntent) }
+                                },
+                                modifier = Modifier.testTag("search_voice_btn")
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Mic,
+                                    contentDescription = CinarStrings.t("بحث صوتي", "Voice search"),
+                                    tint = CinarChampagneGold
+                                )
+                            }
+                            if (query.isNotEmpty()) {
+                                IconButton(onClick = { onQueryChange(""); onSearch("") }) {
+                                    Icon(Icons.Rounded.Close, contentDescription = CinarStrings.t("مسح البحث", "Clear search"), tint = MaterialTheme.colorScheme.onBackground)
+                                }
                             }
                         }
                     },
@@ -320,6 +375,13 @@ fun CinarSearchScreen(
                     }
                     items(MediaType.entries, key = { it.name }) { type ->
                         SearchFilterPill(CinarStrings.t(type.labelAr, type.labelEn), filterType == type) { filterType = type }
+                    }
+                    item(key = "unwatched_only_pill") {
+                        SearchFilterPill(
+                            text = CinarStrings.t("غير مشاهَد", "Unwatched"),
+                            active = unwatchedOnly,
+                            onClick = { unwatchedOnly = !unwatchedOnly }
+                        )
                     }
                 }
 
@@ -412,6 +474,7 @@ fun CinarSearchScreen(
                 label = "search_results_anim"
             ) { state ->
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 126.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -419,16 +482,29 @@ fun CinarSearchScreen(
                     // Instant local matches while typing
                     if (quickLocalHits.isNotEmpty() && state is UiState.Idle) {
                         item(key = "instant_matches") {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val quickRowState = rememberLazyListState()
+                            CinarPosterPrefetchEffect(quickRowState, quickLocalHits)
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.cinarOutgoingSectionBlur(listState, "instant_matches", reducedMotion)
+                            ) {
                                 Text(
                                     CinarStrings.t("اقتراحات فورية أثناء الكتابة", "Instant Suggestions"),
                                     style = MaterialTheme.typography.titleSmall,
                                     color = CinarChampagneGold,
                                     fontWeight = FontWeight.Bold
                                 )
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                LazyRow(
+                                    state = quickRowState,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.cinarIsolateHorizontalScroll()
+                                ) {
                                     items(quickLocalHits, key = { "quick_${it.id}" }) { hit ->
-                                        CinarPosterCard(item = hit, onClick = { onItemClick(hit) })
+                                        CinarPosterCard(
+                                            item = hit,
+                                            isWatched = hit.id in watchedIds,
+                                            onClick = { onItemClick(hit) }
+                                        )
                                     }
                                 }
                             }
@@ -571,6 +647,14 @@ fun CinarSearchScreen(
                                                         CinarRatingPill(item.rating)
                                                         CinarMetaPill(item.year.toString(), accent = CinarChampagneGold)
                                                         CinarMetaPill(CinarStrings.t(item.type.labelAr, item.type.labelEn))
+                                                        if (item.id in watchedIds) {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.CheckCircle,
+                                                                contentDescription = CinarStrings.t("تمت المشاهدة", "Watched"),
+                                                                tint = CinarOliveSoft,
+                                                                modifier = Modifier.size(16.dp)
+                                                            )
+                                                        }
                                                     }
                                                     if (item.director.isNotBlank()) {
                                                         Text(
@@ -768,11 +852,128 @@ fun CinarSearchScreen(
                                 }
                             }
 
+                            // Instant Mood / Vibe Quick Discovery Chips
+                            item(key = "mood_tag_strip") {
+                                val moodTags = listOf(
+                                    Triple("Psychological Thriller", "غموض نفسي", "Thriller"),
+                                    Triple("Sci-Fi", "خيال علمي ملحمي", "Sci-Fi"),
+                                    Triple("Crime", "جريمة ونوير", "Crime Noir"),
+                                    Triple("Drama", "سهرة درامية هادئة", "Quiet Drama"),
+                                    Triple("Mystery", "نهاية صادمة", "Twist Ending"),
+                                    Triple("Fantasy", "عوالم فانتازيا", "Fantasy")
+                                )
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.cinarOutgoingSectionBlur(listState, "mood_tag_strip", reducedMotion)
+                                ) {
+                                    Text(
+                                        CinarStrings.t("اكتشف حسب المزاج والوسم", "Quick Mood & Tag Picks"),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = CinarPureWhite,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    LazyRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.cinarIsolateHorizontalScroll()
+                                    ) {
+                                        items(moodTags, key = { "mood_${it.first}" }) { (q, ar, en) ->
+                                            val inter = remember { MutableInteractionSource() }
+                                            Surface(
+                                                onClick = { onSearch(q) },
+                                                interactionSource = inter,
+                                                shape = RoundedCornerShape(50),
+                                                color = CinarOliveDeep.copy(alpha = 0.55f),
+                                                border = BorderStroke(0.9.dp, CinarOliveSoft.copy(alpha = 0.42f)),
+                                                modifier = Modifier
+                                                    .height(48.dp)
+                                                    .cinarPressScale(inter, 0.94f)
+                                                    .testTag("search_mood_chip_${q.lowercase().replace(" ", "_")}")
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
+                                                    Text(
+                                                        text = CinarStrings.t(ar, en),
+                                                        color = CinarPureWhite,
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 1,
+                                                        softWrap = false
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Creator / Director Quick Strip in Idle Mode
+                            if (groupedPeople.isNotEmpty()) {
+                                item(key = "idle_creators_strip") {
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.cinarOutgoingSectionBlur(listState, "idle_creators_strip", reducedMotion)
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Icon(Icons.Rounded.Person, null, tint = CinarChampagneGold, modifier = Modifier.size(17.dp))
+                                            Text(
+                                                CinarStrings.t("مخرجون وصنّاع سينما", "Featured Creators & Directors"),
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = CinarPureWhite
+                                            )
+                                        }
+                                        LazyRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.cinarIsolateHorizontalScroll()
+                                        ) {
+                                            items(groupedPeople, key = { "idle_dir_${it.first}" }) { (name, count) ->
+                                                Surface(
+                                                    onClick = { onSearch(name) },
+                                                    shape = RoundedCornerShape(16.dp),
+                                                    color = Color(0xFF0F130F),
+                                                    border = BorderStroke(0.9.dp, CinarOliveSoft.copy(alpha = 0.34f)),
+                                                    modifier = Modifier.height(48.dp)
+                                                ) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                                        modifier = Modifier.padding(horizontal = 12.dp)
+                                                    ) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(26.dp)
+                                                                .clip(CircleShape)
+                                                                .background(CinarOliveDeep.copy(alpha = 0.78f)),
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            Text(
+                                                                name.take(1).uppercase(),
+                                                                fontSize = 11.sp,
+                                                                fontWeight = FontWeight.Black,
+                                                                color = CinarPureWhite
+                                                            )
+                                                        }
+                                                        Text(name, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = CinarPureWhite, maxLines = 1)
+                                                        CinarMetaPill("$count", accent = CinarChampagneGold)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
                             // Filtered Popular Catalog Strip (responds live to Genre / Year / Rating filters!)
                             val filteredCatalog = applyFilters(trendingSuggestions)
                             if (filteredCatalog.isNotEmpty()) {
                                 item(key = "popular_now_strip") {
-                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 4.dp)) {
+                                    val popRowState = rememberLazyListState()
+                                    CinarPosterPrefetchEffect(popRowState, filteredCatalog)
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier
+                                            .padding(top = 4.dp)
+                                            .cinarOutgoingSectionBlur(listState, "popular_now_strip", reducedMotion)
+                                    ) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -789,9 +990,17 @@ fun CinarSearchScreen(
                                                 CinarMetaPill("${filteredCatalog.size}", accent = CinarChampagneGold)
                                             }
                                         }
-                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        LazyRow(
+                                            state = popRowState,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                            modifier = Modifier.cinarIsolateHorizontalScroll()
+                                        ) {
                                             items(filteredCatalog.take(12), key = { "pop_${it.id}" }) { item ->
-                                                CinarPosterCard(item = item, onClick = { onItemClick(item) })
+                                                CinarPosterCard(
+                                                    item = item,
+                                                    isWatched = item.id in watchedIds,
+                                                    onClick = { onItemClick(item) }
+                                                )
                                             }
                                         }
                                     }

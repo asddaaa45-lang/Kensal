@@ -222,6 +222,7 @@ fun CinarMagnetTorrentCard(
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth().testTag("magnet_link_input")
             )
+            com.example.ui.screens.CinarStreamLinkTypeBadge(rawUrl = magnetInput)
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

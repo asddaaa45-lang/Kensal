@@ -183,9 +183,11 @@ fun CinarRealAvatarPicker(
                 val albumInteraction = remember { MutableInteractionSource() }
                 OutlinedButton(
                     onClick = {
-                        photoPicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
+                        runCatching {
+                            photoPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        }
                     },
                     interactionSource = albumInteraction,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.onBackground.copy(alpha = 0.55f)),
@@ -698,12 +700,13 @@ private fun AvatarHorizontalCollectionRow(
                     .padding(horizontal = 8.dp, vertical = 12.dp)
             )
         }
+        val uniqueItems = remember(items) { items.distinctBy { it.id }.take(12) }
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = PaddingValues(end = 6.dp),
             modifier = Modifier.cinarIsolateHorizontalScroll()
         ) {
-            items(items.take(12), key = { it.id }) { option ->
+            items(uniqueItems, key = { it.id }) { option ->
                 RealAvatarOptionCard(
                     option = option,
                     isChosen = pickedPhotoUri == null && selectedRemoteUrl == option.imageUrl,
@@ -753,7 +756,8 @@ private fun AvatarGridSection(
         AvatarEmptyRetryCard(onRetry = onRetry)
     } else {
         val visibleList = remember(items, showAllItems) {
-            if (showAllItems) items.take(27) else items.take(9)
+            val unique = items.distinctBy { it.id }
+            if (showAllItems) unique.take(27) else unique.take(9)
         }
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             visibleList.chunked(3).forEach { rowItems ->

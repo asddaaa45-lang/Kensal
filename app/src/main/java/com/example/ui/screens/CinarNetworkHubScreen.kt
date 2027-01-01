@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -78,6 +79,7 @@ import com.example.ui.components.CinarLuxuryGlassCard
 import com.example.ui.components.CinarMetaPill
 import com.example.ui.components.CinarObsidianGlowText
 import com.example.ui.components.CinarPosterCard
+import com.example.ui.components.CinarPosterPrefetchEffect
 import com.example.ui.components.CinarRatingPill
 import com.example.ui.components.CinarSmartEmptyState
 import com.example.ui.components.CinarSmartErrorCard
@@ -86,6 +88,7 @@ import com.example.ui.components.GlassCircleIconButton
 import com.example.ui.components.cinarAnimatedLuxuryBorder
 import com.example.ui.components.cinarIsolateHorizontalScroll
 import com.example.ui.components.cinarOliveStoneGlowText
+import com.example.ui.components.cinarOutgoingSectionBlur
 import com.example.ui.components.cinarPressScale
 import com.example.ui.components.cinarShimmerSweep
 import com.example.ui.theme.CinarChampagneGold
@@ -95,12 +98,29 @@ import com.example.ui.theme.CinarPureWhite
 import com.example.ui.theme.CinarWarmStone
 import com.example.ui.theme.LocalCinarAccentPrimary
 import com.example.ui.theme.LocalCinarAccentSecondary
+import com.example.ui.theme.LocalCinarReducedMotion
 import com.example.ui.theme.OutfitFontFamily
 
-private enum class NetworkSortMode(val labelAr: String, val labelEn: String) {
+enum class NetworkSortMode(val labelAr: String, val labelEn: String) {
     FEATURED("الأبرز", "Featured"),
     TOP_RATED("الأعلى تقييماً", "Top Rated"),
-    NEWEST("الأحدث", "Newest")
+    NEWEST("الأحدث", "Newest"),
+    UNWATCHED_FIRST("غير المشاهَد أولاً", "Unwatched First"),
+    TITLE("الاسم (أ-ي)", "Title A-Z")
+}
+
+fun sortNetworkWorks(
+    items: List<MediaItem>,
+    mode: NetworkSortMode,
+    watchedIds: Set<String>
+): List<MediaItem> = when (mode) {
+    NetworkSortMode.FEATURED -> items
+    NetworkSortMode.TOP_RATED -> items.sortedByDescending { it.rating }
+    NetworkSortMode.NEWEST -> items.sortedByDescending { it.year }
+    NetworkSortMode.UNWATCHED_FIRST -> items.sortedWith(
+        compareBy<MediaItem> { it.id in watchedIds }.thenByDescending { it.rating }
+    )
+    NetworkSortMode.TITLE -> items.sortedBy { it.title.lowercase() }
 }
 
 private enum class NetworkTypeFilter(val key: String, val emoji: String, val labelAr: String, val labelEn: String) {
@@ -115,6 +135,7 @@ fun CinarNetworkHubScreen(
     hubState: NetworkHubUiState,
     allStudios: List<StudioTile>,
     studioPreviewPosters: Map<String, List<String>>,
+    watchedIds: Set<String> = emptySet(),
     onSelectStudio: (StudioTile) -> Unit,
     onRetryStudio: (StudioTile) -> Unit,
     onItemClick: (MediaItem) -> Unit,
@@ -127,6 +148,8 @@ fun CinarNetworkHubScreen(
     val isArabic = LocalIsArabic.current
     val baseAccentPrimary = LocalCinarAccentPrimary.current
     val baseAccentSecondary = LocalCinarAccentSecondary.current
+    val reducedMotion = LocalCinarReducedMotion.current
+    val hubListState = rememberLazyListState()
     val activeStudio = hubState.activeStudio ?: allStudios.firstOrNull()
     val studioAccent = activeStudio?.let { Color(it.accentHex) } ?: baseAccentPrimary
     val blendedAccent = remember(studioAccent, baseAccentPrimary) {
@@ -177,7 +200,7 @@ fun CinarNetworkHubScreen(
             .take(12)
     }
 
-    val filteredWorks = remember(typeFiltered, selectedGenre, sortMode) {
+    val filteredWorks = remember(typeFiltered, selectedGenre, sortMode, watchedIds) {
         val byGenre = if (selectedGenre == "ALL") {
             typeFiltered
         } else {
@@ -185,12 +208,10 @@ fun CinarNetworkHubScreen(
                 item.genres.any { it.equals(selectedGenre, ignoreCase = true) }
             }
         }
-        when (sortMode) {
-            NetworkSortMode.FEATURED -> byGenre
-            NetworkSortMode.TOP_RATED -> byGenre.sortedByDescending { it.rating }
-            NetworkSortMode.NEWEST -> byGenre.sortedByDescending { it.year }
-        }
+        sortNetworkWorks(byGenre, sortMode, watchedIds)
     }
+
+    CinarPosterPrefetchEffect(hubListState, filteredWorks)
 
     val spotlightItem = remember(filteredWorks, allWorks) {
         filteredWorks.firstOrNull { !it.backdropUrl.isNullOrBlank() || !it.posterUrl.isNullOrBlank() }
@@ -202,6 +223,7 @@ fun CinarNetworkHubScreen(
         accentSecondary = baseAccentSecondary
     ) {
         LazyColumn(
+            state = hubListState,
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
@@ -352,9 +374,10 @@ fun CinarNetworkHubScreen(
 
             // Hero Spotlight Card for the Selected Network
             if (activeStudio != null) {
-                item {
+                item(key = "hub_spotlight") {
                     AnimatedContent(
                         targetState = activeStudio.id to spotlightItem?.id,
+                        modifier = Modifier.cinarOutgoingSectionBlur(hubListState, "hub_spotlight", reducedMotion),
                         transitionSpec = {
                             (fadeIn(tween(260, easing = FastOutSlowInEasing)) + scaleIn(tween(260), initialScale = 0.97f)) togetherWith
                                 fadeOut(tween(180))
@@ -685,6 +708,7 @@ fun CinarNetworkHubScreen(
                                 rowItems.forEach { item ->
                                     CinarPosterCard(
                                         item = item,
+                                        isWatched = item.id in watchedIds,
                                         onClick = { onItemClick(item) },
                                         onLongClick = { onItemLongClick(item) },
                                         showMatchBadge = true,

@@ -32,11 +32,14 @@ import org.libtorrent4j.alerts.PieceFinishedAlert
 import org.libtorrent4j.swig.settings_pack
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /**
  * Independent native BitTorrent P2P streaming engine powered by libtorrent4j 2.1.x.
- * Supports magnet URIs, .torrent files, DHT/PEX/trackers, sequential piece prioritization,
- * random-access seeking, strict cache confinement, and graceful ARM-native guard for x86 emulators.
+ * Thread-safe JNI access with generation guards, sequential piece prioritization,
+ * random-access seeking, strict cache confinement, and graceful ARM-native guard.
  */
 object TorrentEngine {
 
@@ -46,18 +49,24 @@ object TorrentEngine {
         "udp://tracker.torrent.eu.org:451/announce",
         "udp://tracker.openbittorrent.com:6969/announce",
         "udp://exodus.desync.com:6969/announce",
-        "udp://open.demonii.com:1337/announce"
+        "udp://open.demonii.com:1337/announce",
+        "udp://tracker.bitsearch.to:1337/announce",
+        "udp://open.tracker.cl:1337/announce",
+        "wss://tracker.openwebtorrent.com",
+        "https://tracker.tamersunion.org:443/announce"
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val sessionLock = ReentrantLock()
+    private val activeSessionGen = AtomicLong(0L)
     private var appContext: Context? = null
-    private var session: SessionManager? = null
-    private var monitorJob: Job? = null
-    private var activeHandle: TorrentHandle? = null
-    private var activeFileEntry: TorrentFileEntry? = null
-    private var activeFileOffsetBytes: Long = 0L
-    private var activePieceLengthBytes: Long = 0L
-    private var activeLocalFile: File? = null
+    @Volatile private var session: SessionManager? = null
+    @Volatile private var monitorJob: Job? = null
+    @Volatile private var activeHandle: TorrentHandle? = null
+    @Volatile private var activeFileEntry: TorrentFileEntry? = null
+    @Volatile private var activeFileOffsetBytes: Long = 0L
+    @Volatile private var activePieceLengthBytes: Long = 0L
+    @Volatile private var activeLocalFile: File? = null
     private val cancelledFlag = AtomicBoolean(false)
 
     private val _engineState = MutableStateFlow<TorrentEngineState>(TorrentEngineState.Idle)
@@ -102,13 +111,13 @@ object TorrentEngine {
         return candidate.canonicalPath.startsWith(rootPath)
     }
 
-    private fun isOnWifi(context: Context): Boolean {
-        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
-        val net = cm.activeNetwork ?: return false
-        val caps = cm.getNetworkCapabilities(net) ?: return false
-        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+    private fun isOnWifi(context: Context): Boolean = runCatching {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return@runCatching true
+        val net = cm.activeNetwork ?: return@runCatching false
+        val caps = cm.getNetworkCapabilities(net) ?: return@runCatching false
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
             caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
-    }
+    }.getOrDefault(true)
 
     @Synchronized
     private fun ensureSession(): SessionManager {
@@ -140,30 +149,37 @@ object TorrentEngine {
             )
 
             override fun alert(alert: Alert<*>?) {
-                when (alert) {
-                    is AddTorrentAlert -> {
-                        val h = alert.handle()
-                        if (h != null && h.isValid) {
-                            activeHandle = h
-                            if (h.torrentFile() != null) {
+                runCatching {
+                    when (alert) {
+                        is AddTorrentAlert -> {
+                            val h = alert.handle()
+                            if (h != null && h.isValid) {
+                                activeHandle = h
+                                if (h.torrentFile() != null) {
+                                    onMetadataAvailable(h)
+                                }
+                            }
+                        }
+                        is MetadataReceivedAlert -> {
+                            val h = alert.handle()
+                            if (h != null && h.isValid) {
                                 onMetadataAvailable(h)
                             }
                         }
-                    }
-                    is MetadataReceivedAlert -> {
-                        val h = alert.handle()
-                        if (h != null && h.isValid) {
-                            onMetadataAvailable(h)
+                        is PieceFinishedAlert -> {
+                            // Piece updates are sampled cleanly on the monitor loop to avoid lock contention.
                         }
-                    }
-                    is PieceFinishedAlert -> {
-                        // Piece updates are sampled cleanly on the monitor loop to avoid lock contention.
                     }
                 }
             }
         })
-        manager.start(SessionParams(settingsPack))
-        session = manager
+        try {
+            manager.start(SessionParams(settingsPack))
+            session = manager
+        } catch (t: Throwable) {
+            session = null
+            throw t
+        }
         return manager
     }
 
@@ -200,7 +216,8 @@ object TorrentEngine {
         val infoHash = TorrentPieceScheduler.extractInfoHash(magnetUri)
             ?: return@withContext Result.failure(IllegalArgumentException("رابط Magnet غير صالح"))
 
-        stopCurrentSession(deleteFiles = false)
+        val sessionGen = activeSessionGen.incrementAndGet()
+        stopCurrentSessionInternal(deleteFiles = false)
         cancelledFlag.set(false)
         enforceCacheQuota()
 
@@ -221,21 +238,28 @@ object TorrentEngine {
                 throw SecurityException("Invalid torrent cache path")
             }
 
-            val mgr = ensureSession()
-            val params = AddTorrentParams.parseMagnetUri(fullMagnet)
-            params.setSavePath(saveDir.absolutePath)
-            params.setFlags(params.getFlags().and_(TorrentFlags.AUTO_MANAGED.inv()))
-            val ec = org.libtorrent4j.swig.error_code()
-            val added = mgr.swig().add_torrent(params.swig(), ec)
-            if (ec.value() != 0) {
-                throw IllegalStateException("Failed to add magnet torrent: ${ec.message()}")
+            val handle = sessionLock.withLock {
+                if (cancelledFlag.get() || activeSessionGen.get() != sessionGen) {
+                    throw CancellationException("Session replaced")
+                }
+                val mgr = ensureSession()
+                val params = AddTorrentParams.parseMagnetUri(fullMagnet)
+                params.setSavePath(saveDir.absolutePath)
+                params.setFlags(params.getFlags().and_(TorrentFlags.AUTO_MANAGED.inv()))
+                val ec = org.libtorrent4j.swig.error_code()
+                val added = mgr.swig().add_torrent(params.swig(), ec)
+                if (ec.value() != 0 || !added.is_valid) {
+                    throw IllegalStateException("Failed to add magnet torrent: ${ec.message()}")
+                }
+                TorrentHandle(added).also { h ->
+                    activeHandle = h
+                    if (h.isValid) h.resume()
+                }
             }
-            val handle = TorrentHandle(added)
-            activeHandle = handle
-            handle.resume()
 
             awaitMetadataAndPrepare(
                 handle = handle,
+                sessionGen = sessionGen,
                 infoHash = infoHash,
                 saveDir = saveDir,
                 preferredFileIndex = preferredFileIndex,
@@ -276,32 +300,57 @@ object TorrentEngine {
         return@withContext try {
             val info = TorrentInfo(torrentBytes)
             val infoHash = info.infoHash().toHex().lowercase()
-            stopCurrentSession(deleteFiles = false)
+            val sessionGen = activeSessionGen.incrementAndGet()
+            stopCurrentSessionInternal(deleteFiles = false)
             cancelledFlag.set(false)
             enforceCacheQuota()
 
             val saveDir = File(cacheRootDir(), infoHash).apply { mkdirs() }
-            val mgr = ensureSession()
-            val params = AddTorrentParams()
-            params.setTorrentInfo(info)
-            params.setSavePath(saveDir.absolutePath)
-            val ec = org.libtorrent4j.swig.error_code()
-            val added = mgr.swig().add_torrent(params.swig(), ec)
-            if (ec.value() != 0) {
-                throw IllegalStateException("Failed to add torrent file: ${ec.message()}")
+            val handle = sessionLock.withLock {
+                if (cancelledFlag.get() || activeSessionGen.get() != sessionGen) {
+                    throw CancellationException("Session replaced")
+                }
+                val mgr = ensureSession()
+                val params = AddTorrentParams()
+                params.setTorrentInfo(info)
+                params.setSavePath(saveDir.absolutePath)
+                val ec = org.libtorrent4j.swig.error_code()
+                val added = mgr.swig().add_torrent(params.swig(), ec)
+                if (ec.value() != 0 || !added.is_valid) {
+                    throw IllegalStateException("Failed to add torrent file: ${ec.message()}")
+                }
+                TorrentHandle(added).also { h ->
+                    activeHandle = h
+                    if (h.isValid) h.resume()
+                }
             }
-            val handle = TorrentHandle(added)
-            activeHandle = handle
-            handle.resume()
             _engineState.value = TorrentEngineState.FetchingMetadata(infoHash, displayName.ifBlank { info.name() })
-            awaitMetadataAndPrepare(handle, infoHash, saveDir, preferredFileIndex, season, episode)
+            _metrics.value = TorrentSessionMetrics(
+                activeInfoHash = infoHash,
+                fileName = displayName.ifBlank { info.name() },
+                stateLabelAr = "جارٍ تجهيز ملف التورنت...",
+                stateLabelEn = "Preparing torrent file...",
+                isNativeAvailable = true
+            )
+            runCatching { TorrentForegroundService.startOrUpdate(ctx, displayName.ifBlank { info.name() }, "جارٍ تجهيز البث...", 0) }
+            awaitMetadataAndPrepare(handle, sessionGen, infoHash, saveDir, preferredFileIndex, season, episode)
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (t: Throwable) {
+            val err = TorrentEngineState.Error(
+                messageAr = t.localizedMessage ?: "تعذر بدء بث ملف التورنت P2P",
+                messageEn = t.localizedMessage ?: "Failed to start .torrent stream"
+            )
+            _engineState.value = err
+            _metrics.value = _metrics.value.copy(errorText = err.messageAr, stateLabelAr = "خطأ", stateLabelEn = "Error")
+            runCatching { TorrentForegroundService.stop(ctx) }
             Result.failure(t)
         }
     }
 
     private suspend fun awaitMetadataAndPrepare(
         handle: TorrentHandle,
+        sessionGen: Long,
         infoHash: String,
         saveDir: File,
         preferredFileIndex: Int?,
@@ -309,20 +358,39 @@ object TorrentEngine {
         episode: Int?
     ): Result<TorrentEngineState.Ready> {
         val ctx = appContext ?: return Result.failure(IllegalStateException("No context"))
-        // 1. Wait for metadata (up to 45s)
+        fun isGenAlive(): Boolean = !cancelledFlag.get() && activeSessionGen.get() == sessionGen
+
+        // 1. Wait for metadata (up to 45s) with thread-safe JNI locking
         var waitedMs = 0L
-        while (handle.isValid && handle.torrentFile() == null && waitedMs < 45_000L && !cancelledFlag.get()) {
-            delay(300L)
-            waitedMs += 300L
-            val st = handle.status()
+        var metaInfo: TorrentInfo? = null
+        while (isGenAlive() && waitedMs < 45_000L) {
+            var stillValid = false
+            var seeds = 0
+            var peers = 0
+            var rate = 0L
+            sessionLock.withLock {
+                if (isGenAlive() && runCatching { handle.isValid }.getOrDefault(false)) {
+                    stillValid = true
+                    metaInfo = runCatching { handle.torrentFile() }.getOrNull()
+                    val st = runCatching { handle.status() }.getOrNull()
+                    if (st != null) {
+                        seeds = st.numSeeds()
+                        peers = st.numPeers()
+                        rate = st.downloadPayloadRate().toLong()
+                    }
+                }
+            }
+            if (!stillValid || metaInfo != null) break
             _metrics.value = _metrics.value.copy(
-                seeders = st.numSeeds(),
-                peers = st.numPeers(),
-                downloadRateBytesPerSec = st.downloadPayloadRate().toLong()
+                seeders = seeds,
+                peers = peers,
+                downloadRateBytesPerSec = rate
             )
+            delay(280L)
+            waitedMs += 280L
         }
-        if (cancelledFlag.get()) return Result.failure(CancellationException("Cancelled"))
-        val info = handle.torrentFile()
+        if (!isGenAlive()) return Result.failure(CancellationException("Cancelled"))
+        val info = metaInfo
             ?: return Result.failure(IllegalStateException("لم تتوفر بيانات التورنت (تأكد من وجود Seeders واتصال الشبكة)"))
 
         // 2. Select best video file and ignore non-video / sample files
@@ -330,10 +398,15 @@ object TorrentEngine {
         val chosen = TorrentPieceScheduler.selectBestVideoFile(entries, preferredFileIndex, season, episode)
             ?: return Result.failure(IllegalStateException("لم يُعثر على ملف فيديو قابل للتشغيل داخل هذا التورنت"))
 
-        applySingleFileSelection(handle, info.numFiles(), chosen.index)
-        activeFileEntry = chosen
-        activePieceLengthBytes = info.pieceLength().toLong().coerceAtLeast(1L)
-        activeFileOffsetBytes = computeFileOffsetInTorrent(info, chosen.index)
+        sessionLock.withLock {
+            if (!isGenAlive() || !runCatching { handle.isValid }.getOrDefault(false)) {
+                return Result.failure(CancellationException("Cancelled"))
+            }
+            runCatching { applySingleFileSelection(handle, info.numFiles(), chosen.index) }
+            activeFileEntry = chosen
+            activePieceLengthBytes = info.pieceLength().toLong().coerceAtLeast(1L)
+            activeFileOffsetBytes = computeFileOffsetInTorrent(info, chosen.index)
+        }
 
         val localFile = File(saveDir, chosen.relativePath)
         if (!isSafeChildFile(cacheRootDir(), localFile)) {
@@ -344,49 +417,80 @@ object TorrentEngine {
         // Prioritize header + tail + initial sequential window for instant progressive startup
         prioritizeForReadPosition(0L)
 
-        // 3. Wait until minimum verified initial bytes are actually downloaded (never fake Ready!)
+        // 3. Wait until minimum verified initial bytes are actually downloaded
         var bufWaitMs = 0L
         val minBytes = 2L * 1024 * 1024
-        while (handle.isValid && !cancelledFlag.get() && bufWaitMs < 60_000L) {
-            val st = handle.status()
-            val ready = TorrentPieceScheduler.isReadyForPlayback(
-                fileSizeBytes = chosen.sizeBytes,
-                havePieces = { idx -> handle.havePiece(idx) },
-                fileFirstPiece = chosen.firstPiece,
-                fileLastPiece = chosen.lastPiece,
-                pieceLengthBytes = activePieceLengthBytes,
-                minimumBytesRequired = minBytes
-            )
-            val pct = computeInitialBufferPercent(handle, chosen, activePieceLengthBytes, minBytes)
+        while (isGenAlive() && bufWaitMs < 60_000L) {
+            var valid = false
+            var ready = false
+            var pct = 0
+            var seeds = 0
+            var peers = 0
+            var dlRate = 0L
+            var ulRate = 0L
+            var totalDone = 0L
+            var overallPct = 0
+
+            sessionLock.withLock {
+                if (isGenAlive() && runCatching { handle.isValid }.getOrDefault(false)) {
+                    valid = true
+                    val st = runCatching { handle.status() }.getOrNull()
+                    ready = runCatching {
+                        TorrentPieceScheduler.isReadyForPlayback(
+                            fileSizeBytes = chosen.sizeBytes,
+                            havePieces = { idx -> runCatching { handle.havePiece(idx) }.getOrDefault(false) },
+                            fileFirstPiece = chosen.firstPiece,
+                            fileLastPiece = chosen.lastPiece,
+                            pieceLengthBytes = activePieceLengthBytes,
+                            minimumBytesRequired = minBytes
+                        )
+                    }.getOrDefault(false)
+                    pct = runCatching {
+                        computeInitialBufferPercent(handle, chosen, activePieceLengthBytes, minBytes)
+                    }.getOrDefault(0)
+                    if (st != null) {
+                        seeds = st.numSeeds()
+                        peers = st.numPeers()
+                        dlRate = st.downloadPayloadRate().toLong()
+                        ulRate = st.uploadPayloadRate().toLong()
+                        totalDone = st.totalDone()
+                        overallPct = (st.progress() * 100f).toInt().coerceIn(0, 100)
+                    }
+                }
+            }
+            if (!valid || !isGenAlive()) break
+
             _engineState.value = TorrentEngineState.Buffering(
                 infoHash = infoHash,
                 fileName = chosen.name,
                 readinessPercent = pct,
-                seeders = st.numSeeds(),
-                peers = st.numPeers(),
-                downloadRateBytesPerSec = st.downloadPayloadRate().toLong()
+                seeders = seeds,
+                peers = peers,
+                downloadRateBytesPerSec = dlRate
             )
             _metrics.value = _metrics.value.copy(
                 fileName = chosen.name,
                 totalSizeBytes = chosen.sizeBytes,
-                downloadedBytes = st.totalDone(),
-                seeders = st.numSeeds(),
-                peers = st.numPeers(),
-                downloadRateBytesPerSec = st.downloadPayloadRate().toLong(),
-                uploadRateBytesPerSec = st.uploadPayloadRate().toLong(),
-                progressPercent = (st.progress() * 100f).toInt().coerceIn(0, 100),
+                downloadedBytes = totalDone,
+                seeders = seeds,
+                peers = peers,
+                downloadRateBytesPerSec = dlRate,
+                uploadRateBytesPerSec = ulRate,
+                progressPercent = overallPct,
                 bufferedAheadPercent = pct,
-                stateLabelAr = if (st.numSeeds() == 0 && st.numPeers() == 0) "جارٍ البحث عن مصادر (Seeders)..." else "تحضير البث $pct%",
-                stateLabelEn = if (st.numSeeds() == 0 && st.numPeers() == 0) "Searching for seeders..." else "Buffering $pct%"
+                stateLabelAr = if (seeds == 0 && peers == 0) "جارٍ البحث عن مصادر (Seeders)..." else "تحضير البث $pct%",
+                stateLabelEn = if (seeds == 0 && peers == 0) "Searching for seeders..." else "Buffering $pct%"
             )
-            TorrentForegroundService.startOrUpdate(
-                ctx,
-                chosen.name,
-                "${TorrentPieceScheduler.formatSpeed(st.downloadPayloadRate().toLong())} • ${st.numSeeds()} متصل",
-                pct
-            )
+            runCatching {
+                TorrentForegroundService.startOrUpdate(
+                    ctx,
+                    chosen.name,
+                    "${TorrentPieceScheduler.formatSpeed(dlRate)} • $seeds متصل",
+                    pct
+                )
+            }
             if (ready && localFile.exists()) {
-                startMetricsLoop(infoHash, chosen)
+                startMetricsLoop(sessionGen, infoHash, chosen)
                 val readyState = TorrentEngineState.Ready(
                     infoHash = infoHash,
                     fileIndex = chosen.index,
@@ -398,10 +502,10 @@ object TorrentEngine {
                 _engineState.value = readyState
                 return Result.success(readyState)
             }
-            delay(350L)
-            bufWaitMs += 350L
+            delay(320L)
+            bufWaitMs += 320L
         }
-        return if (cancelledFlag.get()) {
+        return if (!isGenAlive()) {
             Result.failure(CancellationException("Cancelled"))
         } else {
             Result.failure(IllegalStateException("لا توجد مصادر (Seeders) كافية لبدء التشغيل حالياً"))
@@ -414,37 +518,40 @@ object TorrentEngine {
     }
 
     private fun applySingleFileSelection(handle: TorrentHandle, numFiles: Int, chosenIndex: Int) {
+        if (numFiles <= 0 || chosenIndex !in 0 until numFiles) return
         val priorities = Array(numFiles) { idx ->
             if (idx == chosenIndex) Priority.TOP_PRIORITY else Priority.IGNORE
         }
-        handle.prioritizeFiles(priorities)
+        runCatching { handle.prioritizeFiles(priorities) }
     }
 
     private fun buildFileEntries(info: TorrentInfo): List<TorrentFileEntry> {
         val fs = info.files()
+        val count = fs.numFiles()
+        if (count <= 0) return emptyList()
         val pieceLen = info.pieceLength().toLong().coerceAtLeast(1L)
         val totalPieces = info.numPieces().coerceAtLeast(1)
-        val out = ArrayList<TorrentFileEntry>(fs.numFiles())
+        val out = ArrayList<TorrentFileEntry>(count)
         var runningOffset = 0L
-        for (i in 0 until fs.numFiles()) {
+        for (i in 0 until count) {
             val path = fs.filePath(i)
             val name = fs.fileName(i)
-            val size = fs.fileSize(i)
+            val safeSize = fs.fileSize(i).coerceAtLeast(0L)
             val firstPiece = (runningOffset / pieceLen).toInt().coerceIn(0, totalPieces - 1)
-            val endByte = (runningOffset + size - 1L).coerceAtLeast(runningOffset)
+            val endByte = if (safeSize == 0L) runningOffset else (runningOffset + safeSize - 1L).coerceAtLeast(runningOffset)
             val lastPiece = (endByte / pieceLen).toInt().coerceIn(firstPiece, totalPieces - 1)
             out.add(
                 TorrentFileEntry(
                     index = i,
                     name = name,
                     relativePath = path,
-                    sizeBytes = size,
+                    sizeBytes = safeSize,
                     firstPiece = firstPiece,
                     lastPiece = lastPiece,
                     isVideoFile = TorrentPieceScheduler.isVideoFileName(name)
                 )
             )
-            runningOffset += size
+            runningOffset += safeSize
         }
         return out
     }
@@ -452,8 +559,8 @@ object TorrentEngine {
     private fun computeFileOffsetInTorrent(info: TorrentInfo, targetIndex: Int): Long {
         val fs = info.files()
         var offset = 0L
-        for (i in 0 until targetIndex.coerceAtMost(fs.numFiles())) {
-            offset += fs.fileSize(i)
+        for (i in 0 until targetIndex.coerceIn(0, fs.numFiles())) {
+            offset += fs.fileSize(i).coerceAtLeast(0L)
         }
         return offset
     }
@@ -464,12 +571,13 @@ object TorrentEngine {
         pieceLen: Long,
         minBytes: Long
     ): Int {
+        if (entry.firstPiece < 0 || entry.lastPiece < entry.firstPiece) return 0
         val targetBytes = minOf(minBytes, entry.sizeBytes.coerceAtLeast(1L))
         val required = ((targetBytes + pieceLen - 1L) / pieceLen).toInt().coerceAtLeast(1)
         var have = 0
         for (i in 0 until required) {
             val p = (entry.firstPiece + i).coerceAtMost(entry.lastPiece)
-            if (handle.havePiece(p)) have++
+            if (runCatching { handle.havePiece(p) }.getOrDefault(false)) have++
         }
         return ((have * 100) / required).coerceIn(0, 100)
     }
@@ -478,48 +586,64 @@ object TorrentEngine {
      * Adjusts libtorrent piece priorities dynamically around any seek/read byte position.
      */
     fun prioritizeForReadPosition(bytePosition: Long) {
-        val handle = activeHandle ?: return
-        val entry = activeFileEntry ?: return
-        if (!handle.isValid || activePieceLengthBytes <= 0L) return
-        val plan = TorrentPieceScheduler.computePriorityWindow(
-            fileFirstPiece = entry.firstPiece,
-            fileLastPiece = entry.lastPiece,
-            fileOffsetBytes = activeFileOffsetBytes,
-            pieceLengthBytes = activePieceLengthBytes,
-            readBytePosition = bytePosition
-        )
-        runCatching {
-            plan.immediatePieces.forEachIndexed { idx, piece ->
-                handle.piecePriority(piece, Priority.TOP_PRIORITY)
-                handle.setPieceDeadline(piece, 150 + idx * 120)
-            }
-            plan.lookaheadPieces.forEachIndexed { idx, piece ->
-                handle.piecePriority(piece, Priority.SIX)
-                handle.setPieceDeadline(piece, 1500 + idx * 250)
+        sessionLock.withLock {
+            if (cancelledFlag.get()) return
+            val handle = activeHandle ?: return
+            val entry = activeFileEntry ?: return
+            if (!runCatching { handle.isValid }.getOrDefault(false) || activePieceLengthBytes <= 0L) return
+            val plan = TorrentPieceScheduler.computePriorityWindow(
+                fileFirstPiece = entry.firstPiece,
+                fileLastPiece = entry.lastPiece,
+                fileOffsetBytes = activeFileOffsetBytes,
+                pieceLengthBytes = activePieceLengthBytes,
+                readBytePosition = bytePosition
+            )
+            runCatching {
+                plan.immediatePieces.forEachIndexed { idx, piece ->
+                    handle.piecePriority(piece, Priority.TOP_PRIORITY)
+                    handle.setPieceDeadline(piece, 120 + idx * 100)
+                }
+                plan.lookaheadPieces.forEachIndexed { idx, piece ->
+                    handle.piecePriority(piece, Priority.SIX)
+                    handle.setPieceDeadline(piece, 1200 + idx * 200)
+                }
             }
         }
     }
 
     /**
      * Blocks safely on an IO reader thread until the requested byte position's piece is actually on disk.
-     * Supports clean interruption when Media3 seeks or closes the DataSource.
+     * Guards every JNI call with [sessionLock] so native handles cannot be freed mid-read.
      */
     fun awaitByteAvailable(bytePosition: Long, isCancelled: () -> Boolean, timeoutMs: Long = 30_000L): Boolean {
-        val handle = activeHandle ?: return false
-        val entry = activeFileEntry ?: return false
-        if (!handle.isValid || activePieceLengthBytes <= 0L) return false
-        val targetPiece = ((activeFileOffsetBytes + bytePosition.coerceAtLeast(0L)) / activePieceLengthBytes)
-            .toInt()
-            .coerceIn(entry.firstPiece, entry.lastPiece)
+        val gen = activeSessionGen.get()
+        val (targetPiece, initiallyReady) = sessionLock.withLock {
+            if (cancelledFlag.get() || activeSessionGen.get() != gen) return false
+            val handle = activeHandle ?: return false
+            val entry = activeFileEntry ?: return false
+            if (!runCatching { handle.isValid }.getOrDefault(false) || activePieceLengthBytes <= 0L) return false
+            val piece = ((activeFileOffsetBytes + bytePosition.coerceAtLeast(0L)) / activePieceLengthBytes)
+                .toInt()
+                .coerceIn(entry.firstPiece, entry.lastPiece)
+            piece to runCatching { handle.havePiece(piece) }.getOrDefault(false)
+        }
 
-        if (handle.havePiece(targetPiece)) return true
+        if (initiallyReady) return true
         prioritizeForReadPosition(bytePosition)
+
         val startMs = System.currentTimeMillis()
-        while (!isCancelled() && !cancelledFlag.get() && handle.isValid) {
-            if (handle.havePiece(targetPiece)) return true
+        while (!isCancelled() && !cancelledFlag.get() && activeSessionGen.get() == gen) {
+            val status = sessionLock.withLock {
+                if (cancelledFlag.get() || activeSessionGen.get() != gen) return@withLock -1
+                val h = activeHandle ?: return@withLock -1
+                if (!runCatching { h.isValid }.getOrDefault(false)) return@withLock -1
+                if (runCatching { h.havePiece(targetPiece) }.getOrDefault(false)) 1 else 0
+            }
+            if (status == 1) return true
+            if (status == -1) return false
             if (System.currentTimeMillis() - startMs >= timeoutMs) return false
             try {
-                Thread.sleep(100L)
+                Thread.sleep(45L)
             } catch (_: InterruptedException) {
                 return false
             }
@@ -529,25 +653,48 @@ object TorrentEngine {
 
     fun getActiveLocalFile(): File? = activeLocalFile
     fun getActiveFileSize(): Long = activeFileEntry?.sizeBytes ?: 0L
+    fun isCancelledOrInactive(): Boolean = cancelledFlag.get() || activeHandle == null
 
-    private fun startMetricsLoop(infoHash: String, entry: TorrentFileEntry) {
+    private fun startMetricsLoop(sessionGen: Long, infoHash: String, entry: TorrentFileEntry) {
         monitorJob?.cancel()
         monitorJob = scope.launch {
-            while (isActive && !cancelledFlag.get()) {
-                val h = activeHandle
-                if (h == null || !h.isValid) break
-                val st = h.status()
-                val paused = st.flags().and_(TorrentFlags.PAUSED).non_zero()
-                val pct = (st.progress() * 100f).toInt().coerceIn(0, 100)
+            while (isActive && !cancelledFlag.get() && activeSessionGen.get() == sessionGen) {
+                var valid = false
+                var paused = false
+                var pct = 0
+                var dlRate = 0L
+                var ulRate = 0L
+                var seeds = 0
+                var peers = 0
+                var totalDone = 0L
+
+                sessionLock.withLock {
+                    val h = activeHandle
+                    if (h != null && !cancelledFlag.get() && activeSessionGen.get() == sessionGen && runCatching { h.isValid }.getOrDefault(false)) {
+                        val st = runCatching { h.status() }.getOrNull()
+                        if (st != null) {
+                            valid = true
+                            paused = st.flags().and_(TorrentFlags.PAUSED).non_zero()
+                            pct = (st.progress() * 100f).toInt().coerceIn(0, 100)
+                            dlRate = st.downloadPayloadRate().toLong()
+                            ulRate = st.uploadPayloadRate().toLong()
+                            seeds = st.numSeeds()
+                            peers = st.numPeers()
+                            totalDone = st.totalDone()
+                        }
+                    }
+                }
+                if (!valid) break
+
                 _metrics.value = _metrics.value.copy(
                     activeInfoHash = infoHash,
                     fileName = entry.name,
-                    downloadRateBytesPerSec = st.downloadPayloadRate().toLong(),
-                    uploadRateBytesPerSec = st.uploadPayloadRate().toLong(),
-                    seeders = st.numSeeds(),
-                    peers = st.numPeers(),
+                    downloadRateBytesPerSec = dlRate,
+                    uploadRateBytesPerSec = ulRate,
+                    seeders = seeds,
+                    peers = peers,
                     totalSizeBytes = entry.sizeBytes,
-                    downloadedBytes = st.totalDone(),
+                    downloadedBytes = totalDone,
                     progressPercent = pct,
                     bufferedAheadPercent = pct,
                     isPaused = paused,
@@ -555,49 +702,78 @@ object TorrentEngine {
                     stateLabelEn = if (paused) "Paused" else "P2P Active"
                 )
                 appContext?.let { ctx ->
-                    TorrentForegroundService.startOrUpdate(
-                        ctx,
-                        entry.name,
-                        "${TorrentPieceScheduler.formatSpeed(st.downloadPayloadRate().toLong())} • ${st.numSeeds()} متصل",
-                        pct
-                    )
+                    runCatching {
+                        TorrentForegroundService.startOrUpdate(
+                            ctx,
+                            entry.name,
+                            "${TorrentPieceScheduler.formatSpeed(dlRate)} • $seeds متصل",
+                            pct
+                        )
+                    }
                 }
-                delay(1_000L)
+                delay(1_100L)
             }
         }
     }
 
     fun pauseCurrent() {
-        activeHandle?.takeIf { it.isValid }?.pause()
+        sessionLock.withLock {
+            runCatching { activeHandle?.takeIf { it.isValid }?.pause() }
+        }
         val hash = _metrics.value.activeInfoHash ?: return
         _metrics.value = _metrics.value.copy(isPaused = true, stateLabelAr = "متوقف مؤقتاً", stateLabelEn = "Paused")
         _engineState.value = TorrentEngineState.Paused(hash, _metrics.value.fileName)
     }
 
     fun resumeCurrent() {
-        activeHandle?.takeIf { it.isValid }?.resume()
+        sessionLock.withLock {
+            runCatching { activeHandle?.takeIf { it.isValid }?.resume() }
+        }
         _metrics.value = _metrics.value.copy(isPaused = false, stateLabelAr = "بث P2P نشط", stateLabelEn = "P2P Active")
+    }
+
+    /**
+     * Safe asynchronous session shutdown for Compose `onDispose` so Main thread never blocks on native locks.
+     */
+    fun stopCurrentSessionAsync(deleteFiles: Boolean = false) {
+        cancelledFlag.set(true)
+        activeSessionGen.incrementAndGet()
+        monitorJob?.cancel()
+        monitorJob = null
+        _engineState.value = TorrentEngineState.Idle
+        _metrics.value = TorrentSessionMetrics(isNativeAvailable = nativeLibLoaded ?: true)
+        appContext?.let { TorrentForegroundService.stop(it) }
+        scope.launch {
+            stopCurrentSessionInternal(deleteFiles = deleteFiles)
+        }
     }
 
     fun stopCurrentSession(deleteFiles: Boolean = false) {
         cancelledFlag.set(true)
+        activeSessionGen.incrementAndGet()
         monitorJob?.cancel()
         monitorJob = null
-        val handle = activeHandle
-        activeHandle = null
-        activeFileEntry = null
-        activeLocalFile = null
-        if (handle != null && handle.isValid) {
-            runCatching {
-                session?.remove(handle)
+        _engineState.value = TorrentEngineState.Idle
+        _metrics.value = TorrentSessionMetrics(isNativeAvailable = nativeLibLoaded ?: true)
+        appContext?.let { TorrentForegroundService.stop(it) }
+        stopCurrentSessionInternal(deleteFiles = deleteFiles)
+    }
+
+    private fun stopCurrentSessionInternal(deleteFiles: Boolean) {
+        sessionLock.withLock {
+            val handle = activeHandle
+            activeHandle = null
+            activeFileEntry = null
+            activeLocalFile = null
+            activeFileOffsetBytes = 0L
+            activePieceLengthBytes = 0L
+            if (handle != null && runCatching { handle.isValid }.getOrDefault(false)) {
+                runCatching { session?.remove(handle) }
             }
         }
         if (deleteFiles) {
             clearCache()
         }
-        _engineState.value = TorrentEngineState.Idle
-        _metrics.value = TorrentSessionMetrics(isNativeAvailable = nativeLibLoaded ?: true)
-        appContext?.let { TorrentForegroundService.stop(it) }
     }
 
     private val pendingTorrentBytes = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
@@ -720,8 +896,13 @@ object TorrentEngine {
     }
 
     private fun enrichMagnetWithTrackers(magnetUri: String): String {
-        if (magnetUri.contains("tr=", ignoreCase = true)) return magnetUri
-        val encoded = defaultTrackers.joinToString("&") {
+        val missing = defaultTrackers.filterNot { tracker ->
+            val encodedTracker = java.net.URLEncoder.encode(tracker, "UTF-8")
+            magnetUri.contains(tracker, ignoreCase = true) ||
+                magnetUri.contains(encodedTracker, ignoreCase = true)
+        }
+        if (missing.isEmpty()) return magnetUri
+        val encoded = missing.joinToString("&") {
             "tr=" + java.net.URLEncoder.encode(it, "UTF-8")
         }
         return if (magnetUri.contains("?")) "$magnetUri&$encoded" else "$magnetUri?$encoded"

@@ -119,7 +119,7 @@ object TorrentPieceScheduler {
         pieceLengthBytes: Long,
         minimumBytesRequired: Long = 2L * 1024 * 1024
     ): Boolean {
-        if (fileSizeBytes <= 0L || fileLastPiece < fileFirstPiece || pieceLengthBytes <= 0L) return false
+        if (fileSizeBytes <= 0L || fileFirstPiece < 0 || fileLastPiece < fileFirstPiece || pieceLengthBytes <= 0L) return false
         val targetBytes = minOf(minimumBytesRequired, fileSizeBytes)
         val requiredStartPieces = ((targetBytes + pieceLengthBytes - 1L) / pieceLengthBytes).toInt()
             .coerceIn(1, (fileLastPiece - fileFirstPiece + 1))

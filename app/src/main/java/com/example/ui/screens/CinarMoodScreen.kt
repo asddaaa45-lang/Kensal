@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -60,9 +61,12 @@ import com.example.ui.components.CinarGlowIcon
 import com.example.ui.components.CinarLuxuryGlassCard
 import com.example.ui.components.CinarMetaPill
 import com.example.ui.components.CinarPosterCard
+import com.example.ui.components.CinarPosterPrefetchEffect
 import com.example.ui.components.CinarStaggeredReveal
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.cinarAnimatedLuxuryBorder
+import com.example.ui.components.cinarIsolateHorizontalScroll
+import com.example.ui.components.cinarOutgoingSectionBlur
 import com.example.ui.components.cinarPressScale
 import com.example.ui.components.cinarShimmerSweep
 import com.example.ui.theme.CinarOliveDeep
@@ -84,19 +88,25 @@ private data class MoodCardSpec(
 fun CinarMoodScreen(
     homeState: HomeUiState,
     selectedMood: MoodPreset?,
+    watchedIds: Set<String> = emptySet(),
     onSelectMood: (MoodPreset) -> Unit,
     onItemClick: (MediaItem) -> Unit,
     onItemLongClick: (MediaItem) -> Unit,
+    onOpenTrailer: (MediaItem) -> Unit = {},
     onOpenAiStudio: (String) -> Unit,
     onOpenDiscoverClassic: () -> Unit
 ) {
     val accentPrimary = LocalCinarAccentPrimary.current
     val accentSecondary = LocalCinarAccentSecondary.current
     val reducedMotion = LocalCinarReducedMotion.current
+    val moodListState = rememberLazyListState()
     val haptic = LocalHapticFeedback.current
     var showAllOverride by remember(selectedMood) { mutableStateOf(false) }
     var dualMoodEnabled by remember { mutableStateOf(false) }
     var secondaryMood by remember { mutableStateOf<MoodPreset?>(null) }
+    var selectedDecade by remember { mutableStateOf("all") }
+    var roulettePick by remember { mutableStateOf<MediaItem?>(null) }
+    var rouletteSpinning by remember { mutableStateOf(false) }
 
     val moodSpecs = remember {
         listOf(
@@ -129,28 +139,20 @@ fun CinarMoodScreen(
 
     val effectiveMood = if (showAllOverride) null else selectedMood
 
-    val filtered = remember(effectiveMood, secondaryMood, dualMoodEnabled, allPool) {
+    val dayOfYear = remember { java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_YEAR) }
+    val dailyPick = remember(allPool, watchedIds, dayOfYear) {
+        pickDailyEditorialTitle(allPool, watchedIds, dayOfYear)
+    }
+
+    val filtered = remember(effectiveMood, secondaryMood, dualMoodEnabled, selectedDecade, allPool) {
+        val kw1 = effectiveMood?.let { m -> moodSpecs.firstOrNull { it.preset == m }?.matchGenres }.orEmpty()
+        val kw2 = if (dualMoodEnabled && secondaryMood != null && secondaryMood != effectiveMood) {
+            moodSpecs.firstOrNull { it.preset == secondaryMood }?.matchGenres.orEmpty()
+        } else emptyList()
         if (effectiveMood == null) {
-            allPool.take(14)
+            allPool.filter { matchesDecadeKey(it.year, selectedDecade) }.ifEmpty { allPool }.take(14)
         } else {
-            val kw1 = moodSpecs.firstOrNull { it.preset == effectiveMood }?.matchGenres.orEmpty()
-            val kw2 = if (dualMoodEnabled && secondaryMood != null && secondaryMood != effectiveMood) {
-                moodSpecs.firstOrNull { it.preset == secondaryMood }?.matchGenres.orEmpty()
-            } else emptyList()
-            if (kw2.isNotEmpty()) {
-                val both = allPool.filter { item ->
-                    item.genres.any { g -> kw1.any { k -> g.contains(k, ignoreCase = true) } } &&
-                        item.genres.any { g -> kw2.any { k -> g.contains(k, ignoreCase = true) } }
-                }
-                val either = allPool.filter { item ->
-                    item.genres.any { g -> kw1.any { k -> g.contains(k, ignoreCase = true) } || kw2.any { k -> g.contains(k, ignoreCase = true) } }
-                }
-                (both + either).distinctBy { it.id }.ifEmpty { allPool.take(10) }
-            } else {
-                allPool.filter { item ->
-                    item.genres.any { g -> kw1.any { k -> g.contains(k, ignoreCase = true) } }
-                }.ifEmpty { allPool.take(10) }
-            }
+            scoreDuoMoodMatches(allPool, kw1, kw2, selectedDecade).ifEmpty { allPool.take(10) }
         }
     }
     val instantMatch = remember(filtered, effectiveMood, secondaryMood) {
@@ -159,8 +161,20 @@ fun CinarMoodScreen(
         } else null
     }
 
+    androidx.compose.runtime.LaunchedEffect(rouletteSpinning) {
+        if (rouletteSpinning && filtered.isNotEmpty()) {
+            repeat(5) {
+                roulettePick = filtered.random()
+                kotlinx.coroutines.delay(95L)
+            }
+            roulettePick = filtered.random()
+            rouletteSpinning = false
+        }
+    }
+
     CinarAmbientBackground(accentPrimary = accentPrimary, accentSecondary = accentSecondary) {
         LazyColumn(
+            state = moodListState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 128.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
@@ -232,8 +246,55 @@ fun CinarMoodScreen(
                 }
             }
 
+            // Daily Editorial Pick Hero
+            dailyPick?.let { pick ->
+                item(key = "mood_daily_pick") {
+                    CinarDailyPickHeroCard(
+                        item = pick,
+                        isWatched = pick.id in watchedIds,
+                        onDetails = { onItemClick(pick) },
+                        onTrailer = { onOpenTrailer(pick) },
+                        modifier = Modifier
+                            .padding(horizontal = 16.dp)
+                            .cinarOutgoingSectionBlur(moodListState, "mood_daily_pick", reducedMotion)
+                    )
+                }
+            }
+
+            // Duo Night Presets & Era Filter Strip
+            item(key = "mood_duo_era_strip") {
+                CinarDuoNightPresetsRow(
+                    onPickPreset = { preset ->
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        showAllOverride = false
+                        dualMoodEnabled = true
+                        onSelectMood(preset.moodA)
+                        secondaryMood = preset.moodB
+                    },
+                    selectedDecade = selectedDecade,
+                    onSelectDecade = { selectedDecade = it }
+                )
+            }
+
+            // Interactive Roulette Pick Card (shown when spun)
+            roulettePick?.let { picked ->
+                item(key = "mood_roulette_card") {
+                    CinarRoulettePickCard(
+                        item = picked,
+                        isSpinning = rouletteSpinning,
+                        onSpinAgain = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            rouletteSpinning = true
+                        },
+                        onOpenDetails = { onItemClick(picked) },
+                        onOpenTrailer = { onOpenTrailer(picked) },
+                        onDismiss = { roulettePick = null }
+                    )
+                }
+            }
+
             // 2-Column Atmospheric Movie-Still Backdrop Grid
-            item {
+            item(key = "mood_grid") {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -517,7 +578,8 @@ fun CinarMoodScreen(
                         Surface(
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onItemClick(filtered.random())
+                                roulettePick = filtered.random()
+                                rouletteSpinning = !reducedMotion
                             },
                             interactionSource = shuffleInteraction,
                             shape = RoundedCornerShape(50),
@@ -534,14 +596,16 @@ fun CinarMoodScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Icon(Icons.Rounded.Shuffle, contentDescription = null, tint = CinarPureWhite, modifier = Modifier.size(16.dp))
-                                Text("عشوائي", color = CinarPureWhite, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                Text("روليت", color = CinarPureWhite, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
                 }
                 Spacer(Modifier.height(10.dp))
+                val resultsRowState = rememberLazyListState()
+                CinarPosterPrefetchEffect(resultsRowState, filtered)
                 AnimatedContent(
-                    targetState = effectiveMood,
+                    targetState = Triple(effectiveMood, secondaryMood, selectedDecade),
                     transitionSpec = {
                         fadeIn(tween(if (reducedMotion) 80 else 260)) togetherWith
                             fadeOut(tween(if (reducedMotion) 60 else 180))
@@ -549,12 +613,15 @@ fun CinarMoodScreen(
                     label = "mood_results_fade"
                 ) { _ ->
                     LazyRow(
+                        state = resultsRowState,
                         contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.cinarIsolateHorizontalScroll()
                     ) {
-                        items(filtered, key = { it.id }) { item ->
+                        items(filtered.distinctBy { it.id }, key = { it.id }) { item ->
                             CinarPosterCard(
                                 item = item,
+                                isWatched = item.id in watchedIds,
                                 onClick = { onItemClick(item) },
                                 onLongClick = { onItemLongClick(item) },
                                 showMatchBadge = true

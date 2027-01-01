@@ -116,15 +116,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import coil.Coil
-import coil.ImageLoader
 import coil.compose.AsyncImage
-import coil.disk.DiskCache
-import coil.memory.MemoryCache
-import okhttp3.ConnectionPool
-import okhttp3.Dispatcher
-import okhttp3.OkHttpClient
-import java.util.concurrent.TimeUnit
 import kotlin.math.cos
 import com.example.core.BackgroundTheme
 import com.example.core.CinarStrings
@@ -143,8 +135,9 @@ import com.example.ui.components.CinarP2pConsentDialog
 import com.example.ui.components.CinarProfileAvatar
 import com.example.ui.components.CinarRatingPill
 import com.example.ui.components.CinarSpotlightOverlay
-import com.example.ui.components.CinarTrailerSheet
+import com.example.ui.components.launchYouTubeTrailer
 import com.example.ui.components.CinarVolumeController
+import com.example.ui.components.CinarMiniPlayerBar
 import com.example.ui.components.CinarVolumeHudOverlay
 import com.example.ui.components.GlassCircleIconButton
 import com.example.ui.components.GuidePosterSample
@@ -152,6 +145,7 @@ import com.example.ui.components.LocalCinarVolumeController
 import com.example.ui.components.cinarPressScale
 import com.example.ui.components.cinarRoyalGlowText
 import com.example.ui.components.cinarShimmerSweep
+import com.example.ui.components.cinarTabDepthBlur
 import androidx.compose.ui.zIndex
 import com.example.ui.screens.CinarAddonGuideScreen
 import com.example.ui.screens.CinarAddonHubScreen
@@ -173,7 +167,10 @@ import com.example.ui.screens.CinarSearchScreen
 import com.example.ui.screens.CinarSettingsScreen
 import com.example.ui.screens.CinarSetupCodeScreen
 import com.example.ui.screens.CinarSubtitleStudioScreen
+import com.example.system.CINAR_EXTRA_TARGET_TAB
+import com.example.system.CinarWidgetSync
 import com.example.ui.screens.CinarWatchRoomScreen
+import com.example.ui.screens.isSafeForKidsProfile
 import com.example.ui.theme.CINARTheme
 import com.example.ui.theme.CinarBrightGold
 import com.example.ui.theme.CinarChampagneGold
@@ -196,11 +193,6 @@ import kotlin.math.absoluteValue
 import kotlin.math.sin
 
 class MainActivity : ComponentActivity() {
-    companion object {
-        @Volatile
-        private var coilConfigured = false
-    }
-
     private lateinit var volumeController: CinarVolumeController
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -209,44 +201,6 @@ class MainActivity : ComponentActivity() {
         // STEP 1: Mandatory App Check init with launch intent BEFORE Compose UI, ViewModels, or Firebase calls
         configureAppCheck(this, intent)
         volumeController = CinarVolumeController(applicationContext)
-
-        // STEP 2: Configure shared Coil ImageLoader once per process (avoid rebuilding OkHttp/DiskCache on recreate)
-        if (!coilConfigured) {
-            synchronized(MainActivity::class.java) {
-                if (!coilConfigured) {
-                    coilConfigured = true
-                    Coil.setImageLoader {
-                        val imgDispatcher = Dispatcher().apply {
-                            maxRequests = 48
-                            maxRequestsPerHost = 12
-                        }
-                        val imgHttpClient = OkHttpClient.Builder()
-                            .dispatcher(imgDispatcher)
-                            .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
-                            .connectTimeout(8, TimeUnit.SECONDS)
-                            .readTimeout(10, TimeUnit.SECONDS)
-                            .build()
-                        ImageLoader.Builder(applicationContext)
-                            .okHttpClient(imgHttpClient)
-                            .memoryCache {
-                                MemoryCache.Builder(applicationContext)
-                                    .maxSizePercent(0.25)
-                                    .build()
-                            }
-                            .diskCache {
-                                DiskCache.Builder()
-                                    .directory(cacheDir.resolve("cinar_img_cache"))
-                                    .maxSizeBytes(180L * 1024L * 1024L)
-                                    .build()
-                            }
-                            .allowRgb565(true)
-                            .crossfade(140)
-                            .respectCacheHeaders(false)
-                            .build()
-                    }
-                }
-            }
-        }
 
         // STEP 3: Full-bleed edge-to-edge display
         enableEdgeToEdge()
@@ -360,6 +314,34 @@ private fun CinarAppRoot(vm: CinarViewModel) {
     val selectedMood by vm.selectedMood.collectAsStateWithLifecycle()
     val quickPreviewItem by vm.quickPreviewItem.collectAsStateWithLifecycle()
     val playerSession by vm.playerSession.collectAsStateWithLifecycle()
+    val isPlayerMinimized by vm.isPlayerMinimized.collectAsStateWithLifecycle()
+    val minimizedPosMs by vm.minimizedPosMs.collectAsStateWithLifecycle()
+    val minimizedDurMs by vm.minimizedDurMs.collectAsStateWithLifecycle()
+    val watchedIds = remember(libraryItems) {
+        libraryItems.filter { it.listStatus == com.example.core.LibraryStatus.WATCHED.name }
+            .map { it.mediaId }
+            .toSet()
+    }
+    val effectiveHomeState = remember(homeState, activeProfile?.isKidsMode) {
+        if (activeProfile?.isKidsMode == true) {
+            homeState.copy(
+                heroItems = homeState.heroItems.filter(::isSafeForKidsProfile),
+                trendingShows = homeState.trendingShows.filter(::isSafeForKidsProfile),
+                popularMovies = homeState.popularMovies.filter(::isSafeForKidsProfile),
+                topRatedMovies = homeState.topRatedMovies.filter(::isSafeForKidsProfile),
+                topRatedSeries = homeState.topRatedSeries.filter(::isSafeForKidsProfile),
+                upcomingMovies = homeState.upcomingMovies.filter(::isSafeForKidsProfile),
+                classics = homeState.classics.filter(::isSafeForKidsProfile),
+                topAnime = homeState.topAnime.filter(::isSafeForKidsProfile),
+                seasonalAnime = homeState.seasonalAnime.filter(::isSafeForKidsProfile),
+                animeMovies = homeState.animeMovies.filter(::isSafeForKidsProfile),
+                cinemaPicks = homeState.cinemaPicks.filter(::isSafeForKidsProfile),
+                hiddenGems = homeState.hiddenGems.filter(::isSafeForKidsProfile)
+            )
+        } else {
+            homeState
+        }
+    }
     val availableSubtitles by vm.availableSubtitles.collectAsStateWithLifecycle()
     val primarySubtitle by vm.primarySubtitle.collectAsStateWithLifecycle()
     val secondarySubtitle by vm.secondarySubtitle.collectAsStateWithLifecycle()
@@ -385,9 +367,6 @@ private fun CinarAppRoot(vm: CinarViewModel) {
     val noSourceAlert by vm.noSourceAlert.collectAsStateWithLifecycle()
     val pendingP2pConsent by vm.pendingP2pConsent.collectAsStateWithLifecycle()
     val p2pConsentApproved by vm.p2pConsentApprovedForSession.collectAsStateWithLifecycle()
-    val showTrailerSheet by vm.showTrailerSheet.collectAsStateWithLifecycle()
-    val trailerTitle by vm.trailerTitle.collectAsStateWithLifecycle()
-    val trailerState by vm.trailerState.collectAsStateWithLifecycle()
     val blindPickMedia by vm.blindPickMedia.collectAsStateWithLifecycle()
     val toastMessage by vm.toastMessage.collectAsStateWithLifecycle()
     val realAvatars by vm.realAvatars.collectAsStateWithLifecycle()
@@ -442,10 +421,53 @@ private fun CinarAppRoot(vm: CinarViewModel) {
     }
 
     LaunchedEffect(Unit) {
+        val launchIntent = (context as? android.app.Activity)?.intent
+        val targetRoute = launchIntent?.getStringExtra(CINAR_EXTRA_TARGET_TAB)
+        if (!targetRoute.isNullOrBlank()) {
+            launchIntent.removeExtra(CINAR_EXTRA_TARGET_TAB)
+            val targetTab = when (targetRoute) {
+                "search" -> MainTab.SEARCH
+                "mood" -> MainTab.MOOD
+                "library" -> MainTab.LIBRARY
+                "settings" -> MainTab.SETTINGS
+                else -> MainTab.HOME
+            }
+            navigateToTab(targetTab)
+        }
         if (showSplash) {
             delay(1380)
             showSplash = false
         }
+    }
+
+    LaunchedEffect(Unit) {
+        vm.youtubeTrailerEvents.collect { (url, title, originalTitle) ->
+            launchYouTubeTrailer(
+                context = context,
+                resolvedUrl = url,
+                title = title,
+                originalTitle = originalTitle
+            )
+        }
+    }
+
+    LaunchedEffect(watchProgress, libraryItems, settings.isArabic) {
+        val latest = watchProgress.maxByOrNull { it.updatedAt }
+        val widgetTitle = latest?.title?.ifBlank { "CINAR" } ?: "CINAR"
+        val widgetSubtitle = if (latest != null && latest.durationMs > 0L) {
+            val pct = ((latest.positionMs.toFloat() / latest.durationMs.toFloat()) * 100f).toInt().coerceIn(0, 100)
+            if (settings.isArabic) "أكمل المشاهدة • $pct%" else "Continue watching • $pct%"
+        } else if (libraryItems.isNotEmpty()) {
+            if (settings.isArabic) "${libraryItems.size} عمل محفوظ في مكتبتك" else "${libraryItems.size} saved titles in your library"
+        } else {
+            if (settings.isArabic) "اضغط لمتابعة المشاهدة واكتشاف الأعمال" else "Tap to continue watching & discover"
+        }
+        CinarWidgetSync.updateContinueState(
+            context = context,
+            title = widgetTitle,
+            subtitle = widgetSubtitle,
+            savedCount = libraryItems.size
+        )
     }
 
     LaunchedEffect(enteringProfile) {
@@ -536,7 +558,8 @@ private fun CinarAppRoot(vm: CinarViewModel) {
         }
     }
 
-    playerSession?.let { activeSession ->
+    if (playerSession != null && !isPlayerMinimized) {
+        val activeSession = playerSession!!
         CinarPlayerScreen(
             session = activeSession,
             playerSettings = settings.playerSettings,
@@ -546,6 +569,7 @@ private fun CinarAppRoot(vm: CinarViewModel) {
             secondarySubtitle = secondarySubtitle,
             subtitleEngine = vm.subtitleEngine,
             onBack = { vm.closePlayer() },
+            onMinimize = { pos, dur -> vm.minimizePlayer(pos, dur) },
             onSaveProgress = { pos, dur, srcName, srcUrl, spd ->
                 vm.saveWatchProgress(
                     activeSession.item,
@@ -576,7 +600,7 @@ private fun CinarAppRoot(vm: CinarViewModel) {
             onUpdatePlayerSettings = { vm.updatePlayerSettings(it) },
             onUpdateSubtitleSettings = { vm.updateSubtitleSettings(it) },
             onSearchArabicSubtitles = { onDone -> vm.searchAndLoadArabicSubtitlesForActivePlayer(onDone) },
-            p2pConsentApproved = p2pConsentApproved,
+            p2pConsentApproved = p2pConsentApproved || settings.playerSettings.p2pPermanentConsent,
             onApproveP2pSession = { remember -> vm.approveP2pForSession(remember) }
         )
         return
@@ -589,15 +613,38 @@ private fun CinarAppRoot(vm: CinarViewModel) {
             containerColor = MaterialTheme.colorScheme.background,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
-                if (!useRail && overlay is OverlayRoute.None) {
-                    FloatingCinarBottomBar(
-                        currentTab = MainTab.entries[tabPagerState.targetPage],
-                        pagerPositionProvider = {
-                            (tabPagerState.currentPage + tabPagerState.currentPageOffsetFraction)
-                                .coerceIn(0f, (MainTab.entries.size - 1).toFloat())
-                        },
-                        onSelectTab = navigateToTab
-                    )
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AnimatedVisibility(
+                        visible = playerSession != null && isPlayerMinimized,
+                        enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 2 },
+                        exit = fadeOut(tween(140)) + slideOutVertically(tween(180)) { it / 2 }
+                    ) {
+                        playerSession?.let { mini ->
+                            CinarMiniPlayerBar(
+                                item = mini.item,
+                                episodeLabel = mini.episode?.let { "S${it.season}E${it.number}" },
+                                positionMs = minimizedPosMs,
+                                durationMs = minimizedDurMs,
+                                onExpand = { vm.restorePlayer() },
+                                onClose = { vm.closePlayer() },
+                                modifier = Modifier.padding(bottom = if (useRail || overlay !is OverlayRoute.None) 14.dp else 0.dp)
+                            )
+                        }
+                    }
+                    if (!useRail && overlay is OverlayRoute.None) {
+                        FloatingCinarBottomBar(
+                            currentTab = MainTab.entries[tabPagerState.targetPage],
+                            pagerPositionProvider = {
+                                (tabPagerState.currentPage + tabPagerState.currentPageOffsetFraction)
+                                    .coerceIn(0f, (MainTab.entries.size - 1).toFloat())
+                            },
+                            onSelectTab = navigateToTab
+                        )
+                    }
                 }
             }
         ) { _ ->
@@ -681,7 +728,13 @@ private fun CinarAppRoot(vm: CinarViewModel) {
                                     navigateToTab(MainTab.HOME)
                                 },
                                 onSaveProfile = { existingId, name, user, bio, res, uri, remoteUrl, pin, kids, genres, goal ->
-                                    vm.saveProfile(existingId, name, user, bio, res, uri, remoteUrl, pin, kids, genres, goal)
+                                    vm.saveProfile(existingId, name, user, bio, res, uri, remoteUrl, pin, kids, genres, goal) { saved ->
+                                        if (existingId == null) {
+                                            enteringProfile = saved
+                                            overlay = OverlayRoute.None
+                                            navigateToTab(MainTab.HOME)
+                                        }
+                                    }
                                 },
                                 onDeleteProfile = { vm.deleteProfile(it) },
                                 franchiseAvatars = franchiseAvatars,
@@ -716,6 +769,7 @@ private fun CinarAppRoot(vm: CinarViewModel) {
                                 },
                                 onOpenTrailer = { item -> vm.openTrailer(item) },
                                 onResolveTrailer = { item -> vm.resolveTrailerUrlDirect(item) },
+                                onResolveTrailerCandidates = { item -> vm.resolveTrailerCandidatesDirect(item) },
                                 onOpenExternalUrl = { url, title ->
                                     vm.openExternalPlayer(context, url, title, settings.playerSettings.externalPlayer)
                                 },
@@ -925,6 +979,7 @@ private fun CinarAppRoot(vm: CinarViewModel) {
                                 hubState = networkHubState,
                                 allStudios = homeState.studios,
                                 studioPreviewPosters = homeState.studioPreviewPosters,
+                                watchedIds = watchedIds,
                                 onSelectStudio = { studio -> vm.openNetworkHub(studio) },
                                 onRetryStudio = { studio -> vm.openNetworkHub(studio, forceRefresh = true) },
                                 onItemClick = { item -> vm.openDetails(item); overlay = OverlayRoute.Detail },
@@ -938,12 +993,13 @@ private fun CinarAppRoot(vm: CinarViewModel) {
                             BackHandler { overlay = OverlayRoute.None }
                             Box(modifier = Modifier.fillMaxSize()) {
                                 CinarDiscoverScreen(
-                                    homeState = homeState,
+                                    homeState = effectiveHomeState,
                                     selectedMood = selectedMood,
                                     reminders = reminders,
                                     watchRooms = watchRooms,
                                     isSignedIn = firebaseUser != null,
                                     initialSubTab = activeOverlay.initialSubTab,
+                                    watchedIds = watchedIds,
                                     onSelectMood = { vm.selectMood(it) },
                                     onItemClick = { item -> vm.openDetails(item); overlay = OverlayRoute.Detail },
                                     onSwipeLike = { item, st -> vm.saveToLibrary(item, st) },
@@ -999,22 +1055,18 @@ private fun CinarAppRoot(vm: CinarViewModel) {
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .clipToBounds()
-                                    .graphicsLayer {
-                                        if (!settings.reducedMotion) {
-                                            val absOffset = ((tabPagerState.currentPage - page) + tabPagerState.currentPageOffsetFraction)
+                                    .cinarTabDepthBlur(
+                                        absOffsetProvider = {
+                                            ((tabPagerState.currentPage - page) + tabPagerState.currentPageOffsetFraction)
                                                 .absoluteValue
-                                                .coerceIn(0f, 1f)
-                                            // Lightweight 2D fade/scale (no 3D rotationY or cameraDistance offscreen pass)
-                                            val depthScale = 1f - 0.02f * absOffset
-                                            scaleX = depthScale
-                                            scaleY = depthScale
-                                            alpha = (1f - 0.12f * absOffset).coerceIn(0.88f, 1f)
-                                        }
-                                    }
+                                        },
+                                        reducedMotion = settings.reducedMotion,
+                                        maxBlurPx = 18f
+                                    )
                             ) {
                             when (activeTab) {
                                 MainTab.HOME -> CinarHomeScreen(
-                                state = homeState,
+                                state = effectiveHomeState,
                                 watchProgress = watchProgress,
                                 homeSectionOrder = settings.homeSectionOrder,
                                 enableAi = settings.featureFlags.enableAiFeatures,
@@ -1057,11 +1109,13 @@ private fun CinarAppRoot(vm: CinarViewModel) {
                             )
 
                             MainTab.MOOD -> CinarMoodScreen(
-                                homeState = homeState,
+                                homeState = effectiveHomeState,
                                 selectedMood = selectedMood,
+                                watchedIds = watchedIds,
                                 onSelectMood = { vm.selectMood(it) },
                                 onItemClick = { item -> vm.openDetails(item); overlay = OverlayRoute.Detail },
                                 onItemLongClick = { item -> vm.openQuickPreview(item) },
+                                onOpenTrailer = { item -> vm.openTrailer(item) },
                                 onOpenAiStudio = { mode -> overlay = OverlayRoute.AiStudio(mode) },
                                 onOpenDiscoverClassic = { overlay = OverlayRoute.DiscoverFull("explore") }
                             )
@@ -1078,6 +1132,7 @@ private fun CinarAppRoot(vm: CinarViewModel) {
                                     history = searchHistory,
                                     trendingSuggestions = trendingSuggestions,
                                     studios = homeState.studios,
+                                    watchedIds = watchedIds,
                                     onQueryChange = { vm.updateSearchQuery(it) },
                                     onSearch = { vm.performSearch(it) },
                                     onClearHistory = { vm.clearSearchHistory() },
@@ -1105,6 +1160,7 @@ private fun CinarAppRoot(vm: CinarViewModel) {
                                 onDeleteBookmark = { vm.deleteBookmark(it) },
                                 onCleanDuplicates = { vm.cleanLibraryDuplicates() },
                                 onExportBackupJson = { vm.exportLibraryBackupJson() },
+                                onImportBackupJson = { vm.importLibraryBackupJson(it) },
                                 onOpenDiscover = { navigateToTab(MainTab.MOOD) }
                             )
 
@@ -1329,20 +1385,6 @@ private fun CinarAppRoot(vm: CinarViewModel) {
                 }
             )
         }
-
-        // Official In-App YouTube Trailer Viewer Sheet
-        CinarTrailerSheet(
-            visible = showTrailerSheet,
-            title = trailerTitle,
-            trailerState = trailerState,
-            onDismiss = { vm.dismissTrailer() },
-            onOpenExternal = { url ->
-                runCatching {
-                    val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
-                    context.startActivity(intent)
-                }
-            }
-        )
 
         // Interactive Mandatory CINAR Academy Walkthrough Overlay (no skip until graduated on first run)
         if (showSpotlight && !showSplash) {

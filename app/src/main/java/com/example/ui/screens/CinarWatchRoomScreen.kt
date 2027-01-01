@@ -386,7 +386,7 @@ fun CinarWatchRoomScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "${formatTimeMs(localPosMs)} / ${formatTimeMs(durationMs)} • $roomId",
+                                text = "${formatTimeMs(localPosMs)} / ${formatPlayerEndTimeLabel(durationMs, localPosMs, false)} • $roomId",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = CinarChampagneGold
                             )
@@ -425,16 +425,37 @@ fun CinarWatchRoomScreen(
                                 }
                             }
                         } else {
-                            CinarMetaPill(
-                                if (room?.playbackActive == true) CinarStrings.t("يعمل الآن", "Playing")
-                                else CinarStrings.t("متوقف مؤقتاً", "Paused"),
-                                accent = CinarOliveSoft
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (room != null && isActive) {
+                                    IconButton(
+                                        onClick = {
+                                            exoPlayer.seekTo(room.positionMs.coerceAtLeast(0L))
+                                            exoPlayer.playWhenReady = room.playbackActive
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        },
+                                        modifier = Modifier.testTag("watch_room_sync_now_btn")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Sync,
+                                            contentDescription = CinarStrings.t("مزامنة فورية", "Sync now"),
+                                            tint = CinarChampagneGold
+                                        )
+                                    }
+                                }
+                                CinarMetaPill(
+                                    if (room?.playbackActive == true) CinarStrings.t("يعمل الآن", "Playing")
+                                    else CinarStrings.t("متوقف مؤقتاً", "Paused"),
+                                    accent = CinarOliveSoft
+                                )
+                            }
                         }
                     }
 
                     Slider(
-                        value = (localPosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f),
+                        value = playerProgressFraction(localPosMs, durationMs),
                         onValueChange = { frac ->
                             if (isHost && isActive) {
                                 val target = (frac * durationMs).toLong()

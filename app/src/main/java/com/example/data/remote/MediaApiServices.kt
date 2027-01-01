@@ -70,10 +70,15 @@ data class ParsedBulkAddonInput(
 
 class MediaApiServices {
     val httpClient: OkHttpClient by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        val dispatcher = okhttp3.Dispatcher().apply {
+            maxRequests = 64
+            maxRequestsPerHost = 18
+        }
         OkHttpClient.Builder()
-            .connectionPool(ConnectionPool(10, 5, TimeUnit.MINUTES))
-            .connectTimeout(9, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
+            .dispatcher(dispatcher)
+            .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
+            .connectTimeout(7, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
             .writeTimeout(10, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .followRedirects(true)
@@ -502,6 +507,100 @@ class MediaApiServices {
         list
     }.getOrDefault(emptyList())
 
+    suspend fun fetchTmdbCrewCredits(tmdbId: Int, isMovie: Boolean): List<com.example.core.CrewCredit> = runCatching {
+        if (!hasTmdbKey() || tmdbId <= 0) return@runCatching emptyList()
+        val kind = if (isMovie) "movie" else "tv"
+        val raw = getJsonString("https://api.themoviedb.org/3/$kind/$tmdbId/credits?api_key=$tmdbApiKey&language=en-US")
+        val crew = JSONObject(raw).optJSONArray("crew") ?: return@runCatching emptyList()
+
+        val buckets = linkedMapOf<String, MutableSet<String>>(
+            "director" to linkedSetOf(),
+            "writer" to linkedSetOf(),
+            "music" to linkedSetOf(),
+            "camera" to linkedSetOf(),
+            "editor" to linkedSetOf(),
+            "producer" to linkedSetOf()
+        )
+        for (i in 0 until minOf(crew.length(), 80)) {
+            val obj = crew.optJSONObject(i) ?: continue
+            val name = obj.optString("name").trim()
+            if (name.isBlank()) continue
+            val job = obj.optString("job").trim().lowercase(Locale.ROOT)
+            when {
+                job == "director" -> buckets["director"]?.add(name)
+                job in setOf("screenplay", "writer", "story", "teleplay") -> buckets["writer"]?.add(name)
+                job in setOf("original music composer", "music", "composer") -> buckets["music"]?.add(name)
+                job in setOf("director of photography", "cinematography") -> buckets["camera"]?.add(name)
+                job == "editor" -> buckets["editor"]?.add(name)
+                job == "producer" -> buckets["producer"]?.add(name)
+            }
+        }
+        val labels = mapOf(
+            "director" to ("إخراج" to "Director"),
+            "writer" to ("سيناريو" to "Writer"),
+            "music" to ("موسيقى" to "Music"),
+            "camera" to ("تصوير" to "Cinematography"),
+            "editor" to ("مونتاج" to "Editor"),
+            "producer" to ("إنتاج" to "Producer")
+        )
+        buckets.entries.mapNotNull { (key, names) ->
+            if (names.isEmpty()) null
+            else {
+                val pair = labels[key] ?: (key to key)
+                com.example.core.CrewCredit(
+                    key = key,
+                    roleAr = pair.first,
+                    roleEn = pair.second,
+                    names = names.take(3)
+                )
+            }
+        }
+    }.getOrDefault(emptyList())
+
+    suspend fun fetchTmdbCollectionParts(tmdbId: Int, isMovie: Boolean): com.example.core.FranchiseCollection? = runCatching {
+        if (!hasTmdbKey() || !isMovie || tmdbId <= 0) return@runCatching null
+        val detailsRaw = getJsonString("https://api.themoviedb.org/3/movie/$tmdbId?api_key=$tmdbApiKey&language=ar-SA")
+        val belongs = JSONObject(detailsRaw).optJSONObject("belongs_to_collection") ?: return@runCatching null
+        val colId = belongs.optInt("id", -1)
+        if (colId <= 0) return@runCatching null
+        val colRaw = getJsonString("https://api.themoviedb.org/3/collection/$colId?api_key=$tmdbApiKey&language=ar-SA")
+        val colObj = JSONObject(colRaw)
+        val colName = colObj.optString("name").ifBlank { belongs.optString("name") }.trim()
+        val partsArr = colObj.optJSONArray("parts") ?: return@runCatching null
+        val parts = mutableListOf<MediaItem>()
+        for (i in 0 until partsArr.length()) {
+            val p = partsArr.optJSONObject(i) ?: continue
+            val pid = p.optInt("id", -1)
+            if (pid <= 0) continue
+            val title = p.optString("title").ifBlank { p.optString("original_title") }.trim()
+            if (title.isBlank()) continue
+            val poster = p.optString("poster_path").takeIf { it.isNotBlank() && it != "null" }
+            val backdrop = p.optString("backdrop_path").takeIf { it.isNotBlank() && it != "null" }
+            val date = p.optString("release_date")
+            val yr = date.take(4).toIntOrNull() ?: 0
+            val rating = p.optDouble("vote_average", 0.0).takeIf { !it.isNaN() && it > 0.0 } ?: 0.0
+            parts.add(
+                MediaItem(
+                    id = "tmdb_movie_$pid",
+                    title = title,
+                    originalTitle = p.optString("original_title", title),
+                    synopsis = p.optString("overview").trim(),
+                    type = MediaType.MOVIE,
+                    posterUrl = poster?.let { "https://image.tmdb.org/t/p/w342$it" },
+                    backdropUrl = backdrop?.let { "https://image.tmdb.org/t/p/w780$it" },
+                    rating = rating,
+                    year = yr,
+                    tmdbId = pid,
+                    genres = listOf(colName.ifBlank { "سلسلة" })
+                )
+            )
+        }
+        val sorted = parts.filter { !it.posterUrl.isNullOrBlank() || it.year > 0 }
+            .sortedWith(compareBy<MediaItem> { if (it.year > 0) it.year else 9999 }.thenBy { it.title })
+        if (sorted.size < 2) null
+        else com.example.core.FranchiseCollection(name = colName.ifBlank { "السلسلة" }, parts = sorted)
+    }.getOrNull()
+
     suspend fun fetchTmdbExternalImdbId(tmdbId: Int, isMovie: Boolean): String? = runCatching {
         if (!hasTmdbKey()) return@runCatching null
         val kind = if (isMovie) "movie" else "tv"
@@ -550,45 +649,101 @@ class MediaApiServices {
         }.getOrNull()
     }
 
-    suspend fun fetchTmdbTrailerUrl(tmdbId: Int, isMovie: Boolean): String? = runCatching {
-        if (!hasTmdbKey()) return@runCatching null
+    private val tmdbArabicPosterCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    suspend fun fetchTmdbArabicPosterUrl(tmdbId: Int, isMovie: Boolean): String? {
+        if (!hasTmdbKey() || tmdbId <= 0) return null
+        val kind = if (isMovie) "movie" else "tv"
+        val cacheKey = "${kind}_ar_poster_v2_$tmdbId"
+        tmdbArabicPosterCache[cacheKey]?.let { return it.ifEmpty { null } }
+
+        return runCatching {
+            val raw = getJsonString(
+                "https://api.themoviedb.org/3/$kind/$tmdbId/images?api_key=$tmdbApiKey&include_image_language=ar,ar-SA,ar-AE,ar-EG,null"
+            )
+            val posters = JSONObject(raw).optJSONArray("posters") ?: run {
+                tmdbArabicPosterCache[cacheKey] = ""
+                return@runCatching null
+            }
+            var bestArPath: String? = null
+            var bestArScore = Double.NEGATIVE_INFINITY
+            var bestNeutralPath: String? = null
+            var bestNeutralScore = Double.NEGATIVE_INFINITY
+            for (i in 0 until posters.length()) {
+                val obj = posters.optJSONObject(i) ?: continue
+                val lang = obj.optString("iso_639_1").trim().lowercase(Locale.ROOT)
+                val path = obj.optString("file_path").takeIf { it.isNotBlank() && it != "null" } ?: continue
+                val aspect = obj.optDouble("aspect_ratio", 0.67)
+                val portraitBonus = if (aspect in 0.60..0.75) 40.0 else 0.0
+                val score = obj.optDouble("vote_average", 0.0) * 100.0 + obj.optInt("vote_count", 0) * 4.0 + portraitBonus
+                if (lang == "ar" || lang.startsWith("ar-")) {
+                    if (score > bestArScore) {
+                        bestArScore = score
+                        bestArPath = path
+                    }
+                } else if (lang.isBlank() || lang == "null") {
+                    if (score > bestNeutralScore) {
+                        bestNeutralScore = score
+                        bestNeutralPath = path
+                    }
+                }
+            }
+            // Strongly prefer official Arabic theatrical posters; leave neutral/textless as backup if none exist
+            val chosenPath = bestArPath ?: bestNeutralPath
+            val resolved = chosenPath?.let { "https://image.tmdb.org/t/p/w342$it" }
+            tmdbArabicPosterCache[cacheKey] = resolved.orEmpty()
+            resolved
+        }.getOrNull()
+    }
+
+    suspend fun fetchTmdbTrailerUrls(tmdbId: Int, isMovie: Boolean): List<String> = runCatching {
+        if (!hasTmdbKey() || tmdbId <= 0) return@runCatching emptyList()
         val kind = if (isMovie) "movie" else "tv"
 
-        fun pickYouTubeUrl(json: String): String? {
-            val results = JSONObject(json).optJSONArray("results") ?: return null
-            var officialTrailerKey: String? = null
-            var anyTrailerKey: String? = null
-            var teaserKey: String? = null
+        data class VideoCand(val url: String, val priority: Int)
+
+        fun collectYouTubeUrls(json: String, isArabicFeed: Boolean): List<VideoCand> {
+            val results = JSONObject(json).optJSONArray("results") ?: return emptyList()
+            val out = mutableListOf<VideoCand>()
             for (i in 0 until results.length()) {
                 val obj = results.optJSONObject(i) ?: continue
                 if (!obj.optString("site").equals("YouTube", ignoreCase = true)) continue
-                val key = obj.optString("key").takeIf { it.isNotBlank() } ?: continue
+                val key = obj.optString("key").takeIf { it.isNotBlank() && it != "null" } ?: continue
                 val type = obj.optString("type")
                 val official = obj.optBoolean("official", false)
-                if (type.equals("Trailer", ignoreCase = true) && official) {
-                    officialTrailerKey = key
-                    break
-                } else if (type.equals("Trailer", ignoreCase = true) && anyTrailerKey == null) {
-                    anyTrailerKey = key
-                } else if (type.equals("Teaser", ignoreCase = true) && teaserKey == null) {
-                    teaserKey = key
+                val basePrio = when {
+                    type.equals("Trailer", true) && official -> 100
+                    type.equals("Trailer", true) -> 75
+                    type.equals("Teaser", true) && official -> 55
+                    type.equals("Teaser", true) -> 35
+                    else -> 15
                 }
+                val langBonus = if (isArabicFeed) 10 else 0
+                out.add(VideoCand("https://www.youtube.com/watch?v=$key", basePrio + langBonus))
             }
-            val chosen = officialTrailerKey ?: anyTrailerKey ?: teaserKey ?: return null
-            return "https://www.youtube.com/watch?v=$chosen"
+            return out
         }
 
-        val arJson = runCatching {
-            getJsonString("https://api.themoviedb.org/3/$kind/$tmdbId/videos?api_key=$tmdbApiKey&language=ar-SA")
-        }.getOrNull()
-        val arPick = arJson?.let { pickYouTubeUrl(it) }
-        if (!arPick.isNullOrBlank()) return@runCatching arPick
+        coroutineScope {
+            val arDef = async {
+                runCatching {
+                    getJsonString("https://api.themoviedb.org/3/$kind/$tmdbId/videos?api_key=$tmdbApiKey&language=ar-SA")
+                }.getOrNull()?.let { collectYouTubeUrls(it, true) }.orEmpty()
+            }
+            val enDef = async {
+                runCatching {
+                    getJsonString("https://api.themoviedb.org/3/$kind/$tmdbId/videos?api_key=$tmdbApiKey&language=en-US")
+                }.getOrNull()?.let { collectYouTubeUrls(it, false) }.orEmpty()
+            }
+            (arDef.await() + enDef.await())
+                .sortedByDescending { it.priority }
+                .map { it.url }
+                .distinct()
+        }
+    }.getOrDefault(emptyList())
 
-        val enJson = runCatching {
-            getJsonString("https://api.themoviedb.org/3/$kind/$tmdbId/videos?api_key=$tmdbApiKey&language=en-US")
-        }.getOrNull()
-        enJson?.let { pickYouTubeUrl(it) }
-    }.getOrNull()
+    suspend fun fetchTmdbTrailerUrl(tmdbId: Int, isMovie: Boolean): String? =
+        fetchTmdbTrailerUrls(tmdbId, isMovie).firstOrNull()
 
     suspend fun fetchTmdbTvEpisodes(tmdbId: Int, season: Int = 1): List<Episode> = runCatching {
         if (!hasTmdbKey()) return@runCatching emptyList()
@@ -872,31 +1027,216 @@ class MediaApiServices {
         list
     }.getOrDefault(emptyList())
 
-    suspend fun fetchTopAnime(): List<MediaItem> = runCatching {
-        val raw = getJsonString("https://api.jikan.moe/v4/top/anime?limit=20")
-        parseJikanList(raw)
-    }.getOrDefault(emptyList())
+    suspend fun fetchTopAnime(): List<MediaItem> = coroutineScope {
+        val aniDef = async { fetchAniListQuery(sort = "[SCORE_DESC, POPULARITY_DESC]", formatIn = "[TV, OVA, ONA]", limit = 20) }
+        val kitsuDef = async { fetchKitsuAnimeFeed("https://kitsu.io/api/edge/trending/anime?limit=18") }
+        val merged = (aniDef.await() + kitsuDef.await())
+            .filter { !it.posterUrl.isNullOrBlank() }
+            .distinctBy { it.title.lowercase(Locale.ROOT).trim() }
+        if (merged.isNotEmpty()) return@coroutineScope merged
+        runCatching {
+            val raw = getJsonString("https://api.jikan.moe/v4/top/anime?limit=20")
+            parseJikanList(raw)
+        }.getOrDefault(emptyList())
+    }
 
-    suspend fun fetchTopAnimeMovies(): List<MediaItem> = runCatching {
-        val raw = getJsonString("https://api.jikan.moe/v4/top/anime?type=movie&limit=18")
-        parseJikanList(raw)
-    }.getOrDefault(emptyList())
+    suspend fun fetchTopAnimeMovies(): List<MediaItem> = coroutineScope {
+        val aniDef = async { fetchAniListQuery(sort = "[SCORE_DESC, POPULARITY_DESC]", formatIn = "[MOVIE]", limit = 18) }
+        val kitsuDef = async { fetchKitsuAnimeFeed("https://kitsu.io/api/edge/anime?filter%5Bsubtype%5D=movie&sort=-userCount&page%5Blimit%5D=16") }
+        val merged = (aniDef.await() + kitsuDef.await())
+            .filter { !it.posterUrl.isNullOrBlank() }
+            .distinctBy { it.title.lowercase(Locale.ROOT).trim() }
+        if (merged.isNotEmpty()) return@coroutineScope merged
+        runCatching {
+            val raw = getJsonString("https://api.jikan.moe/v4/top/anime?type=movie&limit=18")
+            parseJikanList(raw)
+        }.getOrDefault(emptyList())
+    }
 
-    suspend fun fetchSeasonalAnime(): List<MediaItem> = runCatching {
-        val raw = getJsonString("https://api.jikan.moe/v4/seasons/now?limit=15")
-        parseJikanList(raw)
-    }.getOrDefault(emptyList())
+    suspend fun fetchSeasonalAnime(): List<MediaItem> = coroutineScope {
+        val aniDef = async { fetchAniListQuery(sort = "[TRENDING_DESC, POPULARITY_DESC]", formatIn = "[TV, ONA]", status = "RELEASING", limit = 16) }
+        val kitsuDef = async { fetchKitsuAnimeFeed("https://kitsu.io/api/edge/anime?filter%5Bstatus%5D=current&sort=-userCount&page%5Blimit%5D=16") }
+        val merged = (aniDef.await() + kitsuDef.await())
+            .filter { !it.posterUrl.isNullOrBlank() }
+            .distinctBy { it.title.lowercase(Locale.ROOT).trim() }
+        if (merged.isNotEmpty()) return@coroutineScope merged
+        runCatching {
+            val raw = getJsonString("https://api.jikan.moe/v4/seasons/now?limit=15")
+            parseJikanList(raw)
+        }.getOrDefault(emptyList())
+    }
 
-    suspend fun searchAnime(query: String): List<MediaItem> = runCatching {
-        val encoded = URLEncoder.encode(query.trim(), "UTF-8")
-        val raw = getJsonString("https://api.jikan.moe/v4/anime?q=$encoded&limit=15")
-        parseJikanList(raw)
-    }.getOrDefault(emptyList())
+    suspend fun searchAnime(query: String): List<MediaItem> = coroutineScope {
+        val clean = query.trim()
+        if (clean.isBlank()) return@coroutineScope emptyList()
+        val encoded = URLEncoder.encode(clean, "UTF-8")
+        val aniDef = async { fetchAniListSearch(clean, limit = 16) }
+        val kitsuDef = async { fetchKitsuAnimeFeed("https://kitsu.io/api/edge/anime?filter%5Btext%5D=$encoded&page%5Blimit%5D=14") }
+        val merged = (aniDef.await() + kitsuDef.await())
+            .filter { !it.posterUrl.isNullOrBlank() }
+            .distinctBy { it.title.lowercase(Locale.ROOT).trim() }
+        if (merged.isNotEmpty()) return@coroutineScope merged
+        runCatching {
+            val raw = getJsonString("https://api.jikan.moe/v4/anime?q=$encoded&limit=15")
+            parseJikanList(raw)
+        }.getOrDefault(emptyList())
+    }
 
     suspend fun fetchAnimeByProducer(producerId: Int): List<MediaItem> = runCatching {
         val raw = getJsonString("https://api.jikan.moe/v4/anime?producers=$producerId&order_by=favorites&sort=desc&limit=18")
         parseJikanList(raw)
     }.getOrDefault(emptyList())
+
+    private suspend fun fetchAniListQuery(
+        sort: String,
+        formatIn: String,
+        status: String? = null,
+        limit: Int = 18
+    ): List<MediaItem> = runCatching {
+        val statusClause = if (status != null) ", status: $status" else ""
+        val gql = """
+            query (${'$'}perPage: Int) {
+              Page(page: 1, perPage: ${'$'}perPage) {
+                media(type: ANIME, sort: $sort, format_in: $formatIn$statusClause) {
+                  id
+                  idMal
+                  title { english romaji native }
+                  description(asHtml: false)
+                  averageScore
+                  seasonYear
+                  episodes
+                  duration
+                  format
+                  genres
+                  status
+                  coverImage { extraLarge large }
+                  bannerImage
+                  trailer { id site }
+                  studios(isMain: true) { nodes { name } }
+                }
+              }
+            }
+        """.trimIndent()
+        val payload = JSONObject()
+            .put("query", gql)
+            .put("variables", JSONObject().put("perPage", limit))
+        val raw = postJsonString("https://graphql.anilist.co", payload.toString())
+        val nodes = JSONObject(raw).optJSONObject("data")?.optJSONObject("Page")?.optJSONArray("media")
+            ?: return@runCatching emptyList()
+        parseAniListMediaNodes(nodes, defaultStudio = "AniList")
+    }.getOrDefault(emptyList())
+
+    private suspend fun fetchAniListSearch(query: String, limit: Int = 16): List<MediaItem> = runCatching {
+        val gql = """
+            query (${'$'}search: String, ${'$'}perPage: Int) {
+              Page(page: 1, perPage: ${'$'}perPage) {
+                media(type: ANIME, search: ${'$'}search, sort: [POPULARITY_DESC]) {
+                  id
+                  idMal
+                  title { english romaji native }
+                  description(asHtml: false)
+                  averageScore
+                  seasonYear
+                  episodes
+                  duration
+                  format
+                  genres
+                  status
+                  coverImage { extraLarge large }
+                  bannerImage
+                  trailer { id site }
+                  studios(isMain: true) { nodes { name } }
+                }
+              }
+            }
+        """.trimIndent()
+        val payload = JSONObject()
+            .put("query", gql)
+            .put("variables", JSONObject().put("search", query).put("perPage", limit))
+        val raw = postJsonString("https://graphql.anilist.co", payload.toString())
+        val nodes = JSONObject(raw).optJSONObject("data")?.optJSONObject("Page")?.optJSONArray("media")
+            ?: return@runCatching emptyList()
+        parseAniListMediaNodes(nodes, defaultStudio = "AniList")
+    }.getOrDefault(emptyList())
+
+    suspend fun fetchKitsuAnimeFeed(url: String): List<MediaItem> = runCatching {
+        val req = Request.Builder()
+            .url(url)
+            .header("Accept", "application/vnd.api+json")
+            .header("User-Agent", "CINAR-Android/2.0")
+            .build()
+        val raw = withContext(Dispatchers.IO) {
+            httpClient.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use ""
+                res.body?.string().orEmpty()
+            }
+        }
+        if (raw.isBlank()) return@runCatching emptyList()
+        parseKitsuAnimeList(raw)
+    }.getOrDefault(emptyList())
+
+    fun parseKitsuAnimeList(raw: String): List<MediaItem> {
+        val data = runCatching { JSONObject(raw).optJSONArray("data") }.getOrNull() ?: return emptyList()
+        val list = mutableListOf<MediaItem>()
+        for (i in 0 until data.length()) {
+            val row = data.optJSONObject(i) ?: continue
+            val kitsuId = row.optString("id").trim().takeIf { it.isNotBlank() } ?: continue
+            val attrs = row.optJSONObject("attributes") ?: continue
+            val titles = attrs.optJSONObject("titles")
+            val title = titles?.optString("en")?.takeIf { it.isNotBlank() && it != "null" }
+                ?: attrs.optString("canonicalTitle").takeIf { it.isNotBlank() && it != "null" }
+                ?: titles?.optString("en_jp")?.takeIf { it.isNotBlank() && it != "null" }
+                ?: continue
+            val origTitle = titles?.optString("ja_jp")?.takeIf { it.isNotBlank() && it != "null" }
+                ?: attrs.optString("canonicalTitle").ifBlank { title }
+
+            val posterObj = attrs.optJSONObject("posterImage")
+            val poster = posterObj?.optString("large")?.takeIf { it.startsWith("http") }
+                ?: posterObj?.optString("medium")?.takeIf { it.startsWith("http") }
+                ?: posterObj?.optString("original")?.takeIf { it.startsWith("http") }
+                ?: continue
+            val coverObj = attrs.optJSONObject("coverImage")
+            val backdrop = coverObj?.optString("large")?.takeIf { it.startsWith("http") }
+                ?: coverObj?.optString("original")?.takeIf { it.startsWith("http") }
+                ?: poster
+
+            val scoreRaw = attrs.optString("averageRating").toDoubleOrNull() ?: 78.0
+            val rating = (scoreRaw / 10.0).coerceIn(1.0, 9.9)
+            val year = attrs.optString("startDate").take(4).toIntOrNull() ?: 2024
+            val subtype = attrs.optString("subtype", "TV")
+            val isMovie = subtype.equals("movie", ignoreCase = true)
+            val epLen = attrs.optInt("episodeLength", if (isMovie) 105 else 24).takeIf { it > 0 } ?: 24
+            val ytId = attrs.optString("youtubeVideoId").takeIf { it.isNotBlank() && it != "null" }
+            val synopsis = stripHtml(attrs.optString("synopsis", "")).ifBlank {
+                if (isMovie) "فيلم أنمي فاخر عبر Kitsu." else "مسلسل أنمي مميز عبر Kitsu."
+            }
+            list.add(
+                MediaItem(
+                    id = "kitsu_$kitsuId",
+                    title = title,
+                    originalTitle = origTitle,
+                    synopsis = synopsis,
+                    type = MediaType.ANIME,
+                    posterUrl = poster,
+                    backdropUrl = backdrop,
+                    rating = rating,
+                    year = year,
+                    runtimeMinutes = epLen,
+                    seasonsCount = if (isMovie) 0 else 1,
+                    ageRating = attrs.optString("ageRating", "PG-13").ifBlank { "PG-13" },
+                    genres = listOf("أنمي", if (isMovie) "فيلم أنمي" else "مغامرة"),
+                    country = "Japan",
+                    language = "Japanese",
+                    status = attrs.optString("status", if (isMovie) "فيلم أنمي" else "Airing"),
+                    atmosphereTag = if (isMovie) "فيلم أنمي" else "مسلسل أنمي",
+                    endingStyle = "ذروة درامية",
+                    pacing = "حيوي",
+                    trailerUrl = ytId?.let { "https://www.youtube.com/watch?v=$it" }
+                )
+            )
+        }
+        return list
+    }
 
     /**
      * Ultra-fast AniList GraphQL query for specific anime studios (e.g. "Studio Ghibli", "MAPPA").
@@ -1660,6 +2000,7 @@ class MediaApiServices {
             val rating = when (ratingAny) {
                 is Number -> ratingAny.toDouble()
                 is String -> ratingAny.toDoubleOrNull() ?: 7.5
+                null -> 7.5
                 else -> 7.5
             }.takeIf { !it.isNaN() && it > 0.0 } ?: 7.5
             val year = m.optString("releaseInfo").take(4).toIntOrNull()

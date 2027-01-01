@@ -1,3 +1,6 @@
 <resources>
     <string name="app_name">CINAR</string>
+    <string name="shortcut_search_label">بحث سينار</string>
+    <string name="shortcut_mood_label">وش مودك؟</string>
+    <string name="shortcut_library_label">مكتبتي</string>
 </resources>

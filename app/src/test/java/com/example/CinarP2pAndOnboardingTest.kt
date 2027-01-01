@@ -7,6 +7,7 @@ import com.example.data.local.CinarPreferences
 import com.example.torrent.TorrentAddonManager
 import com.example.torrent.TorrentEngine
 import com.example.torrent.UnifiedPlaybackResolver
+import com.example.ui.screens.sourceTier
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -97,4 +98,47 @@ class CinarP2pAndOnboardingTest {
             TorrentEngine.settingsConfig = previousConfig
         }
     }
+
+    @Test
+    fun playerSettings_persistPermanentP2pConsentHdrAndCinemaAudio() = runBlocking {
+        withTimeout(8_000L) {
+            val context = ApplicationProvider.getApplicationContext<Application>()
+            val prefs = CinarPreferences(context)
+            prefs.resetAllPreferences()
+
+            val initial = prefs.settings.first().playerSettings
+            assertFalse(initial.p2pPermanentConsent)
+            assertFalse(initial.hdrCinemaMode)
+            assertFalse(initial.cinemaAudioMode)
+
+            prefs.updatePlayerSettings {
+                it.copy(
+                    p2pPermanentConsent = true,
+                    hdrCinemaMode = true,
+                    cinemaAudioMode = true
+                )
+            }
+            val updated = prefs.settings.first().playerSettings
+            assertTrue(updated.p2pPermanentConsent)
+            assertTrue(updated.hdrCinemaMode)
+            assertTrue(updated.cinemaAudioMode)
+        }
+    }
+
+    @Test
+    fun sourceTier_and_trailerIdExtractor_workAccurately() {
+        val direct = StreamSource("1", "Direct 1080p", "https://cdn.example.com/v.mp4", "1080p", "Direct", isTorrent = false)
+        val p2p = StreamSource("2", "P2P 1080p", "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567", "1080p", "Torrentio", isTorrent = true, seeders = 42)
+        val debrid = p2p.copy(id = "3", isDebridCached = true, debridProvider = "Real-Debrid")
+
+        assertEquals(com.example.ui.screens.StreamSourceTier.DIRECT_FREE, direct.sourceTier())
+        assertEquals(com.example.ui.screens.StreamSourceTier.TORRENT_P2P_FREE, p2p.sourceTier())
+        assertEquals(com.example.ui.screens.StreamSourceTier.DEBRID_CLOUD, debrid.sourceTier())
+
+        assertEquals("dQw4w9WgXcQ", com.example.ui.components.extractYouTubeVideoId("https://www.youtube.com/watch?v=dQw4w9WgXcQ"))
+        assertEquals("dQw4w9WgXcQ", com.example.ui.components.extractYouTubeVideoId("https://youtu.be/dQw4w9WgXcQ?si=abc"))
+        assertEquals("dQw4w9WgXcQ", com.example.ui.components.extractYouTubeVideoId("https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ"))
+        assertEquals("dQw4w9WgXcQ", com.example.ui.components.extractYouTubeVideoId("dQw4w9WgXcQ"))
+    }
 }
+

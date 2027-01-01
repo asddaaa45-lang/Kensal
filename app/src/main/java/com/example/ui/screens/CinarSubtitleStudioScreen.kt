@@ -80,7 +80,22 @@ import com.example.ui.theme.CinarSuccess
 import com.example.ui.theme.CinarWarmStone
 import com.example.ui.theme.LocalCinarAccentPrimary
 import com.example.ui.theme.LocalCinarAccentSecondary
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import com.example.ui.theme.resolveSubtitleFontFamily
+
+fun formatSrtTimestamp(ms: Long): String {
+    val safe = ms.coerceAtLeast(0L)
+    val hours = safe / 3_600_000L
+    val mins = (safe % 3_600_000L) / 60_000L
+    val secs = (safe % 60_000L) / 1000L
+    val millis = safe % 1000L
+    return String.format(java.util.Locale.US, "%02d:%02d:%02d,%03d", hours, mins, secs, millis)
+}
+
+fun shiftCueTimestampPreview(baseMs: Long, offsetMs: Long): Pair<String, String> {
+    return formatSrtTimestamp(baseMs) to formatSrtTimestamp((baseMs + offsetMs).coerceAtLeast(0L))
+}
 
 @Composable
 fun CinarSubtitleStudioScreen(
@@ -451,17 +466,70 @@ fun CinarSubtitleStudioScreen(
                             }
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(
-                                CinarStrings.t("إزاحة التوقيت: ${settings.offsetMs}ms", "Timing Offset: ${settings.offsetMs}ms"),
-                                fontWeight = FontWeight.SemiBold,
-                                color = CinarChampagneGold
+                            val baseCueMs = activeTrack?.cues?.firstOrNull()?.startMs ?: 72_400L
+                            val (fromTs, toTs) = shiftCueTimestampPreview(baseCueMs, settings.offsetMs)
+                            val sign = if (settings.offsetMs > 0L) "+" else ""
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    CinarStrings.t("مزامنة التوقيت الحية", "Live Sync Timing"),
+                                    fontWeight = FontWeight.Bold,
+                                    color = CinarChampagneGold
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = CinarOliveDeep.copy(alpha = 0.65f),
+                                    border = BorderStroke(0.8.dp, CinarOliveSoft.copy(alpha = 0.5f))
+                                ) {
+                                    Text(
+                                        text = "${sign}${settings.offsetMs} ms",
+                                        color = CinarPureWhite,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color(0xFF101410),
+                                border = BorderStroke(0.8.dp, CinarChampagneGold.copy(alpha = 0.25f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                androidx.compose.runtime.CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(fromTs, color = CinarWarmStone, fontSize = 11.5.sp, softWrap = false, maxLines = 1)
+                                        Text("→", color = CinarOliveSoft, fontWeight = FontWeight.Bold)
+                                        Text(toTs, color = CinarChampagneGold, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, softWrap = false, maxLines = 1)
+                                    }
+                                }
+                            }
+                            Slider(
+                                value = settings.offsetMs.toFloat().coerceIn(-5000f, 5000f),
+                                onValueChange = { raw ->
+                                    val snapped = ((raw / 50f).toInt() * 50).toLong()
+                                    onOffsetChange(snapped, true)
+                                },
+                                valueRange = -5000f..5000f,
+                                modifier = Modifier.testTag("subtitle_live_sync_slider")
                             )
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                item { OutlinedButton(onClick = { onOffsetChange(-1000L, false) }, modifier = Modifier.height(48.dp)) { Text("-1s", color = CinarPureWhite) } }
-                                item { OutlinedButton(onClick = { onOffsetChange(-500L, false) }, modifier = Modifier.height(48.dp)) { Text("-0.5s", color = CinarPureWhite) } }
-                                item { OutlinedButton(onClick = { onOffsetChange(0L, true) }, modifier = Modifier.height(48.dp)) { Text(CinarStrings.t("تصفير", "0"), color = CinarChampagneGold) } }
-                                item { OutlinedButton(onClick = { onOffsetChange(500L, false) }, modifier = Modifier.height(48.dp)) { Text("+0.5s", color = CinarPureWhite) } }
-                                item { OutlinedButton(onClick = { onOffsetChange(1000L, false) }, modifier = Modifier.height(48.dp)) { Text("+1s", color = CinarPureWhite) } }
+                                item { OutlinedButton(onClick = { onOffsetChange(-1000L, false) }, modifier = Modifier.height(48.dp)) { Text("-1s", color = CinarPureWhite, softWrap = false) } }
+                                item { OutlinedButton(onClick = { onOffsetChange(-500L, false) }, modifier = Modifier.height(48.dp)) { Text("-0.5s", color = CinarPureWhite, softWrap = false) } }
+                                item { OutlinedButton(onClick = { onOffsetChange(-100L, false) }, modifier = Modifier.height(48.dp)) { Text("-0.1s", color = CinarPureWhite, softWrap = false) } }
+                                item { OutlinedButton(onClick = { onOffsetChange(0L, true) }, modifier = Modifier.height(48.dp)) { Text(CinarStrings.t("تصفير", "0"), color = CinarChampagneGold, softWrap = false) } }
+                                item { OutlinedButton(onClick = { onOffsetChange(100L, false) }, modifier = Modifier.height(48.dp)) { Text("+0.1s", color = CinarPureWhite, softWrap = false) } }
+                                item { OutlinedButton(onClick = { onOffsetChange(500L, false) }, modifier = Modifier.height(48.dp)) { Text("+0.5s", color = CinarPureWhite, softWrap = false) } }
+                                item { OutlinedButton(onClick = { onOffsetChange(1000L, false) }, modifier = Modifier.height(48.dp)) { Text("+1s", color = CinarPureWhite, softWrap = false) } }
                             }
                         }
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {

@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,6 +23,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -33,6 +36,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -40,9 +44,10 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlayCircle
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
@@ -51,6 +56,7 @@ import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import com.example.ui.components.CinarGlowIcon
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.material3.AlertDialog
@@ -183,6 +189,7 @@ fun CinarDetailScreen(
     onOpenAddonGuide: () -> Unit = {},
     onOpenTrailer: (MediaItem) -> Unit = {},
     onResolveTrailer: suspend (MediaItem) -> String? = { it.trailerUrl },
+    onResolveTrailerCandidates: (suspend (MediaItem) -> List<String>)? = null,
     onOpenExternalUrl: (String, String) -> Unit = { _, _ -> },
     onRefreshSources: (Int, Int) -> Unit = { _, _ -> },
     onPersonClick: (PersonCredit) -> Unit = {},
@@ -215,6 +222,7 @@ fun CinarDetailScreen(
     var reviewSpoiler by remember { mutableStateOf(false) }
     var editingReview by remember { mutableStateOf<CommunityReviewModel?>(null) }
     var showMetaDialog by remember { mutableStateOf(false) }
+    var showSmartSourcesSheet by remember(item.id) { mutableStateOf(false) }
     var sourceFilter by remember(item.id) { mutableStateOf("ALL") }
     var sourceSort by remember(item.id) { mutableStateOf("QUALITY") }
 
@@ -233,43 +241,13 @@ fun CinarDetailScreen(
     BackHandler(onBack = onBack)
 
     CinarAmbientBackground(accentPrimary = accentPrimary, accentSecondary = accentSecondary) {
+        val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         Box(modifier = Modifier.fillMaxSize()) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 116.dp),
+                contentPadding = PaddingValues(top = statusBarTop + 72.dp, bottom = 116.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
-                // Top Bar with Circular Glass Back Button & Title
-                item {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .statusBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        GlassCircleIconButton(
-                            icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = CinarStrings.t("رجوع", "Back"),
-                            onClick = onBack,
-                            tag = "detail_back_button"
-                        )
-                        Text(
-                            text = item.title,
-                            style = cinarRoyalGlowText(
-                                MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black),
-                                crimsonAlpha = 0.55f,
-                                blurRadius = 16f
-                            ),
-                            textAlign = TextAlign.Center,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f).padding(horizontal = 12.dp)
-                        )
-                        Spacer(Modifier.size(48.dp))
-                    }
-                }
-
                 // Cinematic Widescreen Hero Artwork (16:9.5 — no harsh square zoom/crop!)
                 item {
                     Column(
@@ -441,18 +419,13 @@ fun CinarDetailScreen(
                                     )
                                 }
                             }
+                            val shareIsArabic = com.example.core.LocalIsArabic.current
                             Surface(
-                                onClick = {
-                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
-                                        putExtra(Intent.EXTRA_TEXT, shareText)
-                                    }
-                                    context.startActivity(Intent.createChooser(shareIntent, shareChooserLabel))
-                                },
+                                onClick = { shareStyledMovieCard(context, item, shareIsArabic) },
                                 shape = RoundedCornerShape(16.dp),
                                 color = Color(0xFF0E110E),
                                 border = BorderStroke(1.dp, CinarOliveSoft.copy(alpha = 0.28f)),
-                                modifier = Modifier.height(48.dp)
+                                modifier = Modifier.height(48.dp).testTag("detail_share_card_button")
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -500,6 +473,7 @@ fun CinarDetailScreen(
                         CinarInlineTrailerCard(
                             item = item,
                             onResolveTrailer = onResolveTrailer,
+                            onResolveTrailerCandidates = onResolveTrailerCandidates,
                             onOpenExternal = { url -> onOpenExternalUrl(url, item.title) },
                             modifier = Modifier.padding(horizontal = 16.dp)
                         )
@@ -513,7 +487,7 @@ fun CinarDetailScreen(
                             modifier = Modifier.padding(horizontal = 16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                        CinarMultiRatingBar(rating = item.rating, isAnime = item.type == MediaType.ANIME)
+                        CinarSpectrumRatingGrid(rating = item.rating, isAnime = item.type == MediaType.ANIME)
 
                         // Interactive Personal Rating & Quick-Score Card
                         val myScore = libraryEntry?.personalRating
@@ -912,16 +886,16 @@ fun CinarDetailScreen(
                             }
                         }
 
-                        // Quick Torrent / Debrid Shortcut Strip (always accessible from any movie/series)
+                        // Quick Torrent / Debrid Shortcut Strip (monochrome Pure White + Quiet Olive glow)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Surface(
                                 onClick = { showMagnetSheet = true },
-                                shape = RoundedCornerShape(14.dp),
-                                color = Color(0xFF0D110D),
-                                border = BorderStroke(1.dp, CinarOliveSoft.copy(alpha = 0.36f)),
+                                shape = RoundedCornerShape(16.dp),
+                                color = Color(0xFF0A0D0A),
+                                border = BorderStroke(1.dp, CinarOliveSoft.copy(alpha = 0.44f)),
                                 modifier = Modifier.weight(1f).height(48.dp).testTag("detail_open_magnet_shortcut")
                             ) {
                                 Row(
@@ -929,8 +903,14 @@ fun CinarDetailScreen(
                                     horizontalArrangement = Arrangement.Center,
                                     modifier = Modifier.padding(horizontal = 10.dp)
                                 ) {
-                                    Text("🧲", fontSize = 13.sp)
-                                    Spacer(Modifier.width(6.dp))
+                                    CinarGlowIcon(
+                                        imageVector = Icons.Rounded.Link,
+                                        contentDescription = null,
+                                        tint = CinarPureWhite,
+                                        iconSize = 17.dp,
+                                        glowColor = CinarOliveSoft
+                                    )
+                                    Spacer(Modifier.width(7.dp))
                                     Text(
                                         CinarStrings.t("فتح Magnet / .torrent", "Open Magnet / .torrent"),
                                         color = CinarPureWhite,
@@ -943,20 +923,26 @@ fun CinarDetailScreen(
                             }
                             Surface(
                                 onClick = onOpenTorrentSettings,
-                                shape = RoundedCornerShape(14.dp),
-                                color = Color(0xFF0D110D),
-                                border = BorderStroke(1.dp, CinarChampagneGold.copy(alpha = 0.32f)),
+                                shape = RoundedCornerShape(16.dp),
+                                color = Color(0xFF0A0D0A),
+                                border = BorderStroke(1.dp, CinarOliveSoft.copy(alpha = 0.44f)),
                                 modifier = Modifier.height(48.dp).testTag("detail_open_debrid_settings_shortcut")
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(horizontal = 12.dp)
+                                    modifier = Modifier.padding(horizontal = 13.dp)
                                 ) {
-                                    Text("⚡", fontSize = 13.sp)
-                                    Spacer(Modifier.width(5.dp))
+                                    CinarGlowIcon(
+                                        imageVector = Icons.Rounded.Bolt,
+                                        contentDescription = null,
+                                        tint = CinarPureWhite,
+                                        iconSize = 17.dp,
+                                        glowColor = CinarOliveSoft
+                                    )
+                                    Spacer(Modifier.width(6.dp))
                                     Text(
                                         CinarStrings.t("Debrid / كاش", "Debrid / Cache"),
-                                        color = CinarChampagneGold,
+                                        color = CinarPureWhite,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1
@@ -981,9 +967,9 @@ fun CinarDetailScreen(
                         } else if (state.sources.isEmpty()) {
                             CinarLuxuryGlassCard(
                                 shape = RoundedCornerShape(24.dp),
-                                accentPrimary = accentSecondary,
+                                accentPrimary = CinarOliveSoft,
                                 accentSecondary = accentPrimary,
-                                containerColor = Color(0xFF090B09),
+                                containerColor = Color(0xFF080A08),
                                 modifier = Modifier.fillMaxWidth().testTag("detail_addon_guide_prompt")
                             ) {
                                 Column(
@@ -996,13 +982,19 @@ fun CinarDetailScreen(
                                     ) {
                                         Box(
                                             modifier = Modifier
-                                                .size(42.dp)
+                                                .size(44.dp)
                                                 .clip(RoundedCornerShape(14.dp))
-                                                .background(accentSecondary.copy(alpha = 0.18f))
-                                                .border(1.dp, accentSecondary.copy(alpha = 0.36f), RoundedCornerShape(14.dp)),
+                                                .background(CinarOliveDeep.copy(alpha = 0.50f))
+                                                .border(1.dp, CinarOliveSoft.copy(alpha = 0.42f), RoundedCornerShape(14.dp)),
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = accentPrimary, modifier = Modifier.size(20.dp))
+                                            CinarGlowIcon(
+                                                imageVector = Icons.Rounded.AutoAwesome,
+                                                contentDescription = null,
+                                                tint = CinarPureWhite,
+                                                iconSize = 20.dp,
+                                                glowColor = CinarOliveSoft
+                                            )
                                         }
                                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                             Text(
@@ -1046,7 +1038,7 @@ fun CinarDetailScreen(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 if (debridCount > 0) {
-                                    item { CinarMetaPill("⚡ Debrid ×$debridCount", accent = CinarSuccess) }
+                                    item { CinarMetaPill("Debrid ×$debridCount", accent = CinarOliveSoft, leadingEmoji = "⚡") }
                                 }
                                 if (torrentCount > 0) {
                                     item { CinarMetaPill(torrentSummary, accent = CinarOliveSoft) }
@@ -1158,11 +1150,35 @@ fun CinarDetailScreen(
                             }
 
                             if (state.sources.size > 1) {
+                                Surface(
+                                    onClick = { showSmartSourcesSheet = true },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = Color(0xFF0E130D),
+                                    border = BorderStroke(0.9.dp, CinarOliveSoft.copy(alpha = 0.50f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("detail_open_smart_sources")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = CinarStrings.t("فتح قائمة المصادر الذكية مع التصفية", "Open Smart Sources Sheet"),
+                                            color = CinarPureWhite,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        CinarMetaPill("${state.sources.size}", accent = CinarChampagneGold)
+                                    }
+                                }
                                 val filters = listOf(
                                     "ALL" to "${CinarStrings.t("الكل", "All")} (${state.sources.size})",
-                                    "DEBRID" to "${CinarStrings.t("فوري", "Debrid")} ($debridCount)",
-                                    "P2P" to "${CinarStrings.t("تورنت", "P2P")} ($torrentCount)",
-                                    "DIRECT" to "${CinarStrings.t("مباشر", "Direct")} ($directCount)",
+                                    "DIRECT" to "${CinarStrings.t("مباشر مجاني", "Direct Free")} ($directCount)",
+                                    "P2P" to "${CinarStrings.t("تورنت P2P مجاني", "Free P2P")} ($torrentCount)",
+                                    "DEBRID" to "${CinarStrings.t("سحابي Debrid", "Debrid Cloud")} ($debridCount)",
                                     "4K" to "4K ($uhdCount)"
                                 )
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1263,9 +1279,22 @@ fun CinarDetailScreen(
                                             val launchExternal = src.externalUrl != null || src.ytId != null ||
                                                 externalPlayerChoice != ExternalPlayerChoice.BUILTIN
                                             val cardAccent = when {
-                                                src.isDebridCached -> CinarChampagneGold
+                                                src.isDebridCached -> CinarOliveSoft
                                                 src.isTorrent && src.seeders >= 40 -> CinarOliveSoft
-                                                else -> accentPrimary
+                                                else -> CinarWarmStone
+                                            }
+                                            val tierGlyph = when {
+                                                src.isDebridCached -> Icons.Rounded.Bolt
+                                                src.isTorrent -> Icons.Rounded.Hub
+                                                else -> Icons.Rounded.PlayArrow
+                                            }
+                                            val signalBars = when {
+                                                src.isDebridCached -> 3
+                                                src.isTorrent && src.seeders >= 80 -> 3
+                                                src.isTorrent && src.seeders >= 20 -> 2
+                                                !src.isTorrent && src.stabilityScore >= 80 -> 3
+                                                !src.isTorrent && src.stabilityScore >= 55 -> 2
+                                                else -> 1
                                             }
                                             CinarLuxuryGlassCard(
                                                 onClick = {
@@ -1278,8 +1307,8 @@ fun CinarDetailScreen(
                                                 },
                                                 shape = RoundedCornerShape(20.dp),
                                                 accentPrimary = cardAccent,
-                                                accentSecondary = if (src.isDebridCached) CinarOliveSoft else accentSecondary,
-                                                containerColor = Color(0xFF070807),
+                                                accentSecondary = CinarOliveSoft,
+                                                containerColor = Color(0xFF070907),
                                                 modifier = Modifier.fillMaxWidth()
                                             ) {
                                                 Box(modifier = Modifier.fillMaxWidth()) {
@@ -1292,7 +1321,7 @@ fun CinarDetailScreen(
                                                                 Brush.horizontalGradient(
                                                                     listOf(
                                                                         Color.Transparent,
-                                                                        cardAccent.copy(alpha = if (src.isDebridCached) 0.72f else 0.42f),
+                                                                        CinarOliveSoft.copy(alpha = if (src.isDebridCached) 0.78f else 0.44f),
                                                                         Color.Transparent
                                                                     )
                                                                 )
@@ -1313,22 +1342,22 @@ fun CinarDetailScreen(
                                                                     .size(46.dp)
                                                                     .clip(RoundedCornerShape(14.dp))
                                                                     .background(
-                                                                        if (src.isDebridCached) CinarChampagneGold.copy(alpha = 0.14f)
+                                                                        if (src.isDebridCached) CinarOliveDeep.copy(alpha = 0.65f)
                                                                         else Color(0xFF101410)
                                                                     )
                                                                     .border(
                                                                         1.dp,
-                                                                        if (src.isDebridCached) CinarChampagneGold.copy(alpha = 0.50f)
-                                                                        else CinarOliveSoft.copy(alpha = 0.36f),
+                                                                        CinarOliveSoft.copy(alpha = if (src.isDebridCached) 0.68f else 0.36f),
                                                                         RoundedCornerShape(14.dp)
                                                                     ),
                                                                 contentAlignment = Alignment.Center
                                                             ) {
-                                                                Icon(
-                                                                    Icons.Rounded.PlayArrow,
+                                                                CinarGlowIcon(
+                                                                    imageVector = tierGlyph,
                                                                     contentDescription = null,
-                                                                    tint = if (src.isDebridCached) CinarChampagneGold else CinarPureWhite,
-                                                                    modifier = Modifier.size(22.dp)
+                                                                    tint = CinarPureWhite,
+                                                                    iconSize = 21.dp,
+                                                                    glowColor = CinarOliveSoft
                                                                 )
                                                             }
                                                             Spacer(Modifier.width(10.dp))
@@ -1349,14 +1378,36 @@ fun CinarDetailScreen(
                                                                     overflow = TextOverflow.Ellipsis
                                                                 )
                                                             }
-                                                            Spacer(Modifier.width(6.dp))
-                                                            when {
-                                                                src.isDebridCached -> CinarMetaPill(src.debridProvider.ifBlank { "Debrid" }, accent = CinarChampagneGold, leadingEmoji = "⚡")
-                                                                src.isTorrent && src.seeders > 0 -> CinarMetaPill("${src.seeders} متصل", accent = CinarOliveSoft, leadingEmoji = "🌱")
-                                                                src.isTorrent -> CinarMetaPill(CinarStrings.t("تورنت", "P2P"), accent = CinarOliveSoft)
-                                                                src.ytId != null -> CinarMetaPill("YT", accent = CinarWarmStone)
-                                                                src.externalUrl != null -> CinarMetaPill(CinarStrings.t("ويب", "WEB"), accent = accentPrimary)
-                                                                else -> CinarMetaPill("${src.stabilityScore}%", accent = CinarSuccess)
+                                                            Spacer(Modifier.width(8.dp))
+                                                            Row(
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                            ) {
+                                                                Row(
+                                                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                                                    verticalAlignment = Alignment.Bottom
+                                                                ) {
+                                                                    for (bar in 1..3) {
+                                                                        Box(
+                                                                            modifier = Modifier
+                                                                                .width(3.dp)
+                                                                                .height((5 + bar * 3).dp)
+                                                                                .clip(RoundedCornerShape(2.dp))
+                                                                                .background(
+                                                                                    if (bar <= signalBars) CinarOliveSoft
+                                                                                    else Color.White.copy(alpha = 0.16f)
+                                                                                )
+                                                                        )
+                                                                    }
+                                                                }
+                                                                when {
+                                                                    src.isDebridCached -> CinarMetaPill(src.debridProvider.ifBlank { "Debrid" }, accent = CinarOliveSoft, leadingEmoji = "⚡")
+                                                                    src.isTorrent && src.seeders > 0 -> CinarMetaPill("${src.seeders} متصل", accent = CinarOliveSoft, leadingEmoji = "🌱")
+                                                                    src.isTorrent -> CinarMetaPill(CinarStrings.t("تورنت", "P2P"), accent = CinarOliveSoft)
+                                                                    src.ytId != null -> CinarMetaPill("YT", accent = CinarWarmStone)
+                                                                    src.externalUrl != null -> CinarMetaPill(CinarStrings.t("ويب", "WEB"), accent = accentPrimary)
+                                                                    else -> CinarMetaPill("${src.stabilityScore}%", accent = CinarSuccess)
+                                                                }
                                                             }
                                                         }
 
@@ -1370,8 +1421,8 @@ fun CinarDetailScreen(
                                                             if (src.hasArabicTrack) add(CinarStrings.t("عربي", "AR") to CinarSuccess)
                                                         }.take(5)
                                                         if (badges.isNotEmpty()) {
-                                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                                badges.forEach { (badgeText, badgeAccent) ->
+                                                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                                items(badges) { (badgeText, badgeAccent) ->
                                                                     CinarMetaPill(badgeText, accent = badgeAccent)
                                                                 }
                                                             }
@@ -1422,6 +1473,16 @@ fun CinarDetailScreen(
                                 }
                             }
                         }
+                    }
+                }
+
+                // Behind the Camera Crew Credits Table
+                if (state.crewCredits.isNotEmpty()) {
+                    item(key = "detail_crew_credits") {
+                        CinarCrewCreditsTable(
+                            credits = state.crewCredits,
+                            modifier = Modifier.padding(horizontal = 16.dp)
+                        )
                     }
                 }
 
@@ -1544,18 +1605,60 @@ fun CinarDetailScreen(
                                             color = CinarPureWhite,
                                             fontWeight = FontWeight.Bold
                                         )
-                                        Surface(
-                                            shape = RoundedCornerShape(50),
-                                            color = if (seasonPct == 100) CinarSuccess.copy(alpha = 0.25f) else CinarOliveDeep.copy(alpha = 0.72f),
-                                            border = BorderStroke(0.8.dp, if (seasonPct == 100) CinarSuccess.copy(alpha = 0.65f) else CinarOliveSoft.copy(alpha = 0.55f))
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            Text(
-                                                text = "$seasonPct%",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = CinarPureWhite,
-                                                fontWeight = FontWeight.Black,
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                            )
+                                            Surface(
+                                                onClick = {
+                                                    detailHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    val allDone = watchedInSeason == seasonEpisodes.size && seasonEpisodes.isNotEmpty()
+                                                    seasonEpisodes.forEach { ep ->
+                                                        val isEpWatched = episodeProgress.any {
+                                                            it.season == ep.season && it.episode == ep.number && it.watched
+                                                        }
+                                                        if (allDone && isEpWatched) {
+                                                            onToggleEpisodeWatched(item.id, ep.season, ep.number, true)
+                                                        } else if (!allDone && !isEpWatched) {
+                                                            onToggleEpisodeWatched(item.id, ep.season, ep.number, false)
+                                                        }
+                                                    }
+                                                },
+                                                shape = RoundedCornerShape(50),
+                                                color = Color(0xFF1A2217),
+                                                border = BorderStroke(0.8.dp, CinarOliveSoft.copy(alpha = 0.50f)),
+                                                modifier = Modifier
+                                                    .height(48.dp)
+                                                    .testTag("detail_mark_season_all_btn")
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
+                                                    Text(
+                                                        text = if (watchedInSeason == seasonEpisodes.size && seasonEpisodes.isNotEmpty()) {
+                                                            CinarStrings.t("إعادة تعيين", "Reset")
+                                                        } else {
+                                                            CinarStrings.t("تحديد الكل", "Mark All")
+                                                        },
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = CinarPureWhite,
+                                                        fontWeight = FontWeight.Bold,
+                                                        softWrap = false
+                                                    )
+                                                }
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(50),
+                                                color = if (seasonPct == 100) CinarSuccess.copy(alpha = 0.25f) else CinarOliveDeep.copy(alpha = 0.72f),
+                                                border = BorderStroke(0.8.dp, if (seasonPct == 100) CinarSuccess.copy(alpha = 0.65f) else CinarOliveSoft.copy(alpha = 0.55f))
+                                            ) {
+                                                Text(
+                                                    text = "$seasonPct%",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = CinarPureWhite,
+                                                    fontWeight = FontWeight.Black,
+                                                    softWrap = false,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                                )
+                                            }
                                         }
                                     }
                                     Box(
@@ -2029,18 +2132,74 @@ fun CinarDetailScreen(
                     }
                 }
 
-                // Similar Titles
-                if (state.similarItems.isNotEmpty()) {
-                    item {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            SectionHeader(CinarStrings.t("أعمال مشابهة", "Similar Worlds"))
-                            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                items(state.similarItems, key = { "sim_${it.id}" }) { sim ->
-                                    CinarPosterCard(item = sim, onClick = { onSimilarClick(sim) }, showMatchBadge = true)
-                                }
-                            }
-                        }
+                // Franchise Parts + Same Vibe Curated Carousels
+                if (state.collection != null || state.similarItems.isNotEmpty()) {
+                    item(key = "detail_franchise_and_vibe") {
+                        CinarFranchiseAndVibeRows(
+                            currentItemId = item.id,
+                            collection = state.collection,
+                            similarItems = state.similarItems,
+                            onItemClick = onSimilarClick
+                        )
                     }
+                }
+            }
+
+            if (showSmartSourcesSheet && state.sources.isNotEmpty()) {
+                CinarSmartSourcesSheet(
+                    sources = state.sources,
+                    onSelectSource = { _, src ->
+                        when {
+                            src.externalUrl != null -> onOpenExternalUrl(src.externalUrl, item.title)
+                            src.ytId != null -> onOpenExternalUrl("https://www.youtube.com/watch?v=${src.ytId}", item.title)
+                            externalPlayerChoice != ExternalPlayerChoice.BUILTIN -> onOpenExternalUrl(src.url, item.title)
+                            else -> onPlay(item, null, src)
+                        }
+                    },
+                    onDismiss = { showSmartSourcesSheet = false }
+                )
+            }
+
+            // Pinned Obsidian Top Bar Scrim + Circular Glass Back Button & Title (prevents status-bar collision on scroll)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.0f to Color(0xF6060706),
+                                0.72f to Color(0xD4060706),
+                                1.0f to Color.Transparent
+                            )
+                        )
+                    )
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    GlassCircleIconButton(
+                        icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = CinarStrings.t("رجوع", "Back"),
+                        onClick = onBack,
+                        tag = "detail_back_button"
+                    )
+                    Text(
+                        text = item.title,
+                        style = cinarRoyalGlowText(
+                            MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black),
+                            crimsonAlpha = 0.55f,
+                            blurRadius = 16f
+                        ),
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(horizontal = 12.dp)
+                    )
+                    Spacer(Modifier.size(48.dp))
                 }
             }
 

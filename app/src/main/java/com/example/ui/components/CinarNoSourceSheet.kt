@@ -222,11 +222,12 @@ fun CinarNoSourceSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(
-                            if (firstExt.isTorrent) Icons.Rounded.Hub else Icons.Rounded.OpenInNew,
+                        CinarGlowIcon(
+                            imageVector = if (firstExt.isTorrent) Icons.Rounded.Hub else Icons.Rounded.OpenInNew,
                             contentDescription = null,
-                            tint = CinarOliveSoft,
-                            modifier = Modifier.size(19.dp)
+                            tint = CinarPureWhite,
+                            iconSize = 19.dp,
+                            glowColor = CinarOliveSoft
                         )
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
@@ -259,7 +260,7 @@ fun CinarNoSourceSheet(
                             }
                         }
                         if (firstExt.seeders > 0) {
-                            CinarMetaPill("🌱 ${firstExt.seeders}", accent = CinarOliveSoft)
+                            CinarMetaPill("${firstExt.seeders}", accent = CinarOliveSoft, leadingEmoji = "🌱")
                         } else {
                             CinarMetaPill(firstExt.quality, accent = CinarChampagneGold)
                         }

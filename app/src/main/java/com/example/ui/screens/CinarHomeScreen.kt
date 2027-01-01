@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -57,11 +58,14 @@ import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import java.util.Calendar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -117,9 +121,11 @@ import com.example.ui.components.CinarStudioTileCard
 import com.example.ui.components.CinarTop10PosterCard
 import com.example.ui.components.GlassCircleIconButton
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.CinarPosterPrefetchEffect
 import com.example.ui.components.cinarAnimatedLuxuryBorder
 import com.example.ui.components.cinarIsolateHorizontalScroll
 import com.example.ui.components.cinarOliveStoneGlowText
+import com.example.ui.components.cinarOutgoingSectionBlur
 import com.example.ui.components.cinarPressScale
 import com.example.ui.components.cinarRoyalGlowText
 import com.example.ui.components.cinarShimmerSweep
@@ -140,7 +146,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.absoluteValue
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun CinarHomeScreen(
     state: HomeUiState,
@@ -257,9 +263,39 @@ fun CinarHomeScreen(
         }
     }
 
+    val homeListState = rememberLazyListState()
+    var isRefreshing by remember { mutableStateOf(false) }
+    LaunchedEffect(isRefreshing, state.isLoading) {
+        if (isRefreshing && !state.isLoading) {
+            delay(350)
+            isRefreshing = false
+        }
+    }
+    val greetingHour = remember { Calendar.getInstance().get(Calendar.HOUR_OF_DAY) }
+    val greetingText = remember(greetingHour, activeProfile?.displayName, profileName, isArabic) {
+        timeOfDayGreeting(
+            hourOfDay = greetingHour,
+            profileName = activeProfile?.displayName ?: profileName,
+            isArabic = isArabic
+        )
+    }
+    val becauseYouWatched = remember(watchProgress, allLoadedPool) {
+        val latestId = watchProgress.maxByOrNull { it.updatedAt }?.mediaId
+        pickBecauseYouWatchedRecommendations(latestId, allLoadedPool, limit = 10)
+    }
+
     CinarAmbientBackground(accentPrimary = accentPrimary, accentSecondary = accentSecondary) {
         Box(modifier = Modifier.fillMaxSize()) {
+            PullToRefreshBox(
+                isRefreshing = isRefreshing,
+                onRefresh = {
+                    isRefreshing = true
+                    onRetry()
+                },
+                modifier = Modifier.fillMaxSize()
+            ) {
             LazyColumn(
+                state = homeListState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 140.dp),
                 verticalArrangement = Arrangement.spacedBy(22.dp)
@@ -393,6 +429,14 @@ fun CinarHomeScreen(
                         )
                     }
                 }
+            }
+
+            // Dynamic Time-of-Day Greeting + Surprise Pick
+            item(key = "home_greeting_strip") {
+                CinarHomeGreetingStrip(
+                    greeting = greetingText,
+                    onPickSurprise = { showNightRoulette = true }
+                )
             }
 
             // Modern Monochrome Category Pills
@@ -1439,17 +1483,23 @@ fun CinarHomeScreen(
                 }
                 if (state.topAnime.isNotEmpty()) {
                     item(key = "anime_top10") {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        val rowState = rememberLazyListState()
+                        CinarPosterPrefetchEffect(rowState, state.topAnime)
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.cinarOutgoingSectionBlur(homeListState, "anime_top10", reducedMotion)
+                        ) {
                             SectionHeader(
                                 title = CinarStrings.t("توب 10 أنمي", "Top 10 Anime"),
                                 subtitle = CinarStrings.t("الأعلى تقييماً", "Highest Rated")
                             )
                             LazyRow(
+                                state = rowState,
                                 contentPadding = PaddingValues(horizontal = 16.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier.cinarIsolateHorizontalScroll()
                             ) {
-                                items(state.topAnime.take(10).withIndex().toList(), key = { it.value.id }) { (idx, item) ->
+                                items(state.topAnime.distinctBy { it.id }.take(10).withIndex().toList(), key = { it.value.id }) { (idx, item) ->
                                     CinarTop10PosterCard(
                                         rank = idx + 1,
                                         item = item,
@@ -1463,17 +1513,23 @@ fun CinarHomeScreen(
                 }
                 if (state.seasonalAnime.isNotEmpty()) {
                     item(key = "anime_seasonal") {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        val rowState = rememberLazyListState()
+                        CinarPosterPrefetchEffect(rowState, state.seasonalAnime)
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.cinarOutgoingSectionBlur(homeListState, "anime_seasonal", reducedMotion)
+                        ) {
                             SectionHeader(
                                 title = CinarStrings.t("أنمي الموسم الحالي", "Seasonal Anime"),
                                 subtitle = CinarStrings.t("يعرض الآن", "Airing Now")
                             )
                             LazyRow(
+                                state = rowState,
                                 contentPadding = PaddingValues(horizontal = 16.dp),
                                 horizontalArrangement = Arrangement.spacedBy(posterSpacing),
                                 modifier = Modifier.cinarIsolateHorizontalScroll()
                             ) {
-                                items(state.seasonalAnime, key = { "sea_${it.id}" }) { item ->
+                                items(state.seasonalAnime.distinctBy { it.id }, key = { "sea_${it.id}" }) { item ->
                                     CinarPosterCard(item = item, onClick = { onItemClick(item) }, onLongClick = { onItemLongClick(item) }, showMatchBadge = true)
                                 }
                             }
@@ -1482,17 +1538,23 @@ fun CinarHomeScreen(
                 }
                 if (animeMoviesList.isNotEmpty()) {
                     item(key = "anime_movies") {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        val rowState = rememberLazyListState()
+                        CinarPosterPrefetchEffect(rowState, animeMoviesList)
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.cinarOutgoingSectionBlur(homeListState, "anime_movies", reducedMotion)
+                        ) {
                             SectionHeader(
                                 title = CinarStrings.t("أفلام الأنمي", "Anime Movies"),
                                 subtitle = CinarStrings.t("روائع سينمائية", "Cinema Features")
                             )
                             LazyRow(
+                                state = rowState,
                                 contentPadding = PaddingValues(horizontal = 16.dp),
                                 horizontalArrangement = Arrangement.spacedBy(posterSpacing),
                                 modifier = Modifier.cinarIsolateHorizontalScroll()
                             ) {
-                                items(animeMoviesList, key = { "amov_${it.id}" }) { item ->
+                                items(animeMoviesList.distinctBy { it.id }, key = { "amov_${it.id}" }) { item ->
                                     CinarPosterCard(item = item, onClick = { onItemClick(item) }, onLongClick = { onItemLongClick(item) }, showMatchBadge = true)
                                 }
                             }
@@ -1501,7 +1563,12 @@ fun CinarHomeScreen(
                 }
                 if (animeSeriesList.isNotEmpty()) {
                     item(key = "anime_series") {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        val rowState = rememberLazyListState()
+                        CinarPosterPrefetchEffect(rowState, animeSeriesList)
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.cinarOutgoingSectionBlur(homeListState, "anime_series", reducedMotion)
+                        ) {
                             SectionHeader(
                                 title = CinarStrings.t("مسلسلات الأنمي", "Anime Series"),
                                 subtitle = CinarStrings.t("مواسم وحلقات", "Full Series"),
@@ -1509,11 +1576,12 @@ fun CinarHomeScreen(
                                 onActionClick = onOpenSwipe
                             )
                             LazyRow(
+                                state = rowState,
                                 contentPadding = PaddingValues(horizontal = 16.dp),
                                 horizontalArrangement = Arrangement.spacedBy(posterSpacing),
                                 modifier = Modifier.cinarIsolateHorizontalScroll()
                             ) {
-                                items(animeSeriesList, key = { "aser_${it.id}" }) { item ->
+                                items(animeSeriesList.distinctBy { it.id }, key = { "aser_${it.id}" }) { item ->
                                     CinarPosterCard(item = item, onClick = { onItemClick(item) }, onLongClick = { onItemLongClick(item) }, showMatchBadge = true)
                                 }
                             }
@@ -1535,7 +1603,7 @@ fun CinarHomeScreen(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 modifier = Modifier.cinarIsolateHorizontalScroll()
                             ) {
-                                items(animeStudios, key = { it.id }) { studio ->
+                                items(animeStudios.distinctBy { it.id }, key = { it.id }) { studio ->
                                     CinarStudioTileCard(
                                         studio = studio,
                                         onClick = { onStudioClick(studio) },
@@ -1575,14 +1643,27 @@ fun CinarHomeScreen(
             } else {
                 effectiveOrder.forEach { sectionKey ->
                     when (sectionKey) {
-                        "continue" -> if (activeWatchProgress.isNotEmpty()) {
-                            item(key = "sec_continue_$activeCategory") {
-                                ContinueWatchingRowSection(
-                                    progressList = activeWatchProgress,
-                                    allLoadedPool = allLoadedPool,
-                                    accentPrimary = accentPrimary,
-                                    onPlayNow = onPlayNow
-                                )
+                        "continue" -> {
+                            if (activeWatchProgress.isNotEmpty()) {
+                                item(key = "sec_continue_$activeCategory") {
+                                    ContinueWatchingRowSection(
+                                        progressList = activeWatchProgress,
+                                        allLoadedPool = allLoadedPool,
+                                        accentPrimary = accentPrimary,
+                                        onPlayNow = onPlayNow
+                                    )
+                                }
+                            }
+                            val (bywAnchor, bywItems) = becauseYouWatched
+                            if (activeCategory == "all" && bywAnchor != null && bywItems.isNotEmpty()) {
+                                item(key = "sec_because_you_watched_${bywAnchor.id}") {
+                                    CinarBecauseYouWatchedRow(
+                                        anchor = bywAnchor,
+                                        items = bywItems,
+                                        onItemClick = onItemClick,
+                                        onItemLongClick = onItemLongClick
+                                    )
+                                }
                             }
                         }
 
@@ -1592,18 +1673,25 @@ fun CinarHomeScreen(
                                 else -> state.topRatedMovies.filter { it.type == MediaType.MOVIE }
                             }
                             if (list.isNotEmpty()) {
-                                item(key = "sec_top10_movies_$activeCategory") {
-                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                val secKey = "sec_top10_movies_$activeCategory"
+                                item(key = secKey) {
+                                    val rowState = rememberLazyListState()
+                                    CinarPosterPrefetchEffect(rowState, list)
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.cinarOutgoingSectionBlur(homeListState, secKey, reducedMotion)
+                                    ) {
                                         SectionHeader(
                                             title = if (activeCategory == "mystery") CinarStrings.t("توب الغموض والتشويق", "Top Mystery & Suspense") else CinarStrings.t("توب الأفلام", "Top 10 Movies"),
                                             subtitle = CinarStrings.t("على مرّ السنين", "All Time")
                                         )
                                         LazyRow(
+                                            state = rowState,
                                             contentPadding = PaddingValues(horizontal = 16.dp),
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                             modifier = Modifier.cinarIsolateHorizontalScroll()
                                         ) {
-                                            items(list.take(10).withIndex().toList(), key = { it.value.id }) { (idx, item) ->
+                                            items(list.distinctBy { it.id }.take(10).withIndex().toList(), key = { it.value.id }) { (idx, item) ->
                                                 CinarTop10PosterCard(
                                                     rank = idx + 1,
                                                     item = item,
@@ -1623,18 +1711,25 @@ fun CinarHomeScreen(
                                 else -> state.topRatedSeries.filter { it.type == MediaType.SERIES }
                             }
                             if (list.isNotEmpty()) {
-                                item(key = "sec_top10_series_$activeCategory") {
-                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                val secKey = "sec_top10_series_$activeCategory"
+                                item(key = secKey) {
+                                    val rowState = rememberLazyListState()
+                                    CinarPosterPrefetchEffect(rowState, list)
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.cinarOutgoingSectionBlur(homeListState, secKey, reducedMotion)
+                                    ) {
                                         SectionHeader(
                                             title = if (activeCategory == "mystery") CinarStrings.t("مسلسلات غموض لا تُفوّت", "Top Mystery Series") else CinarStrings.t("توب المسلسلات", "Top 10 Series"),
                                             subtitle = CinarStrings.t("على مرّ السنين", "All Time")
                                         )
                                         LazyRow(
+                                            state = rowState,
                                             contentPadding = PaddingValues(horizontal = 16.dp),
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                             modifier = Modifier.cinarIsolateHorizontalScroll()
                                         ) {
-                                            items(list.take(10).withIndex().toList(), key = { it.value.id }) { (idx, item) ->
+                                            items(list.distinctBy { it.id }.take(10).withIndex().toList(), key = { it.value.id }) { (idx, item) ->
                                                 CinarTop10PosterCard(
                                                     rank = idx + 1,
                                                     item = item,
@@ -1656,18 +1751,25 @@ fun CinarHomeScreen(
                                 else -> state.classics
                             }
                             if (list.isNotEmpty()) {
-                                item(key = "sec_classics_$activeCategory") {
-                                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                val secKey = "sec_classics_$activeCategory"
+                                item(key = secKey) {
+                                    val rowState = rememberLazyListState()
+                                    CinarPosterPrefetchEffect(rowState, list)
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                                        modifier = Modifier.cinarOutgoingSectionBlur(homeListState, secKey, reducedMotion)
+                                    ) {
                                         SectionHeader(
                                             title = CinarStrings.t("كلاسيكيات لا تُنسى", "Timeless Classics"),
                                             subtitle = CinarStrings.t("من روائع السينما", "Cinema Heritage")
                                         )
                                         LazyRow(
+                                            state = rowState,
                                             contentPadding = PaddingValues(horizontal = 16.dp),
                                             horizontalArrangement = Arrangement.spacedBy(posterSpacing),
                                             modifier = Modifier.cinarIsolateHorizontalScroll()
                                         ) {
-                                            items(list, key = { it.id }) { item ->
+                                            items(list.distinctBy { it.id }, key = { it.id }) { item ->
                                                 CinarPosterCard(item = item, onClick = { onItemClick(item) }, onLongClick = { onItemLongClick(item) })
                                             }
                                         }
@@ -1678,7 +1780,10 @@ fun CinarHomeScreen(
 
                         "people" -> if (activeCategory == "all" && state.people.isNotEmpty()) {
                             item(key = "sec_people") {
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.cinarOutgoingSectionBlur(homeListState, "sec_people", reducedMotion)
+                                ) {
                                     SectionHeader(
                                         title = CinarStrings.t("نجوم ومخرجون", "Directors & Actors"),
                                         subtitle = CinarStrings.t("أبرز الأسماء", "Featured Talent")
@@ -1688,7 +1793,7 @@ fun CinarHomeScreen(
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                                         modifier = Modifier.cinarIsolateHorizontalScroll()
                                     ) {
-                                        items(state.people, key = { it.id }) { person ->
+                                        items(state.people.distinctBy { it.id }, key = { it.id }) { person ->
                                             CinarPersonCard(person = person, onClick = { onPersonClick(person) })
                                         }
                                     }
@@ -1703,8 +1808,12 @@ fun CinarHomeScreen(
                                 else -> state.studios
                             }
                             if (studiosList.isNotEmpty()) {
-                                item(key = "sec_studios_$activeCategory") {
-                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                val secKey = "sec_studios_$activeCategory"
+                                item(key = secKey) {
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.cinarOutgoingSectionBlur(homeListState, secKey, reducedMotion)
+                                    ) {
                                         SectionHeader(
                                             title = CinarStrings.t("الشبكات والاستوديوهات العالمية", "Networks & Studios"),
                                             subtitle = CinarStrings.t("نتفلكس، HBO، Apple TV+، Disney+ والأنمي", "Netflix, HBO, Apple TV+, Disney+ & Anime"),
@@ -1716,7 +1825,7 @@ fun CinarHomeScreen(
                                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                                             modifier = Modifier.cinarIsolateHorizontalScroll()
                                         ) {
-                                            items(studiosList, key = { it.id }) { studio ->
+                                            items(studiosList.distinctBy { it.id }, key = { it.id }) { studio ->
                                                 CinarStudioTileCard(
                                                     studio = studio,
                                                     onClick = { onStudioClick(studio) },
@@ -1735,19 +1844,26 @@ fun CinarHomeScreen(
                                 else -> state.popularMovies.filter { it.type == MediaType.MOVIE }
                             }
                             if (list.isNotEmpty()) {
-                                item(key = "sec_movies_$activeCategory") {
-                                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                val secKey = "sec_movies_$activeCategory"
+                                item(key = secKey) {
+                                    val rowState = rememberLazyListState()
+                                    CinarPosterPrefetchEffect(rowState, list)
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                                        modifier = Modifier.cinarOutgoingSectionBlur(homeListState, secKey, reducedMotion)
+                                    ) {
                                         SectionHeader(
                                             title = if (activeCategory == "mystery") CinarStrings.t("أفلام غموض وتشويق", "Mystery Movies") else CinarStrings.t("أفلام رائجة الآن", "Popular Movies"),
                                             actionText = CinarStrings.t("اسحب للاكتشاف", "Swipe"),
                                             onActionClick = onOpenSwipe
                                         )
                                         LazyRow(
+                                            state = rowState,
                                             contentPadding = PaddingValues(horizontal = 16.dp),
                                             horizontalArrangement = Arrangement.spacedBy(posterSpacing),
                                             modifier = Modifier.cinarIsolateHorizontalScroll()
                                         ) {
-                                            items(list, key = { it.id }) { item ->
+                                            items(list.distinctBy { it.id }, key = { it.id }) { item ->
                                                 CinarPosterCard(item = item, onClick = { onItemClick(item) }, onLongClick = { onItemLongClick(item) }, showMatchBadge = true)
                                             }
                                         }
@@ -1763,8 +1879,14 @@ fun CinarHomeScreen(
                                 else -> state.trendingShows
                             }
                             if (list.isNotEmpty()) {
-                                item(key = "sec_trending_$activeCategory") {
-                                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                val secKey = "sec_trending_$activeCategory"
+                                item(key = secKey) {
+                                    val rowState = rememberLazyListState()
+                                    CinarPosterPrefetchEffect(rowState, list)
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                                        modifier = Modifier.cinarOutgoingSectionBlur(homeListState, secKey, reducedMotion)
+                                    ) {
                                         SectionHeader(
                                             title = when (activeCategory) {
                                                 "series" -> CinarStrings.t("مسلسلات رائجة حالياً", "Trending Series")
@@ -1775,11 +1897,12 @@ fun CinarHomeScreen(
                                             onActionClick = onOpenSwipe
                                         )
                                         LazyRow(
+                                            state = rowState,
                                             contentPadding = PaddingValues(horizontal = 16.dp),
                                             horizontalArrangement = Arrangement.spacedBy(posterSpacing),
                                             modifier = Modifier.cinarIsolateHorizontalScroll()
                                         ) {
-                                            items(list, key = { it.id }) { item ->
+                                            items(list.distinctBy { it.id }, key = { it.id }) { item ->
                                                 CinarPosterCard(item = item, onClick = { onItemClick(item) }, onLongClick = { onItemLongClick(item) }, showMatchBadge = true)
                                             }
                                         }
@@ -1790,14 +1913,20 @@ fun CinarHomeScreen(
 
                         "anime" -> if (activeCategory == "all" && state.topAnime.isNotEmpty()) {
                             item(key = "sec_anime_all") {
-                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                val rowState = rememberLazyListState()
+                                CinarPosterPrefetchEffect(rowState, state.topAnime)
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.cinarOutgoingSectionBlur(homeListState, "sec_anime_all", reducedMotion)
+                                ) {
                                     SectionHeader(CinarStrings.t("قمة الأنمي", "Top Anime"))
                                     LazyRow(
+                                        state = rowState,
                                         contentPadding = PaddingValues(horizontal = 16.dp),
                                         horizontalArrangement = Arrangement.spacedBy(posterSpacing),
                                         modifier = Modifier.cinarIsolateHorizontalScroll()
                                     ) {
-                                        items(state.topAnime, key = { it.id }) { item ->
+                                        items(state.topAnime.distinctBy { it.id }, key = { it.id }) { item ->
                                             CinarPosterCard(item = item, onClick = { onItemClick(item) }, onLongClick = { onItemLongClick(item) }, showMatchBadge = true)
                                         }
                                     }
@@ -1813,15 +1942,18 @@ fun CinarHomeScreen(
                                 else -> state.cinemaPicks
                             }
                             if (list.isNotEmpty()) {
-                                item(key = "sec_showcase_$activeCategory") {
-                                    ShowcaseCarouselSection(
-                                        title = CinarStrings.t("عروض سينار المختارة", "CINAR Showcase"),
-                                        items = list,
-                                        isArabic = isArabic,
-                                        accentPrimary = accentPrimary,
-                                        accentSecondary = accentSecondary,
-                                        onItemClick = onItemClick
-                                    )
+                                val secKey = "sec_showcase_$activeCategory"
+                                item(key = secKey) {
+                                    Box(modifier = Modifier.cinarOutgoingSectionBlur(homeListState, secKey, reducedMotion)) {
+                                        ShowcaseCarouselSection(
+                                            title = CinarStrings.t("عروض سينار المختارة", "CINAR Showcase"),
+                                            items = list,
+                                            isArabic = isArabic,
+                                            accentPrimary = accentPrimary,
+                                            accentSecondary = accentSecondary,
+                                            onItemClick = onItemClick
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1843,8 +1975,12 @@ fun CinarHomeScreen(
                                 else -> state.collections
                             }
                             if (filteredCols.isNotEmpty()) {
-                                item(key = "sec_collections_$activeCategory") {
-                                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                val secKey = "sec_collections_$activeCategory"
+                                item(key = secKey) {
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                                        modifier = Modifier.cinarOutgoingSectionBlur(homeListState, secKey, reducedMotion)
+                                    ) {
                                         SectionHeader(CinarStrings.t("مجموعات مختارة لك", "Curated Collections"))
                                         LazyRow(
                                             contentPadding = PaddingValues(horizontal = 16.dp),
@@ -1939,6 +2075,7 @@ fun CinarHomeScreen(
                         }
                     }
                 }
+            }
             }
             }
 
@@ -2177,7 +2314,7 @@ private fun ShowcaseCarouselSection(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.cinarIsolateHorizontalScroll()
         ) {
-            items(items, key = { "sc_${it.id}" }) { item ->
+            items(items.distinctBy { it.id }, key = { "sc_${it.id}" }) { item ->
                 CinarLuxuryGlassCard(
                     onClick = { onItemClick(item) },
                     shape = RoundedCornerShape(22.dp),
@@ -2269,7 +2406,7 @@ private fun UpcomingCalendarSection(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.cinarIsolateHorizontalScroll()
         ) {
-            items(items.take(12), key = { "cal_${it.id}" }) { entry ->
+            items(items.distinctBy { it.id }.take(12), key = { "cal_${it.id}" }) { entry ->
                 CinarLuxuryGlassCard(
                     onClick = onOpenCalendar,
                     shape = RoundedCornerShape(20.dp),

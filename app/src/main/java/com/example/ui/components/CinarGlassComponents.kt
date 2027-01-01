@@ -66,7 +66,9 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.LocalMovies
 import androidx.compose.material.icons.rounded.Lock
@@ -87,6 +89,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SentimentVerySatisfied
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.TheaterComedy
@@ -98,6 +101,7 @@ import androidx.compose.material.icons.rounded.TrackChanges
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Warning
@@ -484,6 +488,10 @@ private fun resolveMonochromeGlyph(emoji: String): ImageVector = when (emoji.tri
     "💬" -> Icons.Rounded.ChatBubbleOutline
     "🔄" -> Icons.Rounded.Sync
     "🎥" -> Icons.Rounded.Videocam
+    "🧲" -> Icons.Rounded.Link
+    "🌱" -> Icons.Rounded.Hub
+    "🔇" -> Icons.Rounded.VolumeOff
+    "⏭", "⏭️" -> Icons.Rounded.SkipNext
     "☀️", "☀", "🌞" -> Icons.Rounded.WbSunny
     else -> Icons.Rounded.AutoAwesome
 }
@@ -619,12 +627,12 @@ fun CinarArtworkImage(
                 rawUrl = model,
                 targetWidthPx = targetWidthPx,
                 isBackdrop = preferBackdrop,
-                crossfadeMs = 130
+                crossfadeMs = 80
             )
             null -> null
             else -> ImageRequest.Builder(context)
                 .data(model)
-                .crossfade(120)
+                .crossfade(80)
                 .memoryCachePolicy(CachePolicy.ENABLED)
                 .diskCachePolicy(CachePolicy.ENABLED)
                 .build()
@@ -1190,6 +1198,7 @@ fun CinarPosterCard(
     modifier: Modifier = Modifier,
     widthDp: Dp? = null,
     showMatchBadge: Boolean = false,
+    isWatched: Boolean = false,
     onLongClick: (() -> Unit)? = null,
     overrideStyle: PosterStyleSettings? = null
 ) {
@@ -1230,6 +1239,16 @@ fun CinarPosterCard(
         else -> Color.Transparent
     }
     val outerBorder = when {
+        isWatched -> BorderStroke(
+            1.15.dp,
+            Brush.verticalGradient(
+                listOf(
+                    CinarOliveSoft.copy(alpha = 0.78f),
+                    CinarChampagneGold.copy(alpha = 0.34f),
+                    CinarOliveSoft.copy(alpha = 0.16f)
+                )
+            )
+        )
         isGlass && isMono -> BorderStroke(
             1.1.dp,
             Brush.verticalGradient(
@@ -1256,13 +1275,16 @@ fun CinarPosterCard(
             0.75.dp,
             Brush.verticalGradient(
                 listOf(
-                    CinarPureWhite.copy(alpha = 0.16f),
-                    CinarOliveSoft.copy(alpha = 0.14f),
+                    CinarPureWhite.copy(alpha = 0.18f),
+                    CinarOliveSoft.copy(alpha = 0.16f),
                     Color.Transparent
                 )
             )
         )
     }
+
+    val useLowerEdgeStrip = style.showRatingsOnPoster && item.rating > 0.0 &&
+        !style.landscapeMode && style.ratingPlacement != "top"
 
     Column(
         modifier = modifier
@@ -1327,42 +1349,27 @@ fun CinarPosterCard(
                 contentDescription = item.title,
                 modifier = Modifier.fillMaxSize()
             )
-            // Subtle top & bottom specular vignette so badges stay legible without crowding art
+            // Soft bottom vignette for lower-edge hairline strip legibility without darkening faces
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(42.dp)
-                    .align(Alignment.TopCenter)
-                    .background(Brush.verticalGradient(listOf(Color(0x8A000000), Color.Transparent)))
+                    .height(44.dp)
+                    .align(Alignment.BottomCenter)
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xC8050705))))
             )
             if (isGlass) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(22.dp)
+                        .height(20.dp)
                         .align(Alignment.TopCenter)
                         .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.12f), Color.Transparent)))
                 )
             }
-            if (style.frameStyle != PosterFrameStyle.CLEAN) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp)
-                        .align(Alignment.BottomCenter)
-                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xD8050605))))
-                )
-            }
-            // Crisp collision-free top row: Type/status pill (Start) + Matte Obsidian Rating pill (End)
-            val badgeLabel = when {
-                item.isPlayableBuiltIn -> if (isArabic) "فوري" else "PLAY"
-                item.rating >= 8.4 -> "4K"
-                item.year >= 2025 -> if (isArabic) "جديد" else "NEW"
-                else -> item.type.label(isArabic)
-            }
-            val showTopRating = style.showRatingsOnPoster && item.rating > 0.0 &&
-                (style.ratingPlacement == "top" || style.ratingPlacement == "both" || !style.showMultiRatings)
-            if (badgeLabel.isNotBlank() || showTopRating) {
+            // Minimalist top corners — zero face-blocking clutter!
+            val showTopStatusPill = item.isPlayableBuiltIn || item.year >= 2025
+            val showTopRating = style.showRatingsOnPoster && item.rating > 0.0 && !useLowerEdgeStrip
+            if (showTopStatusPill || isWatched || showTopRating) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1371,58 +1378,71 @@ fun CinarPosterCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val isHighlightBadge = item.isPlayableBuiltIn || item.rating >= 8.4 || item.year >= 2025
-                    val pulseAlpha = if (isHighlightBadge) 0.94f else 0.88f
-                    val badgeBg = when {
-                        item.isPlayableBuiltIn -> accentPrimary.copy(alpha = 0.94f)
-                        isHighlightBadge -> Color(0xE80A0D0A)
-                        else -> Color(0xD8070807)
-                    }
-                    val badgeFg = if (item.isPlayableBuiltIn) {
-                        if (accentPrimary.luminance() > 0.44f) Color(0xFF0A0B0A) else CinarPureWhite
-                    } else CinarPureWhite
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = badgeBg,
-                        border = BorderStroke(
-                            0.75.dp,
-                            when {
-                                item.isPlayableBuiltIn -> Color.Transparent
-                                isHighlightBadge -> CinarOliveSoft.copy(alpha = pulseAlpha * 0.70f)
-                                else -> CinarWarmStone.copy(alpha = 0.30f)
-                            }
-                        )
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 6.5.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    if (isWatched) {
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xEA0C120B))
+                                .border(1.dp, CinarOliveSoft.copy(alpha = 0.85f), CircleShape),
+                            contentAlignment = Alignment.Center
                         ) {
-                            if (isHighlightBadge && !item.isPlayableBuiltIn) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(4.dp)
-                                        .clip(CircleShape)
-                                        .background(CinarOliveSoft.copy(alpha = pulseAlpha))
-                                )
-                            }
                             Text(
-                                text = badgeLabel,
-                                color = badgeFg,
-                                fontSize = 8.5.sp,
-                                fontWeight = FontWeight.ExtraBold,
+                                text = "✓",
+                                color = CinarOliveSoft,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Black,
                                 maxLines = 1
                             )
                         }
+                    } else if (showTopStatusPill) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (item.isPlayableBuiltIn) accentPrimary.copy(alpha = 0.92f) else Color(0xCC070907),
+                            border = BorderStroke(
+                                0.7.dp,
+                                if (item.isPlayableBuiltIn) Color.Transparent else CinarOliveSoft.copy(alpha = 0.56f)
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                if (!item.isPlayableBuiltIn) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(3.5.dp)
+                                            .clip(CircleShape)
+                                            .background(CinarChampagneGold)
+                                    )
+                                }
+                                Text(
+                                    text = if (item.isPlayableBuiltIn) {
+                                        if (isArabic) "فوري" else "PLAY"
+                                    } else {
+                                        if (isArabic) "جديد" else "NEW"
+                                    },
+                                    color = if (item.isPlayableBuiltIn && accentPrimary.luminance() > 0.44f) Color(0xFF070807) else CinarPureWhite,
+                                    fontSize = 8.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    } else {
+                        Spacer(Modifier.size(1.dp))
                     }
+
                     if (showTopRating) {
                         Surface(
                             shape = RoundedCornerShape(50),
-                            color = Color(0xEC070807),
-                            border = BorderStroke(0.75.dp, CinarChampagneGold.copy(alpha = 0.38f))
+                            color = Color(0xE0070807),
+                            border = BorderStroke(0.7.dp, CinarChampagneGold.copy(alpha = 0.42f))
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 6.5.dp, vertical = 2.dp),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(2.5.dp)
                             ) {
@@ -1430,22 +1450,97 @@ fun CinarPosterCard(
                                     imageVector = Icons.Rounded.Star,
                                     contentDescription = null,
                                     tint = CinarChampagneGold,
-                                    modifier = Modifier.size(9.5.dp)
+                                    modifier = Modifier.size(9.dp)
                                 )
                                 Text(
-                                    text = String.format("%.1f", item.rating),
+                                    text = String.format(java.util.Locale.US, "%.1f", item.rating),
                                     color = CinarPureWhite,
-                                    fontSize = 9.5.sp,
+                                    fontSize = 9.sp,
                                     fontWeight = FontWeight.Bold,
-                                    maxLines = 1
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
                     }
                 }
             }
-            // Subtle bottom year + type pill directly above clean footer when footer title is hidden
-            if (!style.showTitleUnderPoster) {
+
+            // Signature CINAR matte-obsidian lower-edge dual-rating hairline strip (cleanly anchors bottom without blocking art)
+            if (useLowerEdgeStrip) {
+                val lbScore = String.format(java.util.Locale.US, "%.1f", (item.rating / 2.0).coerceIn(1.0, 5.0))
+                val imdbScore = String.format(java.util.Locale.US, "%.1f", item.rating)
+                val stripPairs = buildList<Triple<String, String, Color>> {
+                    if (style.showLetterboxdRating) add(Triple("LB", lbScore, CinarOliveSoft))
+                    if (style.showImdbRating) add(Triple("IMDb", imdbScore, CinarChampagneGold))
+                    if (showMatchBadge && item.matchPercent > 0 && size < 2) {
+                        add(Triple(if (isArabic) "توافق" else "FIT", "${item.matchPercent}%", CinarPureWhite))
+                    }
+                    if (isEmpty()) add(Triple("★", imdbScore, CinarChampagneGold))
+                }.take(2)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.BottomCenter)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(0.8.dp)
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(
+                                        Color.Transparent,
+                                        CinarOliveSoft.copy(alpha = 0.62f),
+                                        CinarChampagneGold.copy(alpha = 0.56f),
+                                        Color.Transparent
+                                    )
+                                )
+                            )
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xDC060806))
+                            .padding(horizontal = 7.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        stripPairs.forEachIndexed { idx, (label, score, accent) ->
+                            if (idx > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(2.5.dp)
+                                        .clip(CircleShape)
+                                        .background(CinarWarmStone.copy(alpha = 0.42f))
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = accent,
+                                    fontSize = 7.5.sp,
+                                    fontWeight = FontWeight.Black,
+                                    letterSpacing = 0.3.sp,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                Text(
+                                    text = score,
+                                    color = CinarPureWhite,
+                                    fontSize = 8.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                }
+            } else if (!style.showTitleUnderPoster) {
                 Surface(
                     shape = RoundedCornerShape(50),
                     color = Color(0xDE070807),
@@ -1459,128 +1554,58 @@ fun CinarPosterCard(
                         color = CinarWarmStone,
                         fontSize = 8.5.sp,
                         fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
             }
-            // Optional single unobtrusive match badge at BottomStart (no colliding pills!)
-            if (showMatchBadge && item.matchPercent > 0 && style.showRatingsOnPoster) {
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = Color(0xDE080908),
-                    border = BorderStroke(0.75.dp, CinarOliveSoft.copy(alpha = 0.62f)),
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(6.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 6.5.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(4.dp)
-                                .clip(CircleShape)
-                                .background(CinarOliveSoft)
-                        )
-                        Text(
-                            text = "${item.matchPercent}%",
-                            color = CinarPureWhite,
-                            fontSize = 8.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
         }
-        // Clean editorial footer OUTSIDE the artwork: Title + structured Year / Type pills
-        val showFooterMultiRatings = style.showRatingsOnPoster && style.showMultiRatings && item.rating > 0.0 && !style.landscapeMode &&
-            (style.ratingPlacement == "bottom" || style.ratingPlacement == "both")
-        if (style.showTitleUnderPoster || showFooterMultiRatings) {
+        // Clean editorial footer OUTSIDE the artwork: Title + crisp Type • Year metadata
+        if (style.showTitleUnderPoster) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = if (isGlass || isMovieBox) 8.dp else 3.dp)
-                    .padding(top = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                    .padding(top = 7.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                if (style.showTitleUnderPoster) {
+                Text(
+                    text = item.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isPolaroid) Color(0xFF161311) else if (isGlass || isMovieBox) CinarPureWhite else MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
                     Text(
-                        text = item.title,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isPolaroid) Color(0xFF161311) else if (isGlass || isMovieBox) CinarPureWhite else MaterialTheme.colorScheme.onBackground,
+                        text = item.type.label(isArabic),
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isPolaroid) Color(0xFF282E24) else CinarOliveSoft,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        softWrap = false
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = if (isPolaroid) Color(0x18161311) else Color(0xFF131712),
-                            border = BorderStroke(
-                                0.6.dp,
-                                if (isPolaroid) Color(0x33161311) else CinarOliveSoft.copy(alpha = 0.34f)
-                            )
-                        ) {
-                            Text(
-                                text = item.type.label(isArabic),
-                                fontSize = 8.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isPolaroid) Color(0xFF282E24) else CinarOliveSoft,
-                                maxLines = 1,
-                                modifier = Modifier.padding(horizontal = 5.5.dp, vertical = 1.5.dp)
-                            )
-                        }
+                    if (item.year > 0) {
+                        Box(
+                            modifier = Modifier
+                                .size(2.5.dp)
+                                .clip(CircleShape)
+                                .background((if (isPolaroid) Color(0xFF5D534B) else CinarWarmStone).copy(alpha = 0.5f))
+                        )
                         Text(
                             text = "${item.year}",
                             style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Medium,
                             color = if (isPolaroid) Color(0xFF5D534B) else CinarWarmStone,
-                            maxLines = 1
+                            maxLines = 1,
+                            softWrap = false
                         )
-                    }
-                }
-                if (showFooterMultiRatings) {
-                    val lbScore = String.format("%.1f", (item.rating / 2.0).coerceIn(1.0, 5.0))
-                    val rtPct = (item.rating * 9.8).toInt().coerceIn(55, 99)
-                    val mcPct = (item.rating * 9.1).toInt().coerceIn(48, 97)
-                    val primaryPair = buildList<Pair<String, Color>> {
-                        if (style.showLetterboxdRating) add("LB $lbScore" to if (isPolaroid) Color(0xFF282E24) else CinarOliveSoft)
-                        if (style.showImdbRating) add("IMDb ${String.format("%.1f", item.rating)}" to if (isPolaroid) Color(0xFF161311) else CinarChampagneGold)
-                        if (style.showRtCriticsRating && size < 2) add("RT $rtPct%" to if (isPolaroid) Color(0xFF5D534B) else CinarWarmStone)
-                        if (style.showMetacriticRating && size < 2) add("MC $mcPct" to if (isPolaroid) Color(0xFF5D534B) else CinarChampagneGold)
-                        if (style.showTmdbRating && size < 2) add("TMDB ${(item.rating * 10).toInt()}%" to if (isPolaroid) Color(0xFF161311) else CinarPureWhite)
-                        if (isEmpty()) add("★ ${String.format("%.1f", item.rating)}" to if (isPolaroid) Color(0xFF161311) else CinarChampagneGold)
-                    }.take(2)
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(top = 1.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        primaryPair.forEachIndexed { idx, (label, tint) ->
-                            if (idx > 0) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(2.5.dp)
-                                        .clip(CircleShape)
-                                        .background((if (isPolaroid) Color(0xFF5D534B) else CinarWarmStone).copy(alpha = 0.45f))
-                                )
-                            }
-                            Text(
-                                text = label,
-                                color = tint,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
                     }
                 }
             }

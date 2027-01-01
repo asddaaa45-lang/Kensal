@@ -225,12 +225,15 @@ fun CinarP2pConsentDialog(
                     ) {
                         Icon(
                             imageVector = if (rememberChoice) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                            contentDescription = CinarStrings.t("تذكر الموافقة لهذه الجلسة", "Remember consent for this session"),
+                            contentDescription = CinarStrings.t("تفعيل P2P دائماً لجميع الأفلام والمسلسلات", "Remember permanent P2P activation"),
                             tint = if (rememberChoice) CinarOliveSoft else CinarWarmStone,
                             modifier = Modifier.size(20.dp)
                         )
                         Text(
-                            text = CinarStrings.t("تفعيل P2P تلقائياً لباقي هذه الجلسة", "Keep P2P enabled for this session"),
+                            text = CinarStrings.t(
+                                "تفعيل P2P دائماً لجميع الأفلام والمسلسلات (مرة واحدة فقط)",
+                                "Enable P2P permanently for all movies & series (one-time)"
+                            ),
                             style = MaterialTheme.typography.labelMedium,
                             color = CinarPureWhite,
                             fontWeight = FontWeight.SemiBold

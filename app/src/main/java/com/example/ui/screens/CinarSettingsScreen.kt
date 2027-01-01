@@ -199,12 +199,25 @@ fun CinarSettingsScreen(
         }
     }
     var activeFilter by remember { mutableStateOf(SettingsFilterTab.ALL) }
+    var settingsSearchQuery by remember { mutableStateOf("") }
     var showResetConfirm by remember { mutableStateOf(false) }
 
     // Inline Accordion Expansion States
     var expandAppearance by remember { mutableStateOf(true) }
     var expandPlayback by remember { mutableStateOf(true) }
     var expandSystem by remember { mutableStateOf(true) }
+
+    val activePerfMode = remember(settings.reducedMotion, settings.playerSettings.dataSaver, settings.displaySettings.effectsLevel) {
+        when {
+            settings.playerSettings.dataSaver || settings.reducedMotion -> CinarPerformanceMode.SAVER
+            settings.displaySettings.effectsLevel.equals("high", true) && settings.playerSettings.ambientGlow -> CinarPerformanceMode.CINEMA
+            else -> CinarPerformanceMode.BALANCED
+        }
+    }
+    val qNorm = settingsSearchQuery.trim().lowercase()
+    val showAppearanceByQuery = qNorm.isEmpty() || listOf("مظهر", "خط", "بوستر", "أوبسيديان", "زيتي", "ترتيب", "حرق", "ذكاء", "theme", "font", "poster", "spoiler", "ai", "layout").any { it.contains(qNorm) || qNorm.contains(it) }
+    val showPlaybackByQuery = qNorm.isEmpty() || listOf("تشغيل", "مشغل", "تورنت", "صوت", "ترجمة", "تخطي", "vlc", "debrid", "كاش", "player", "torrent", "audio", "subtitle", "cache", "skip").any { it.contains(qNorm) || qNorm.contains(it) }
+    val showSystemByQuery = qNorm.isEmpty() || listOf("إضافة", "إضافات", "حساب", "ملف", "مكتبة", "لغة", "tmdb", "رمز", "بيانات", "فحص", "addon", "profile", "import", "language", "backup", "data", "guide").any { it.contains(qNorm) || qNorm.contains(it) }
 
     BackHandler(enabled = page != SettingsSubPage.INDEX) {
         page = SettingsSubPage.INDEX
@@ -538,6 +551,48 @@ fun CinarSettingsScreen(
                             }
                         }
 
+                        // 1.5 Instant Settings Search Bar & One-Tap Performance Mode
+                        item(key = "settings_search_and_perf") {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                CinarSettingsSearchBar(
+                                    query = settingsSearchQuery,
+                                    onQueryChange = { settingsSearchQuery = it }
+                                )
+                                CinarPerformanceProfilesCard(
+                                    activeMode = activePerfMode,
+                                    onSelectMode = { mode ->
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        when (mode) {
+                                            CinarPerformanceMode.CINEMA -> {
+                                                onSetReducedMotion(false)
+                                                onUpdateDisplay { it.copy(effectsLevel = "high", emojiIconGlowEnabled = true) }
+                                                onUpdatePlayer { it.copy(ambientGlow = true, dataSaver = false, lowNetworkMode = false, hdrCinemaMode = true) }
+                                            }
+                                            CinarPerformanceMode.BALANCED -> {
+                                                onSetReducedMotion(false)
+                                                onUpdateDisplay { it.copy(effectsLevel = "medium") }
+                                                onUpdatePlayer { it.copy(ambientGlow = true, dataSaver = false, lowNetworkMode = false) }
+                                            }
+                                            CinarPerformanceMode.SAVER -> {
+                                                onSetReducedMotion(true)
+                                                onUpdateDisplay { it.copy(effectsLevel = "low") }
+                                                onUpdatePlayer { it.copy(ambientGlow = false, dataSaver = true, lowNetworkMode = true) }
+                                            }
+                                        }
+                                    }
+                                )
+                                CinarStorageCacheCleanerCard(
+                                    onCleared = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onClearCache()
+                                    }
+                                )
+                            }
+                        }
+
                         // 2. Category Filter Tabs
                         item {
                             Row(
@@ -719,7 +774,7 @@ fun CinarSettingsScreen(
                         }
 
                         // 4. Accordion Group A: المظهر والبوسترات والترتيب
-                        if (activeFilter == SettingsFilterTab.ALL || activeFilter == SettingsFilterTab.APPEARANCE) {
+                        if ((activeFilter == SettingsFilterTab.ALL || activeFilter == SettingsFilterTab.APPEARANCE) && showAppearanceByQuery) {
                             item {
                                 CinarStaggeredReveal(index = 2) {
                                     SettingsAccordionCard(
@@ -747,7 +802,7 @@ fun CinarSettingsScreen(
                         }
 
                         // 5. Accordion Group B: التشغيل والترجمة
-                        if (activeFilter == SettingsFilterTab.ALL || activeFilter == SettingsFilterTab.PLAYBACK) {
+                        if ((activeFilter == SettingsFilterTab.ALL || activeFilter == SettingsFilterTab.PLAYBACK) && showPlaybackByQuery) {
                             item {
                                 CinarStaggeredReveal(index = 3) {
                                     SettingsAccordionCard(
@@ -805,7 +860,7 @@ fun CinarSettingsScreen(
                         }
 
                         // 6. Accordion Group C: الإضافات والحساب والبيانات
-                        if (activeFilter == SettingsFilterTab.ALL || activeFilter == SettingsFilterTab.SYSTEM) {
+                        if ((activeFilter == SettingsFilterTab.ALL || activeFilter == SettingsFilterTab.SYSTEM) && showSystemByQuery) {
                             item {
                                 CinarStaggeredReveal(index = 4) {
                                     SettingsAccordionCard(

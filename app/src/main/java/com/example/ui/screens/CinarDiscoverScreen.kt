@@ -93,11 +93,15 @@ import com.example.ui.components.CinarArtworkImage
 import com.example.ui.components.CinarGradientButton
 import com.example.ui.components.CinarLuxuryGlassCard
 import com.example.ui.components.CinarMetaPill
+import androidx.compose.foundation.lazy.rememberLazyListState
 import com.example.ui.components.CinarPosterCard
+import com.example.ui.components.CinarPosterPrefetchEffect
 import com.example.ui.components.CinarRatingPill
 import com.example.ui.components.CinarStaggeredReveal
 import com.example.ui.components.CinarTop10PosterCard
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.cinarIsolateHorizontalScroll
+import com.example.ui.components.cinarOutgoingSectionBlur
 import com.example.ui.components.cinarPressScale
 import com.example.ui.components.cinarShimmerSweep
 import com.example.ui.theme.CinarChampagneGold
@@ -109,6 +113,7 @@ import com.example.ui.theme.CinarSuccess
 import com.example.ui.theme.CinarWarmStone
 import com.example.ui.theme.LocalCinarAccentPrimary
 import com.example.ui.theme.LocalCinarAccentSecondary
+import com.example.ui.theme.LocalCinarReducedMotion
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -120,6 +125,7 @@ fun CinarDiscoverScreen(
     watchRooms: List<WatchRoomModel>,
     isSignedIn: Boolean,
     initialSubTab: String = "explore",
+    watchedIds: Set<String> = emptySet(),
     onSelectMood: (MoodPreset?) -> Unit,
     onItemClick: (MediaItem) -> Unit,
     onSwipeLike: (MediaItem, LibraryStatus) -> Unit,
@@ -130,6 +136,8 @@ fun CinarDiscoverScreen(
 ) {
     val accentPrimary = LocalCinarAccentPrimary.current
     val accentSecondary = LocalCinarAccentSecondary.current
+    val reducedMotion = LocalCinarReducedMotion.current
+    val discoverListState = rememberLazyListState()
     val haptic = LocalHapticFeedback.current
 
     var activeSubTab by remember(initialSubTab) { mutableStateOf(initialSubTab) }
@@ -172,6 +180,7 @@ fun CinarDiscoverScreen(
 
     CinarAmbientBackground(accentPrimary = accentPrimary, accentSecondary = accentSecondary) {
         LazyColumn(
+            state = discoverListState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 122.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
@@ -322,12 +331,21 @@ fun CinarDiscoverScreen(
                                         }
                                     }
                                 }
+                                val moodRowState = rememberLazyListState()
+                                CinarPosterPrefetchEffect(moodRowState, moodFiltered)
                                 LazyRow(
+                                    state = moodRowState,
                                     contentPadding = PaddingValues(horizontal = 16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.cinarIsolateHorizontalScroll()
                                 ) {
                                     items(moodFiltered.take(12), key = { "mood_${it.id}" }) { item ->
-                                        CinarPosterCard(item = item, onClick = { onItemClick(item) }, showMatchBadge = true)
+                                        CinarPosterCard(
+                                            item = item,
+                                            isWatched = item.id in watchedIds,
+                                            onClick = { onItemClick(item) },
+                                            showMatchBadge = true
+                                        )
                                     }
                                 }
                             }
@@ -395,12 +413,20 @@ fun CinarDiscoverScreen(
                                         }
                                     }
                                 }
+                                val decRowState = rememberLazyListState()
+                                CinarPosterPrefetchEffect(decRowState, decItems)
                                 LazyRow(
+                                    state = decRowState,
                                     contentPadding = PaddingValues(horizontal = 16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.cinarIsolateHorizontalScroll()
                                 ) {
                                     items(decItems.take(12), key = { "dec_${it.id}" }) { item ->
-                                        CinarPosterCard(item = item, onClick = { onItemClick(item) })
+                                        CinarPosterCard(
+                                            item = item,
+                                            isWatched = item.id in watchedIds,
+                                            onClick = { onItemClick(item) }
+                                        )
                                     }
                                 }
                             }
@@ -409,16 +435,27 @@ fun CinarDiscoverScreen(
 
                     // Hidden Gems
                     if (homeState.hiddenGems.isNotEmpty()) {
-                        item {
+                        item(key = "discover_hidden_gems") {
+                            val gemsRowState = rememberLazyListState()
+                            CinarPosterPrefetchEffect(gemsRowState, homeState.hiddenGems)
                             CinarStaggeredReveal(index = 4) {
-                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.cinarOutgoingSectionBlur(discoverListState, "discover_hidden_gems", reducedMotion)
+                                ) {
                                     SectionHeader(CinarStrings.t("جواهر مخفية", "Hidden Gems"))
                                     LazyRow(
+                                        state = gemsRowState,
                                         contentPadding = PaddingValues(horizontal = 16.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        modifier = Modifier.cinarIsolateHorizontalScroll()
                                     ) {
                                         items(homeState.hiddenGems, key = { "gem_${it.id}" }) { item ->
-                                            CinarPosterCard(item = item, onClick = { onItemClick(item) })
+                                            CinarPosterCard(
+                                                item = item,
+                                                isWatched = item.id in watchedIds,
+                                                onClick = { onItemClick(item) }
+                                            )
                                         }
                                     }
                                 }

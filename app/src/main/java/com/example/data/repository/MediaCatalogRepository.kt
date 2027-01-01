@@ -338,60 +338,21 @@ class MediaCatalogRepository(
             addAll(calendar.take(6))
         }.distinctBy { it.title.lowercase() }
 
-        // Fetch 3 crisp preview posters per streaming/anime studio in parallel (AniList GraphQL for anime avoids Jikan 429)
-        val studioPreviews = curatedStudios.map { studio ->
-            async {
-                val live = runCatching {
-                    when {
-                        studio.id == "crunchyroll" ->
-                            api.fetchAniListPopularSimulcast(limit = 12)
-                        studio.isAnimeStudio ->
-                            api.fetchAniListByStudio(studio.name, limit = 12)
-                                .ifEmpty { studio.jikanProducerId?.let { api.fetchAnimeByProducer(it) }.orEmpty() }
-                        studio.tmdbNetworkId != null ->
-                            api.fetchTmdbByNetwork(studio.tmdbNetworkId)
-                        studio.tmdbCompanyId != null ->
-                            api.fetchTmdbByCompany(studio.tmdbCompanyId)
-                        else -> emptyList()
-                    }
-                }.getOrDefault(emptyList())
-
-                if (live.size >= 4) {
-                    studioWorksCache[studio.id] = live.filter { !it.posterUrl.isNullOrBlank() }.distinctBy { it.id }
-                }
-                val livePosters = live.mapNotNull { it.posterUrl }.distinct().take(3)
-                if (livePosters.size >= 3) {
-                    studio.id to livePosters
-                } else {
-                    val queryMatches = studio.fallbackQueries.take(2).flatMap { q ->
-                        val poolHit = realArtworkPool.filter {
-                            it.title.contains(q, true) || it.originalTitle.contains(q, true)
-                        }
-                        if (poolHit.isNotEmpty()) poolHit
-                        else if (studio.isAnimeStudio) emptyList()
-                        else api.searchTmdbMulti(q).ifEmpty { api.searchTvMaze(q) }.take(2)
-                    }
-                    val safetyPool = if (studio.isAnimeStudio) enrichedAnime else (enrichedTrending + enrichedMovies)
-                    val combined = (live + queryMatches + safetyPool.take(3))
-                        .mapNotNull { it.posterUrl?.takeIf { u -> u.isNotBlank() } }
-                        .distinct()
-                        .take(3)
-                    studio.id to combined
-                }
+        // Build instant 0ms studio previews from already-loaded realArtworkPool so Home renders immediately
+        val instantStudioPreviews = curatedStudios.associate { studio ->
+            val safetyPool = if (studio.isAnimeStudio) enrichedAnime else (enrichedTrending + enrichedMovies)
+            val matched = studio.fallbackQueries.flatMap { q ->
+                realArtworkPool.filter { it.title.contains(q, true) || it.originalTitle.contains(q, true) }
             }
-        }.associate { it.await() }
-
-        val heroWithLogos = heroItems.map { hero ->
-            async {
-                val tid = hero.tmdbId ?: return@async hero
-                val isMov = hero.type == MediaType.MOVIE
-                val logo = api.fetchTmdbTitleLogo(tid, isMovie = isMov, preferArabic = true)
-                if (logo != null) hero.copy(titleLogoUrl = logo) else hero
-            }
-        }.map { it.await() }
+            val posters = (matched + safetyPool)
+                .mapNotNull { it.posterUrl?.takeIf { u -> u.isNotBlank() } }
+                .distinct()
+                .take(3)
+            studio.id to posters
+        }
 
         CatalogSnapshot(
-            heroItems = heroWithLogos,
+            heroItems = heroItems,
             trendingShows = enrichedTrending.filter { !it.posterUrl.isNullOrBlank() }.take(20),
             popularMovies = enrichedMovies.filter { !it.posterUrl.isNullOrBlank() }.take(18),
             topRatedMovies = enrichedTopMovies.filter { !it.posterUrl.isNullOrBlank() }.take(10),
@@ -407,10 +368,117 @@ class MediaCatalogRepository(
             hiddenGems = hiddenGems,
             upcomingCalendar = mergedCalendar,
             collections = collections,
-            studioPreviewPosters = studioPreviews,
+            studioPreviewPosters = instantStudioPreviews,
             isLiveLoaded = isTmdbActive || rawShows.isNotEmpty() || rawTopAnime.isNotEmpty(),
             isTmdbActive = isTmdbActive
         )
+    }
+
+    /**
+     * Non-blocking background hydration executed AFTER Home already displays posters:
+     * 1. Upgrades TMDB posters to Arabic artwork when preferArabicPosters = true.
+     * 2. Fetches high-res hero title logos (Arabic first).
+     * 3. Hydrates live 3-poster studio collages without blocking initial Home load.
+     */
+    suspend fun hydrateHomeExtras(
+        snapshot: CatalogSnapshot,
+        preferArabicPosters: Boolean = true
+    ): CatalogSnapshot = coroutineScope {
+        suspend fun upgradeArabicList(items: List<MediaItem>, maxCount: Int): List<MediaItem> {
+            if (!preferArabicPosters || !api.hasTmdbKey() || items.isEmpty()) return items
+            val head = items.take(maxCount).map { item ->
+                async {
+                    val tid = item.tmdbId ?: return@async item
+                    val arPoster = api.fetchTmdbArabicPosterUrl(tid, isMovie = item.type == MediaType.MOVIE)
+                    if (!arPoster.isNullOrBlank()) item.copy(posterUrl = arPoster) else item
+                }
+            }.map { it.await() }
+            return head + items.drop(maxCount)
+        }
+
+        val heroDef = async {
+            snapshot.heroItems.map { hero ->
+                async {
+                    val tid = hero.tmdbId ?: return@async hero
+                    val isMov = hero.type == MediaType.MOVIE
+                    val logoDef = async { api.fetchTmdbTitleLogo(tid, isMovie = isMov, preferArabic = preferArabicPosters) }
+                    val arPosterDef = async {
+                        if (preferArabicPosters) api.fetchTmdbArabicPosterUrl(tid, isMovie = isMov) else null
+                    }
+                    val logo = logoDef.await()
+                    val arPoster = arPosterDef.await()
+                    hero.copy(
+                        titleLogoUrl = logo ?: hero.titleLogoUrl,
+                        posterUrl = arPoster ?: hero.posterUrl
+                    )
+                }
+            }.map { it.await() }
+        }
+        val trendingDef = async { upgradeArabicList(snapshot.trendingShows, 20) }
+        val popularDef = async { upgradeArabicList(snapshot.popularMovies, 18) }
+        val topMovDef = async { upgradeArabicList(snapshot.topRatedMovies, 10) }
+        val topSeriesDef = async { upgradeArabicList(snapshot.topRatedSeries, 10) }
+        val classicsDef = async { upgradeArabicList(snapshot.classics, 15) }
+        val upcomingDef = async { upgradeArabicList(snapshot.upcomingMovies, 15) }
+
+        val realArtworkPool = (snapshot.popularMovies + snapshot.trendingShows + snapshot.topAnime + snapshot.animeMovies)
+            .filter { !it.posterUrl.isNullOrBlank() || !it.backdropUrl.isNullOrBlank() }
+            .distinctBy { it.id }
+
+        val studiosDef = async {
+            curatedStudios.map { studio ->
+                async {
+                    val live = runCatching {
+                        when {
+                            studio.id == "crunchyroll" ->
+                                api.fetchAniListPopularSimulcast(limit = 12)
+                            studio.isAnimeStudio ->
+                                api.fetchAniListByStudio(studio.name, limit = 12)
+                                    .ifEmpty { studio.jikanProducerId?.let { api.fetchAnimeByProducer(it) }.orEmpty() }
+                            studio.tmdbNetworkId != null ->
+                                api.fetchTmdbByNetwork(studio.tmdbNetworkId)
+                            studio.tmdbCompanyId != null ->
+                                api.fetchTmdbByCompany(studio.tmdbCompanyId)
+                            else -> emptyList()
+                        }
+                    }.getOrDefault(emptyList())
+                    if (live.size >= 4) {
+                        studioWorksCache[studio.id] = live.filter { !it.posterUrl.isNullOrBlank() }.distinctBy { it.id }
+                    }
+                    val livePosters = live.mapNotNull { it.posterUrl }.distinct().take(3)
+                    if (livePosters.size >= 3) {
+                        studio.id to livePosters
+                    } else {
+                        val existing = snapshot.studioPreviewPosters[studio.id].orEmpty()
+                        val safetyPool = if (studio.isAnimeStudio) snapshot.topAnime else realArtworkPool
+                        val merged = (livePosters + existing + safetyPool.mapNotNull { it.posterUrl })
+                            .distinct()
+                            .take(3)
+                        studio.id to merged
+                    }
+                }
+            }.associate { it.await() }
+        }
+
+        val hydrated = snapshot.copy(
+            heroItems = heroDef.await(),
+            trendingShows = trendingDef.await(),
+            popularMovies = popularDef.await(),
+            topRatedMovies = topMovDef.await(),
+            topRatedSeries = topSeriesDef.await(),
+            classics = classicsDef.await(),
+            upcomingMovies = upcomingDef.await(),
+            studioPreviewPosters = studiosDef.await()
+        )
+        // Warm Coil memory/disk cache for rapid zero-jank scrolling on Home
+        val warmUrls = buildList {
+            hydrated.heroItems.forEach { it.backdropUrl?.let(::add); it.posterUrl?.let(::add) }
+            hydrated.trendingShows.take(12).forEach { it.posterUrl?.let(::add) }
+            hydrated.popularMovies.take(12).forEach { it.posterUrl?.let(::add) }
+            hydrated.topAnime.take(10).forEach { it.posterUrl?.let(::add) }
+        }
+        com.example.core.TmdbImageOptimizer.preloadPosters(warmUrls, targetWidthPx = 342, isBackdrop = false)
+        hydrated
     }
 
     suspend fun fetchTitleLogo(item: MediaItem, preferArabic: Boolean = true): String? {
@@ -461,6 +529,24 @@ class MediaCatalogRepository(
             }
             else -> emptyList()
         }
+    }
+
+    suspend fun loadCrewCreditsFor(item: MediaItem): List<com.example.core.CrewCredit> {
+        val live = item.tmdbId?.let { api.fetchTmdbCrewCredits(it, item.type == MediaType.MOVIE) }.orEmpty()
+        if (live.isNotEmpty()) return live
+        return buildList {
+            if (item.director.isNotBlank()) {
+                add(com.example.core.CrewCredit("director", "إخراج", "Director", listOf(item.director)))
+            }
+            if (item.writer.isNotBlank()) {
+                add(com.example.core.CrewCredit("writer", "سيناريو", "Writer", listOf(item.writer)))
+            }
+        }
+    }
+
+    suspend fun loadCollectionPartsFor(item: MediaItem): com.example.core.FranchiseCollection? {
+        val tid = item.tmdbId ?: return null
+        return api.fetchTmdbCollectionParts(tid, item.type == MediaType.MOVIE)
     }
 
     suspend fun loadPersonWorks(personId: Int): List<MediaItem> = api.fetchTmdbPersonWorks(personId)
@@ -541,34 +627,36 @@ class MediaCatalogRepository(
         return null
     }
 
-    suspend fun resolveTrailerUrl(item: MediaItem): String? {
-        val existing = item.trailerUrl?.trim()
-        if (!existing.isNullOrBlank() && (existing.contains("youtube", ignoreCase = true) || existing.contains("youtu.be", ignoreCase = true))) {
-            return existing
-        }
+    suspend fun resolveTrailerCandidates(item: MediaItem): List<String> = coroutineScope {
+        val candidates = linkedSetOf<String>()
+        item.trailerUrl?.trim()?.takeIf {
+            it.isNotBlank() && (it.contains("youtube", true) || it.contains("youtu.be", true) || it.contains(".mp4", true) || it.contains(".m3u8", true))
+        }?.let { candidates.add(it) }
+
         val tmdbId = item.tmdbId
         if (tmdbId != null) {
-            val fromTmdb = api.fetchTmdbTrailerUrl(tmdbId, item.type == MediaType.MOVIE)
-            if (!fromTmdb.isNullOrBlank()) return fromTmdb
+            api.fetchTmdbTrailerUrls(tmdbId, item.type == MediaType.MOVIE).forEach { candidates.add(it) }
         }
-        if (item.type == MediaType.ANIME || item.malId != null) {
-            val animeMatch = runCatching { api.searchAnime(item.originalTitle.ifBlank { item.title }) }.getOrDefault(emptyList())
-            val yt = animeMatch.firstNotNullOfOrNull { candidate ->
-                candidate.trailerUrl?.takeIf { it.contains("youtube", true) || it.contains("youtu.be", true) }
-            }
-            if (!yt.isNullOrBlank()) return yt
+        if (candidates.size < 2 && (item.type == MediaType.ANIME || item.malId != null)) {
+            val animeHits = runCatching { api.searchAnime(item.originalTitle.ifBlank { item.title }) }.getOrDefault(emptyList())
+            animeHits.mapNotNull { it.trailerUrl?.takeIf { u -> u.contains("youtube", true) || u.contains("youtu.be", true) } }
+                .forEach { candidates.add(it) }
         }
-        // Final fallback: search TMDB by title if item originated from TVMaze without tmdbId
-        if (tmdbId == null && api.hasTmdbKey()) {
+        if (candidates.isEmpty() && tmdbId == null && api.hasTmdbKey()) {
             val tmdbHits = runCatching { api.searchTmdbMulti(item.originalTitle.ifBlank { item.title }) }.getOrDefault(emptyList())
             val matched = tmdbHits.firstOrNull { it.tmdbId != null }
             if (matched?.tmdbId != null) {
-                val fromSearch = api.fetchTmdbTrailerUrl(matched.tmdbId, matched.type == MediaType.MOVIE)
-                if (!fromSearch.isNullOrBlank()) return fromSearch
+                api.fetchTmdbTrailerUrls(matched.tmdbId, matched.type == MediaType.MOVIE).forEach { candidates.add(it) }
             }
         }
-        return existing?.takeIf { it.startsWith("http") }
+        if (candidates.isEmpty()) {
+            item.trailerUrl?.trim()?.takeIf { it.startsWith("http") }?.let { candidates.add(it) }
+        }
+        candidates.toList()
     }
+
+    suspend fun resolveTrailerUrl(item: MediaItem): String? =
+        resolveTrailerCandidates(item).firstOrNull()
 
     suspend fun resolveSources(
         item: MediaItem,

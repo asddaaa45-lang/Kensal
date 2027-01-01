@@ -62,6 +62,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -344,6 +345,13 @@ fun CinarAppearanceStudioScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item { StudioTopBar("المظهر والخطوط", "باليتات هادئة فاخرة، خلفيات أوبسيديان، وخطوط عربية أصلية", onBack) }
+
+            item(key = "quick_theme_palettes") {
+                CinarQuickThemePalettesRow(
+                    displaySettings = displaySettings,
+                    onUpdate = onUpdate
+                )
+            }
 
             // Live Typography & Luxury Palette Preview Stage
             item {
@@ -755,6 +763,7 @@ fun CinarSetupCodeScreen(
                         maxLines = 3,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    CinarSetupCodeStatusBadge(inputCode = inputCode)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         OutlinedButton(
                             onClick = {
@@ -769,11 +778,13 @@ fun CinarSetupCodeScreen(
                             Spacer(Modifier.width(5.dp))
                             Text("لصق")
                         }
+                        val validCode = isValidCinarSetupCode(inputCode)
                         Button(
-                            onClick = { if (inputCode.isNotBlank()) onImportCode(inputCode) },
+                            onClick = { if (validCode) onImportCode(inputCode.trim()) },
+                            enabled = validCode,
                             colors = ButtonDefaults.buttonColors(containerColor = accentSecondary, contentColor = CinarPureWhite),
                             shape = RoundedCornerShape(50),
-                            modifier = Modifier.weight(1f).height(48.dp)
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("setup_code_apply_btn")
                         ) {
                             Text("تطبيق الرمز", color = CinarPureWhite, fontWeight = FontWeight.Bold)
                         }

@@ -415,6 +415,7 @@ fun CinarAddonGuideScreen(
                                         ),
                                         modifier = Modifier.fillMaxWidth().testTag("guide_manifest_input")
                                     )
+                                    CinarManifestUrlStatusBadge(manifestUrl = manifestUrl)
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                         val pasteInteraction = remember { MutableInteractionSource() }
                                         OutlinedButton(

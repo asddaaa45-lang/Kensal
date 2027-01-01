@@ -22,15 +22,20 @@ class TorrentDataSource : BaseDataSource(/* isNetwork = */ true) {
     private var raf: RandomAccessFile? = null
     private var readPosition: Long = 0L
     private var bytesRemaining: Long = 0L
+    private var opened: Boolean = false
     private val closedFlag = AtomicBoolean(false)
 
     override fun open(dataSpec: DataSpec): Long {
         closedFlag.set(false)
+        opened = false
         currentUri = dataSpec.uri
         transferInitializing(dataSpec)
 
         val file = TorrentEngine.getActiveLocalFile()
             ?: throw IOException("No active torrent video file available")
+        if (!file.exists()) {
+            throw IOException("Torrent video file does not exist yet")
+        }
         val fileSize = TorrentEngine.getActiveFileSize().takeIf { it > 0L } ?: file.length()
         if (fileSize <= 0L) {
             throw IOException("Torrent video size is not ready yet")
@@ -41,49 +46,63 @@ class TorrentDataSource : BaseDataSource(/* isNetwork = */ true) {
             throw EOFException("Seek position ($startPos) exceeds file size ($fileSize)")
         }
 
+        if (TorrentEngine.isCancelledOrInactive()) {
+            throw IOException("Torrent session stopped")
+        }
+
         // Trigger immediate piece priority around the requested seek offset before reading
         TorrentEngine.prioritizeForReadPosition(startPos)
         if (!TorrentEngine.awaitByteAvailable(startPos, isCancelled = { closedFlag.get() })) {
             throw IOException("Timed out waiting for torrent piece at offset $startPos")
         }
 
-        val opened = RandomAccessFile(file, "r")
-        opened.seek(startPos)
-        raf = opened
+        val fileHandle = try {
+            RandomAccessFile(file, "r").apply { seek(startPos) }
+        } catch (t: Throwable) {
+            throw IOException("Unable to open torrent file for streaming", t)
+        }
+        raf = fileHandle
         readPosition = startPos
         bytesRemaining = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
-            minOf(dataSpec.length, fileSize - startPos)
+            minOf(dataSpec.length, fileSize - startPos).coerceAtLeast(0L)
         } else {
-            fileSize - startPos
+            (fileSize - startPos).coerceAtLeast(0L)
         }
+        opened = true
         transferStarted(dataSpec)
         return bytesRemaining
     }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         if (length == 0) return 0
-        if (bytesRemaining == 0L) return C.RESULT_END_OF_INPUT
-        if (closedFlag.get()) return C.RESULT_END_OF_INPUT
+        if (bytesRemaining <= 0L) return C.RESULT_END_OF_INPUT
+        if (closedFlag.get() || TorrentEngine.isCancelledOrInactive()) return C.RESULT_END_OF_INPUT
 
         val handleRaf = raf ?: throw IOException("TorrentDataSource is not open")
         val bytesToRead = minOf(length.toLong(), bytesRemaining).toInt()
+        if (bytesToRead <= 0) return C.RESULT_END_OF_INPUT
 
         // Ensure current target piece is actually downloaded and verified on disk
         if (!TorrentEngine.awaitByteAvailable(readPosition, isCancelled = { closedFlag.get() })) {
-            if (closedFlag.get()) return C.RESULT_END_OF_INPUT
+            if (closedFlag.get() || TorrentEngine.isCancelledOrInactive()) return C.RESULT_END_OF_INPUT
             throw IOException("Insufficient torrent seeders or network interrupted while buffering")
         }
 
         val readCount = synchronized(this) {
-            if (closedFlag.get()) return C.RESULT_END_OF_INPUT
-            handleRaf.seek(readPosition)
-            handleRaf.read(buffer, offset, bytesToRead)
+            if (closedFlag.get() || raf == null) return C.RESULT_END_OF_INPUT
+            try {
+                handleRaf.seek(readPosition)
+                handleRaf.read(buffer, offset, bytesToRead)
+            } catch (ioe: IOException) {
+                if (closedFlag.get()) return C.RESULT_END_OF_INPUT
+                throw ioe
+            }
         }
-        if (readCount == -1) {
+        if (readCount <= 0) {
             return C.RESULT_END_OF_INPUT
         }
         readPosition += readCount
-        bytesRemaining -= readCount
+        bytesRemaining = (bytesRemaining - readCount).coerceAtLeast(0L)
         bytesTransferred(readCount)
         return readCount
     }
@@ -93,12 +112,18 @@ class TorrentDataSource : BaseDataSource(/* isNetwork = */ true) {
     override fun close() {
         closedFlag.set(true)
         currentUri = null
-        val toClose = raf
-        raf = null
+        val toClose = synchronized(this) {
+            val f = raf
+            raf = null
+            f
+        }
         if (toClose != null) {
             runCatching { toClose.close() }
         }
-        transferEnded()
+        if (opened) {
+            opened = false
+            transferEnded()
+        }
     }
 
     class Factory : DataSource.Factory {

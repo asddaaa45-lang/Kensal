@@ -288,7 +288,21 @@ fun CinarAddonHubScreen(
 
             // Live Addon Health & Catalog Summary Strip
             if (addons.isNotEmpty()) {
-                val activeCount = addons.count { it.enabled }
+                val healthReport = analyzeAddonsHealth(addons)
+                if (healthReport.duplicateIds.isNotEmpty()) {
+                    item(key = "addon_duplicates_warning") {
+                        CinarAddonDuplicatesBanner(
+                            duplicateCount = healthReport.duplicateIds.size,
+                            onRemoveDuplicates = {
+                                healthReport.duplicateIds.forEach { dupId ->
+                                    addons.firstOrNull { it.id == dupId }?.let(onDelete)
+                                }
+                            },
+                            modifier = Modifier.padding(horizontal = 16.dp)
+                        )
+                    }
+                }
+                val activeCount = healthReport.activeCount
                 val healthyCount = addons.count {
                     it.lastStatus.equals("Healthy", ignoreCase = true) ||
                         it.id.equals("org.stremio.opensubtitlesv3", ignoreCase = true)

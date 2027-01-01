@@ -176,6 +176,7 @@ fun CinarAiScreen(
 
     val modes = listOf(
         Triple("ask", "✨", CinarStrings.t("اسأل سينار", "Ask CINAR")),
+        Triple("compare", "⚖️", CinarStrings.t("مقارنة عملين", "Compare")),
         Triple("scene", "🎬", CinarStrings.t("ابحث بمشهد", "Scene Finder")),
         Triple("blind", "🎭", CinarStrings.t("الاختيار الأعمى", "Blind Pick")),
         Triple("duo", "👥", CinarStrings.t("ذوق شخصين", "Smart Duo")),
@@ -452,6 +453,17 @@ fun CinarAiScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 when (mode) {
+                    "compare" -> {
+                        item(key = "ai_compare_form") {
+                            CinarAiCompareCard(
+                                onCompare = { a, b ->
+                                    val prompt = buildMovieComparisonPrompt(a, b, isArabicUi)
+                                    mode = "ask"
+                                    onSendPrompt(prompt, "ask")
+                                }
+                            )
+                        }
+                    }
                     "blind" -> {
                         item {
                             CinarLuxuryGlassCard(

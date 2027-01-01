@@ -28,9 +28,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -44,11 +47,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChildCare
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -64,6 +69,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -89,8 +95,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import androidx.compose.animation.core.FastOutSlowInEasing
 import com.example.core.AnimeFranchise
 import com.example.core.CinarStrings
+import com.example.core.LocalIsArabic
 import com.example.core.RealAvatarCategory
 import com.example.core.RealAvatarOption
 import com.example.data.local.UserProfileEntity
@@ -123,8 +131,17 @@ import com.example.ui.theme.CinarWarmStone
 import com.example.ui.theme.LocalCinarAccentPrimary
 import com.example.ui.theme.LocalCinarAccentSecondary
 
-private val profileGenreChoices = listOf(
-    "دراما", "أكشن", "خيال علمي", "غموض", "إثارة", "أنمي", "رعب", "كوميديا", "وثائقي", "فانتازيا"
+private val profileGenreOptions = listOf(
+    "دراما" to "Drama",
+    "أكشن" to "Action",
+    "خيال علمي" to "Sci-Fi",
+    "غموض" to "Mystery",
+    "إثارة" to "Thriller",
+    "أنمي" to "Anime",
+    "رعب" to "Horror",
+    "كوميديا" to "Comedy",
+    "وثائقي" to "Documentary",
+    "فانتازيا" to "Fantasy"
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -157,8 +174,7 @@ fun CinarProfilesScreen(
     onLoadFranchise: (AnimeFranchise) -> Unit = {},
     onPreloadFranchises: () -> Unit = {}
 ) {
-    if (canDismiss) BackHandler { onBack() }
-
+    val isArabic = LocalIsArabic.current
     val accentPrimary = LocalCinarAccentPrimary.current
     val accentSecondary = LocalCinarAccentSecondary.current
     val haptic = LocalHapticFeedback.current
@@ -169,6 +185,14 @@ fun CinarProfilesScreen(
     var pinInput by remember { mutableStateOf("") }
     var pinError by remember { mutableStateOf(false) }
     var enteringProfile by remember { mutableStateOf<UserProfileEntity?>(null) }
+
+    BackHandler(enabled = showEditor || pinPromptProfile != null || canDismiss) {
+        when {
+            showEditor -> showEditor = false
+            pinPromptProfile != null -> pinPromptProfile = null
+            canDismiss -> onBack()
+        }
+    }
 
     LaunchedEffect(enteringProfile) {
         val target = enteringProfile ?: return@LaunchedEffect
@@ -721,7 +745,7 @@ fun CinarProfilesScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        if (pinInput == target.pinCode) {
+                        if (verifyProfilePin(target.pinCode, pinInput)) {
                             pinPromptProfile = null
                             onSelectProfile(target)
                         } else {
@@ -740,9 +764,10 @@ fun CinarProfilesScreen(
         )
     }
 
-    // Create / Edit Profile Modal Sheet
+    // Create / Edit Profile Studio Modal Sheet
     if (showEditor) {
         val editing = editorTarget
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         var displayName by remember(editing?.id) { mutableStateOf(editing?.displayName ?: "") }
         var username by remember(editing?.id) { mutableStateOf(editing?.username ?: "") }
         var bio by remember(editing?.id) { mutableStateOf(editing?.bio ?: "") }
@@ -752,26 +777,39 @@ fun CinarProfilesScreen(
         var pinCode by remember(editing?.id) { mutableStateOf(editing?.pinCode ?: "") }
         var isKidsMode by remember(editing?.id) { mutableStateOf(editing?.isKidsMode ?: false) }
         var monthlyGoal by remember(editing?.id) { mutableIntStateOf(editing?.monthlyGoal ?: 12) }
-        val selectedGenres = remember(editing?.id) {
+        var nameError by remember(editing?.id) { mutableStateOf(false) }
+        val selectedGenres = remember(editing?.id, isArabic) {
             mutableStateListOf<String>().apply {
-                addAll(editing?.favoriteGenresCsv?.split(",")?.filter { it.isNotBlank() } ?: listOf("دراما", "خيال علمي"))
+                val existingGenres = editing?.favoriteGenresCsv?.split(",")?.map { it.trim() }?.filter { it.isNotBlank() }
+                if (!existingGenres.isNullOrEmpty()) {
+                    addAll(existingGenres)
+                } else {
+                    addAll(if (isArabic) listOf("دراما", "خيال علمي") else listOf("Drama", "Sci-Fi"))
+                }
             }
         }
 
         val sheetIsDark = MaterialTheme.colorScheme.background.luminance() < 0.45f
         ModalBottomSheet(
             onDismissRequest = { showEditor = false },
+            sheetState = sheetState,
             containerColor = if (sheetIsDark) Color(0xFF0C0E0C) else MaterialTheme.colorScheme.surface
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .imePadding()
                     .cinarQuietTexture(alpha = if (sheetIsDark) 0.045f else 0.03f, isDark = sheetIsDark)
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
                     CinarObsidianGlowText(
                         text = if (editing == null) {
                             CinarStrings.t("استوديو إنشاء البروفايل", "Profile Creation Studio")
@@ -783,29 +821,61 @@ fun CinarProfilesScreen(
                         glowOlive = CinarOliveSoft,
                         glowStone = CinarWarmStone
                     )
+                    CinarMetaPill(
+                        text = if (editing == null) CinarStrings.t("جديد", "NEW") else CinarStrings.t("تعديل", "EDIT"),
+                        accent = CinarOliveSoft
+                    )
                 }
 
-                // Live Gallery Preview Card reacting instantly to user edits (Obsidian + Olive Stone glow)
+                // Live Gallery Pass Card reacting instantly to user edits
+                val readinessScore = (
+                    (if (displayName.isNotBlank()) 35 else 0) +
+                        (if (pickedPhotoUri != null || selectedRemoteUrl != null || selectedAvatar != "avatar_nuvio_royal") 25 else 10) +
+                        (if (selectedGenres.isNotEmpty()) 25 else 0) +
+                        (if (username.isNotBlank() || bio.isNotBlank() || pinCode.length == 4) 15 else 0)
+                    ).coerceIn(10, 100)
+                val animatedReadiness by animateFloatAsState(
+                    targetValue = readinessScore / 100f,
+                    animationSpec = tween(400, easing = FastOutSlowInEasing),
+                    label = "profile_sheet_readiness"
+                )
                 CinarLuxuryGlassCard(
-                    shape = RoundedCornerShape(22.dp),
+                    shape = RoundedCornerShape(24.dp),
                     accentPrimary = CinarOliveSoft,
                     accentSecondary = CinarWarmStone,
-                    containerColor = Color(0xFF10130F),
+                    containerColor = Color(0xFF0A0D0A),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .cinarAnimatedLuxuryBorder(cornerRadius = 22.dp, borderWidth = 1.4.dp)
+                        .cinarAnimatedLuxuryBorder(cornerRadius = 24.dp, borderWidth = 1.4.dp)
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(
                                 Brush.horizontalGradient(
-                                    listOf(CinarOliveMuted.copy(alpha = 0.22f), Color.Transparent)
+                                    listOf(CinarOliveMuted.copy(alpha = 0.24f), Color.Transparent)
                                 )
                             )
-                            .padding(14.dp),
+                            .padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = CinarStrings.t("بطاقة عضو سينار • CINAR PASS", "CINAR MEMBER PASS"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CinarChampagneGold,
+                                fontWeight = FontWeight.Bold
+                            )
+                            CinarMetaPill(
+                                text = CinarStrings.t("جاهزية $readinessScore%", "$readinessScore% Ready"),
+                                accent = if (readinessScore >= 85) CinarOliveSoft else CinarWarmStone,
+                                onArtwork = true
+                            )
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -813,10 +883,10 @@ fun CinarProfilesScreen(
                         ) {
                             CinarProfileAvatar(
                                 avatarResName = selectedAvatar,
-                                avatarFilePath = editing?.avatarFilePath,
+                                avatarFilePath = if (pickedPhotoUri != null || selectedRemoteUrl != null) null else editing?.avatarFilePath,
                                 avatarRemoteUrl = selectedRemoteUrl ?: pickedPhotoUri?.toString(),
                                 contentDescription = displayName.ifBlank { "Preview" },
-                                sizeDp = 66.dp,
+                                sizeDp = 68.dp,
                                 borderWidth = 2.dp,
                                 glowRing = true
                             )
@@ -851,6 +921,22 @@ fun CinarProfilesScreen(
                                     )
                                 }
                             }
+                            CinarGlowEmoji(emoji = if (isKidsMode) "🧸" else "🎬", sizeSp = 20)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(Color.White.copy(alpha = 0.10f))
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(animatedReadiness)
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(Brush.horizontalGradient(listOf(CinarOliveMuted, CinarOliveSoft, CinarPureWhite)))
+                            )
                         }
                         if (selectedGenres.isNotEmpty()) {
                             FlowRow(
@@ -858,7 +944,7 @@ fun CinarProfilesScreen(
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 selectedGenres.take(4).forEach { g ->
-                                    CinarMetaPill(g, accent = CinarOliveSoft)
+                                    CinarMetaPill(g, accent = CinarOliveSoft, onArtwork = true)
                                 }
                             }
                         }
@@ -910,14 +996,23 @@ fun CinarProfilesScreen(
 
                 OutlinedTextField(
                     value = displayName,
-                    onValueChange = { displayName = it.take(30) },
-                    label = { Text(CinarStrings.t("الاسم", "Display Name")) },
+                    onValueChange = { displayName = it.take(30); nameError = false },
+                    label = { Text(CinarStrings.t("الاسم *", "Display Name *")) },
                     placeholder = { Text(CinarStrings.t("اكتب اسمك هنا", "Type your name")) },
+                    leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null) },
+                    isError = nameError,
                     singleLine = true,
                     shape = fieldShape,
                     colors = fieldColors,
                     modifier = Modifier.fillMaxWidth().testTag("profile_name_field")
                 )
+                if (nameError) {
+                    Text(
+                        text = CinarStrings.t("فضلاً اكتب اسماً للبروفايل", "Please enter a profile name"),
+                        color = CinarDanger,
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
 
                 OutlinedTextField(
                     value = username,
@@ -941,10 +1036,54 @@ fun CinarProfilesScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
 
+                val bioSuggestions = remember(isArabic) {
+                    if (isArabic) listOf(
+                        "سهرة هادئة مع روائع السينما" to "quiet_cinema",
+                        "عاشق الغموض والنهايات الصادمة" to "noir_sleuth",
+                        "عالم الأنمي وجودة المشاهدة" to "anime_studio"
+                    ) else listOf(
+                        "Quiet nights & curated films" to "quiet_cinema",
+                        "Mind-bending noir & twists" to "noir_sleuth",
+                        "Anime crafts & clean streams" to "anime_studio"
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    Surface(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            val pick = bioSuggestions.random()
+                            bio = pick.first
+                            if (username.isBlank()) username = pick.second
+                        },
+                        shape = RoundedCornerShape(50),
+                        color = Color(0xFF1A2216),
+                        border = BorderStroke(0.9.dp, CinarOliveSoft.copy(alpha = 0.45f)),
+                        modifier = Modifier.height(48.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(Icons.Rounded.Casino, contentDescription = null, tint = CinarOliveSoft, modifier = Modifier.size(16.dp))
+                            Text(
+                                text = CinarStrings.t("اقترح لي معرّف ونبذة", "Suggest handle & bio"),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = CinarPureWhite
+                            )
+                        }
+                    }
+                }
+
                 OutlinedTextField(
                     value = pinCode,
                     onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) pinCode = it },
                     label = { Text(CinarStrings.t("رمز قفل البروفايل (اختياري - 4 أرقام)", "Optional 4-digit PIN")) },
+                    leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     singleLine = true,
@@ -956,7 +1095,7 @@ fun CinarProfilesScreen(
                 CinarLuxuryGlassCard(shape = RoundedCornerShape(18.dp)) {
                     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().height(48.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
@@ -1026,17 +1165,24 @@ fun CinarProfilesScreen(
                     style = cinarOliveStoneGlowText(MaterialTheme.typography.labelMedium, isDarkSurface = sheetIsDark),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                val profilePresets = listOf(
-                    Triple("⚡" to CinarStrings.t("أنمي", "Anime"), listOf("أنمي", "أكشن", "فانتازيا"), 18),
-                    Triple("🕵️" to CinarStrings.t("غموض", "Mystery"), listOf("غموض", "إثارة", "دراما"), 14),
-                    Triple("🚀" to CinarStrings.t("خيال علمي", "Sci-Fi"), listOf("خيال علمي", "فانتازيا", "إثارة"), 12),
-                    Triple("🌙" to CinarStrings.t("كلاسيكي هادئ", "Quiet"), listOf("دراما", "كوميديا", "وثائقي"), 8)
-                )
+                val profilePresets = remember(isArabic) {
+                    if (isArabic) listOf(
+                        Triple("⚡" to "أنمي", listOf("أنمي", "أكشن", "فانتازيا"), 18),
+                        Triple("🕵️" to "غموض", listOf("غموض", "إثارة", "دراما"), 14),
+                        Triple("🚀" to "خيال علمي", listOf("خيال علمي", "فانتازيا", "إثارة"), 12),
+                        Triple("🌙" to "كلاسيكي هادئ", listOf("دراما", "كوميديا", "وثائقي"), 8)
+                    ) else listOf(
+                        Triple("⚡" to "Anime", listOf("Anime", "Action", "Fantasy"), 18),
+                        Triple("🕵️" to "Mystery", listOf("Mystery", "Thriller", "Drama"), 14),
+                        Triple("🚀" to "Sci-Fi", listOf("Sci-Fi", "Fantasy", "Thriller"), 12),
+                        Triple("🌙" to "Quiet", listOf("Drama", "Comedy", "Documentary"), 8)
+                    )
+                }
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.cinarIsolateHorizontalScroll()
                 ) {
-                    items(profilePresets) { (emojiAndTitle, listGenres, goal) ->
+                    items(profilePresets, key = { it.first.second }) { (emojiAndTitle, listGenres, goal) ->
                         val (presetEmoji, title) = emojiAndTitle
                         val active = selectedGenres.toSet() == listGenres.toSet()
                         val chipFg = if (active) CinarPureWhite else MaterialTheme.colorScheme.onSurface
@@ -1082,14 +1228,20 @@ fun CinarProfilesScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    profileGenreChoices.forEach { genre ->
-                        val chosen = selectedGenres.contains(genre)
+                    profileGenreOptions.forEach { (arGenre, enGenre) ->
+                        val label = if (isArabic) arGenre else enGenre
+                        val chosen = selectedGenres.contains(label) || selectedGenres.contains(arGenre) || selectedGenres.contains(enGenre)
                         FilterChip(
                             selected = chosen,
                             onClick = {
-                                if (chosen) selectedGenres.remove(genre) else selectedGenres.add(genre)
+                                if (chosen) {
+                                    selectedGenres.remove(arGenre)
+                                    selectedGenres.remove(enGenre)
+                                } else {
+                                    selectedGenres.add(label)
+                                }
                             },
-                            label = { Text(genre) },
+                            label = { Text(label) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = MaterialTheme.colorScheme.onBackground,
                                 selectedLabelColor = MaterialTheme.colorScheme.background
@@ -1121,10 +1273,14 @@ fun CinarProfilesScreen(
                     }
 
                     CinarGradientButton(
-                        text = if (editing == null) CinarStrings.t("حفظ وإنشاء", "Create Profile") else CinarStrings.t("حفظ التعديلات", "Save Changes"),
+                        text = if (editing == null) CinarStrings.t("حفظ وبدء المشاهدة", "Create & Enter") else CinarStrings.t("حفظ التعديلات", "Save Changes"),
                         icon = Icons.Rounded.Check,
-                        enabled = displayName.isNotBlank(),
+                        enabled = true,
                         onClick = {
+                            if (displayName.isBlank()) {
+                                nameError = true
+                                return@CinarGradientButton
+                            }
                             onSaveProfile(
                                 editing?.id,
                                 displayName.trim(),

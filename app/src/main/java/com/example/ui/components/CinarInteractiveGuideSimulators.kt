@@ -968,15 +968,15 @@ private fun GuideTrailerSimulator(
                     Triple(
                         if (isArabic) "بث فوري مخزّن • 4K Dolby Vision" else "Cached Instant • 4K Dolby Vision",
                         "Real-Debrid • 14.2 ج.ب • HEVC",
-                        "⚡ Debrid"
+                        "⚡" to "Debrid"
                     ),
                     Triple(
                         if (isArabic) "تورنت فائق السرعة • 1080p" else "High-Seed Torrent • 1080p",
                         "Torrentio • 2.4 ج.ب • 184 متصل",
-                        "🌱 184 متصل"
+                        "🌱" to "184 متصل"
                     )
                 )
-                demoStreams.forEachIndexed { idx, (t, sub, pill) ->
+                demoStreams.forEachIndexed { idx, (t, sub, pillPair) ->
                     val chosen = selectedSourceDemo == idx
                     Surface(
                         onClick = {
@@ -993,12 +993,22 @@ private fun GuideTrailerSimulator(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = CinarChampagneGold, modifier = Modifier.size(16.dp))
+                            CinarGlowIcon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                tint = CinarPureWhite,
+                                iconSize = 16.dp,
+                                glowColor = CinarOliveSoft
+                            )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(t, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = CinarPureWhite, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(sub, fontSize = 9.sp, color = CinarWarmStone, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            CinarMetaPill(pill, accent = if (idx == 0) CinarChampagneGold else CinarOliveSoft)
+                            CinarMetaPill(
+                                text = pillPair.second,
+                                accent = CinarOliveSoft,
+                                leadingEmoji = pillPair.first
+                            )
                         }
                     }
                 }

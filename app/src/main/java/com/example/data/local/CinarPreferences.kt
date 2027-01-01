@@ -128,6 +128,9 @@ class CinarPreferences(private val context: Context) {
         val ANIME_SPEED = floatPreferencesKey("anime_speed")
         val AUDIO_PRESET = stringPreferencesKey("player_audio_preset")
         val EQ_BANDS_CSV = stringPreferencesKey("player_eq_bands_csv")
+        val P2P_PERMANENT_CONSENT = booleanPreferencesKey("player_p2p_permanent_consent")
+        val HDR_CINEMA_MODE = booleanPreferencesKey("player_hdr_cinema_mode")
+        val CINEMA_AUDIO_MODE = booleanPreferencesKey("player_cinema_audio_mode")
 
         // Subtitles
         val SUB_FONT_SP = floatPreferencesKey("sub_font_sp")
@@ -273,7 +276,10 @@ class CinarPreferences(private val context: Context) {
                 profileAnimeSpeed = prefs[Keys.ANIME_SPEED] ?: 1.1f,
                 audioPreset = com.example.core.CinarAudioPreset.entries.firstOrNull { it.name == prefs[Keys.AUDIO_PRESET] }
                     ?: com.example.core.CinarAudioPreset.STANDARD,
-                eqBandsCsv = prefs[Keys.EQ_BANDS_CSV] ?: "0.0,0.0,0.0,0.0,0.0"
+                eqBandsCsv = prefs[Keys.EQ_BANDS_CSV] ?: "0.0,0.0,0.0,0.0,0.0",
+                p2pPermanentConsent = prefs[Keys.P2P_PERMANENT_CONSENT] ?: false,
+                hdrCinemaMode = prefs[Keys.HDR_CINEMA_MODE] ?: false,
+                cinemaAudioMode = prefs[Keys.CINEMA_AUDIO_MODE] ?: false
             ),
             subtitleSettings = SubtitleStyleSettings(
                 fontSizeSp = prefs[Keys.SUB_FONT_SP] ?: 18f,
@@ -351,6 +357,25 @@ class CinarPreferences(private val context: Context) {
         spotlightCompleted: Boolean = false
     ) {
         context.cinarDataStore.edit {
+            it[Keys.ONBOARDING_COMPLETED] = true
+            it[Keys.SPOTLIGHT_COMPLETED] = spotlightCompleted
+            it[Keys.FAVORITE_GENRES] = genres.joinToString(",")
+            it[Keys.IS_ARABIC] = isArabic
+            it[Keys.WATCH_GOAL] = goal.coerceIn(1, 200)
+        }
+    }
+
+    suspend fun completeOnboardingWithProfile(
+        profileId: String,
+        displayName: String,
+        genres: List<String>,
+        isArabic: Boolean,
+        goal: Int,
+        spotlightCompleted: Boolean = false
+    ) {
+        context.cinarDataStore.edit {
+            it[Keys.ACTIVE_PROFILE_ID] = profileId
+            it[Keys.PROFILE_NAME] = displayName.take(40)
             it[Keys.ONBOARDING_COMPLETED] = true
             it[Keys.SPOTLIGHT_COMPLETED] = spotlightCompleted
             it[Keys.FAVORITE_GENRES] = genres.joinToString(",")
@@ -482,7 +507,10 @@ class CinarPreferences(private val context: Context) {
                 profileAnimeSpeed = prefs[Keys.ANIME_SPEED] ?: 1.1f,
                 audioPreset = com.example.core.CinarAudioPreset.entries.firstOrNull { it.name == prefs[Keys.AUDIO_PRESET] }
                     ?: com.example.core.CinarAudioPreset.STANDARD,
-                eqBandsCsv = prefs[Keys.EQ_BANDS_CSV] ?: "0.0,0.0,0.0,0.0,0.0"
+                eqBandsCsv = prefs[Keys.EQ_BANDS_CSV] ?: "0.0,0.0,0.0,0.0,0.0",
+                p2pPermanentConsent = prefs[Keys.P2P_PERMANENT_CONSENT] ?: false,
+                hdrCinemaMode = prefs[Keys.HDR_CINEMA_MODE] ?: false,
+                cinemaAudioMode = prefs[Keys.CINEMA_AUDIO_MODE] ?: false
             )
             val next = block(current)
             prefs[Keys.DEFAULT_QUALITY] = next.defaultQuality
@@ -506,6 +534,9 @@ class CinarPreferences(private val context: Context) {
             prefs[Keys.ANIME_SPEED] = next.profileAnimeSpeed
             prefs[Keys.AUDIO_PRESET] = next.audioPreset.name
             prefs[Keys.EQ_BANDS_CSV] = next.eqBandsCsv
+            prefs[Keys.P2P_PERMANENT_CONSENT] = next.p2pPermanentConsent
+            prefs[Keys.HDR_CINEMA_MODE] = next.hdrCinemaMode
+            prefs[Keys.CINEMA_AUDIO_MODE] = next.cinemaAudioMode
         }
     }
 

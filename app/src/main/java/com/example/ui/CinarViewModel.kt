@@ -79,9 +79,12 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
@@ -89,6 +92,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -121,6 +125,8 @@ data class DetailUiState(
     val episodes: List<Episode> = emptyList(),
     val cast: List<String> = emptyList(),
     val castCredits: List<PersonCredit> = emptyList(),
+    val crewCredits: List<com.example.core.CrewCredit> = emptyList(),
+    val collection: com.example.core.FranchiseCollection? = null,
     val sources: List<StreamSource> = emptyList(),
     val similarItems: List<MediaItem> = emptyList(),
     val isLoadingExtras: Boolean = false,
@@ -238,6 +244,15 @@ class CinarViewModel @JvmOverloads constructor(
     private val _playerSession = MutableStateFlow<PlayerLaunchSession?>(null)
     val playerSession: StateFlow<PlayerLaunchSession?> = _playerSession.asStateFlow()
 
+    private val _isPlayerMinimized = MutableStateFlow(false)
+    val isPlayerMinimized: StateFlow<Boolean> = _isPlayerMinimized.asStateFlow()
+
+    private val _minimizedPosMs = MutableStateFlow(0L)
+    val minimizedPosMs: StateFlow<Long> = _minimizedPosMs.asStateFlow()
+
+    private val _minimizedDurMs = MutableStateFlow(0L)
+    val minimizedDurMs: StateFlow<Long> = _minimizedDurMs.asStateFlow()
+
     private val _noSourceAlert = MutableStateFlow<NoSourceAlert?>(null)
     val noSourceAlert: StateFlow<NoSourceAlert?> = _noSourceAlert.asStateFlow()
 
@@ -250,8 +265,11 @@ class CinarViewModel @JvmOverloads constructor(
     val p2pConsentApprovedForSession: StateFlow<Boolean> = _p2pConsentApprovedForSession.asStateFlow()
 
     fun approveP2pForSession(rememberForSession: Boolean) {
+        _p2pConsentApprovedForSession.value = true
         if (rememberForSession) {
-            _p2pConsentApprovedForSession.value = true
+            viewModelScope.launch {
+                preferences.updatePlayerSettings { it.copy(p2pPermanentConsent = true) }
+            }
         }
     }
 
@@ -262,10 +280,11 @@ class CinarViewModel @JvmOverloads constructor(
     fun confirmPendingP2pConsent(rememberForSession: Boolean) {
         val pending = _pendingP2pConsent.value ?: return
         _pendingP2pConsent.value = null
-        if (rememberForSession) {
-            _p2pConsentApprovedForSession.value = true
-        }
+        _p2pConsentApprovedForSession.value = true
         viewModelScope.launch {
+            if (rememberForSession) {
+                preferences.updatePlayerSettings { it.copy(p2pPermanentConsent = true) }
+            }
             val enabledAddons = dao.getEnabledAddons()
             launchPreparedPlayerSession(
                 item = pending.item,
@@ -279,7 +298,10 @@ class CinarViewModel @JvmOverloads constructor(
         }
     }
 
-    // Official In-App Trailer Viewer State
+    // Direct YouTube Trailer Launch Events
+    private val _youtubeTrailerEvents = MutableSharedFlow<Triple<String?, String, String>>(extraBufferCapacity = 4)
+    val youtubeTrailerEvents: SharedFlow<Triple<String?, String, String>> = _youtubeTrailerEvents.asSharedFlow()
+
     private val _showTrailerSheet = MutableStateFlow(false)
     val showTrailerSheet: StateFlow<Boolean> = _showTrailerSheet.asStateFlow()
 
@@ -288,6 +310,9 @@ class CinarViewModel @JvmOverloads constructor(
 
     private val _trailerState = MutableStateFlow<UiState<String>>(UiState.Idle)
     val trailerState: StateFlow<UiState<String>> = _trailerState.asStateFlow()
+
+    private val _trailerCandidates = MutableStateFlow<List<String>>(emptyList())
+    val trailerCandidates: StateFlow<List<String>> = _trailerCandidates.asStateFlow()
     private var trailerJob: Job? = null
 
     // Subtitle Engine Active Tracks
@@ -555,9 +580,31 @@ class CinarViewModel @JvmOverloads constructor(
 
     fun switchProfile(profile: UserProfileEntity) {
         viewModelScope.launch {
+            val prefsStore = getApplication<Application>().getSharedPreferences("cinar_profile_presets", android.content.Context.MODE_PRIVATE)
+            val prevId = settings.value.activeProfileId
+            // Persist current profile's playback preset before switching
+            val curPlayer = settings.value.playerSettings
+            val curSub = settings.value.subtitleSettings
+            prefsStore.edit()
+                .putFloat("speed_$prevId", curPlayer.defaultSpeed)
+                .putBoolean("hdr_$prevId", curPlayer.hdrCinemaMode)
+                .putBoolean("audio_$prevId", curPlayer.cinemaAudioMode)
+                .putFloat("sub_size_$prevId", curSub.fontSizeSp)
+                .apply()
+
             preferences.setActiveProfileId(profile.id)
             preferences.setProfileName(profile.displayName)
             preferences.setWatchGoal(profile.monthlyGoal)
+
+            // Restore target profile's playback preset if saved
+            if (prefsStore.contains("speed_${profile.id}")) {
+                val spd = prefsStore.getFloat("speed_${profile.id}", 1.0f)
+                val hdr = prefsStore.getBoolean("hdr_${profile.id}", curPlayer.hdrCinemaMode)
+                val aud = prefsStore.getBoolean("audio_${profile.id}", curPlayer.cinemaAudioMode)
+                val subSz = prefsStore.getFloat("sub_size_${profile.id}", curSub.fontSizeSp)
+                preferences.updatePlayerSettings { it.copy(defaultSpeed = spd, hdrCinemaMode = hdr, cinemaAudioMode = aud) }
+                preferences.updateSubtitleSettings { it.copy(fontSizeSp = subSz) }
+            }
             showToast(
                 if (settings.value.isArabic) "تم التبديل إلى حساب ${profile.displayName}"
                 else "Switched to ${profile.displayName}"
@@ -576,53 +623,71 @@ class CinarViewModel @JvmOverloads constructor(
         pinCode: String,
         isKidsMode: Boolean,
         genres: List<String>,
-        monthlyGoal: Int
+        monthlyGoal: Int,
+        onSaved: ((UserProfileEntity) -> Unit)? = null
     ) {
         viewModelScope.launch {
-            val profileId = existingId ?: "profile_${System.currentTimeMillis()}"
-            val prev = dao.getAllProfilesSync().firstOrNull { it.id == profileId }
-            var finalPhotoPath = prev?.avatarFilePath
-            var finalRemoteUrl = avatarRemoteUrl?.takeIf { it.startsWith("http") } ?: prev?.avatarRemoteUrl
+            try {
+                val safeName = displayName.trim().ifBlank {
+                    if (settings.value.isArabic) "مشاهد سينار" else "CINAR Viewer"
+                }.take(30)
+                val safeHandle = username.trim().removePrefix("@").ifBlank {
+                    safeName.lowercase().replace(Regex("[^a-z0-9_]"), "_").ifBlank { "cinar_user" }
+                }.take(20)
+                val profileId = existingId ?: "profile_${System.currentTimeMillis()}"
+                val prev = dao.getAllProfilesSync().firstOrNull { it.id == profileId }
+                var finalPhotoPath = prev?.avatarFilePath
+                var finalRemoteUrl = avatarRemoteUrl?.takeIf { it.startsWith("http") } ?: prev?.avatarRemoteUrl
 
-            if (pickedPhotoUri != null) {
-                val copied = copyAvatarToInternalStorage(getApplication(), profileId, pickedPhotoUri)
-                if (copied != null) {
-                    finalPhotoPath = copied
+                if (pickedPhotoUri != null) {
+                    val copied = copyAvatarToInternalStorage(getApplication(), profileId, pickedPhotoUri)
+                    if (copied != null) {
+                        finalPhotoPath = copied
+                        finalRemoteUrl = null
+                    }
+                } else if (avatarRemoteUrl != null && avatarRemoteUrl.startsWith("http")) {
+                    finalRemoteUrl = avatarRemoteUrl
+                    finalPhotoPath = null
+                } else if (prev != null && avatarResName != prev.avatarResName) {
+                    finalPhotoPath = null
                     finalRemoteUrl = null
                 }
-            } else if (avatarRemoteUrl != null && avatarRemoteUrl.startsWith("http")) {
-                finalRemoteUrl = avatarRemoteUrl
-                finalPhotoPath = null
-            } else if (prev != null && avatarResName != prev.avatarResName) {
-                finalPhotoPath = null
-                finalRemoteUrl = null
-            }
 
-            val entity = UserProfileEntity(
-                id = profileId,
-                displayName = displayName.trim().take(30),
-                username = username.trim().removePrefix("@").take(20),
-                bio = bio.trim().take(100),
-                avatarResName = avatarResName,
-                avatarFilePath = finalPhotoPath,
-                avatarRemoteUrl = finalRemoteUrl,
-                pinCode = pinCode,
-                isKidsMode = isKidsMode,
-                favoriteGenresCsv = genres.joinToString(","),
-                monthlyGoal = monthlyGoal.coerceIn(1, 200),
-                createdAt = prev?.createdAt ?: System.currentTimeMillis()
-            )
-            dao.upsertProfile(entity)
-            preferences.setActiveProfileId(entity.id)
-            preferences.setProfileName(entity.displayName)
-            preferences.setWatchGoal(entity.monthlyGoal)
-            showToast(
-                if (existingId == null) {
-                    if (settings.value.isArabic) "تم إنشاء بروفايل ${entity.displayName}" else "Profile ${entity.displayName} created"
-                } else {
-                    if (settings.value.isArabic) "تم تحديث بروفايل ${entity.displayName}" else "Profile ${entity.displayName} updated"
-                }
-            )
+                val entity = UserProfileEntity(
+                    id = profileId,
+                    displayName = safeName,
+                    username = safeHandle,
+                    bio = bio.trim().take(100),
+                    avatarResName = avatarResName,
+                    avatarFilePath = finalPhotoPath,
+                    avatarRemoteUrl = finalRemoteUrl,
+                    pinCode = pinCode,
+                    isKidsMode = isKidsMode,
+                    favoriteGenresCsv = genres.joinToString(","),
+                    monthlyGoal = monthlyGoal.coerceIn(1, 200),
+                    createdAt = prev?.createdAt ?: System.currentTimeMillis()
+                )
+                dao.upsertProfile(entity)
+                preferences.setActiveProfileId(entity.id)
+                preferences.setProfileName(entity.displayName)
+                preferences.setWatchGoal(entity.monthlyGoal)
+                onSaved?.invoke(entity)
+                showToast(
+                    if (existingId == null) {
+                        if (settings.value.isArabic) "تم إنشاء بروفايل ${entity.displayName}" else "Profile ${entity.displayName} created"
+                    } else {
+                        if (settings.value.isArabic) "تم تحديث بروفايل ${entity.displayName}" else "Profile ${entity.displayName} updated"
+                    }
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                Log.e("CinarViewModel", "Failed saving profile", e)
+                showToast(
+                    if (settings.value.isArabic) "تعذّر حفظ البروفايل، حاول مجدداً"
+                    else "Could not save profile, please try again"
+                )
+            }
         }
     }
 
@@ -645,44 +710,70 @@ class CinarViewModel @JvmOverloads constructor(
                 cleanName.lowercase().replace(Regex("[^a-z0-9_]"), "_").ifBlank { "cinar_user" }
             }.take(20)
             val profileId = "profile_${System.currentTimeMillis()}"
-            val localPhoto = if (pickedPhotoUri != null) {
-                copyAvatarToInternalStorage(getApplication(), profileId, pickedPhotoUri)
-            } else null
-            val remote = if (localPhoto == null) avatarRemoteUrl?.takeIf { it.startsWith("http") } else null
+            try {
+                val localPhoto = if (pickedPhotoUri != null) {
+                    copyAvatarToInternalStorage(getApplication(), profileId, pickedPhotoUri)
+                } else null
+                val remote = if (localPhoto == null) avatarRemoteUrl?.takeIf { it.startsWith("http") } else null
 
-            val entity = UserProfileEntity(
-                id = profileId,
-                displayName = cleanName,
-                username = cleanHandle,
-                bio = bio.trim().take(100),
-                avatarResName = avatarResName,
-                avatarFilePath = localPhoto,
-                avatarRemoteUrl = remote,
-                pinCode = pinCode,
-                isKidsMode = isKidsMode,
-                favoriteGenresCsv = genres.joinToString(","),
-                monthlyGoal = monthlyGoal.coerceIn(1, 200)
-            )
-            dao.upsertProfile(entity)
-            preferences.setActiveProfileId(entity.id)
-            preferences.setProfileName(entity.displayName)
-            // Single atomic write: mark onboarding completed & trigger the top interactive tour once
-            preferences.completeOnboarding(genres, isArabic, monthlyGoal, spotlightCompleted = false)
+                val entity = UserProfileEntity(
+                    id = profileId,
+                    displayName = cleanName,
+                    username = cleanHandle,
+                    bio = bio.trim().take(100),
+                    avatarResName = avatarResName,
+                    avatarFilePath = localPhoto,
+                    avatarRemoteUrl = remote,
+                    pinCode = pinCode,
+                    isKidsMode = isKidsMode,
+                    favoriteGenresCsv = genres.joinToString(","),
+                    monthlyGoal = monthlyGoal.coerceIn(1, 200)
+                )
+                dao.upsertProfile(entity)
+                preferences.completeOnboardingWithProfile(
+                    profileId = entity.id,
+                    displayName = entity.displayName,
+                    genres = genres,
+                    isArabic = isArabic,
+                    goal = monthlyGoal,
+                    spotlightCompleted = false
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                Log.e("CinarViewModel", "Failed completing onboarding profile", e)
+                runCatching {
+                    preferences.completeOnboardingWithProfile(
+                        profileId = profileId,
+                        displayName = cleanName,
+                        genres = genres,
+                        isArabic = isArabic,
+                        goal = monthlyGoal,
+                        spotlightCompleted = false
+                    )
+                }
+            }
         }
     }
 
     fun deleteProfile(id: String) {
         viewModelScope.launch {
-            val all = dao.getAllProfilesSync()
-            if (all.size <= 1) return@launch
-            dao.deleteProfile(id)
-            val remaining = all.filterNot { it.id == id }
-            if (settings.value.activeProfileId == id && remaining.isNotEmpty()) {
-                val next = remaining.first()
-                preferences.setActiveProfileId(next.id)
-                preferences.setProfileName(next.displayName)
+            try {
+                val all = dao.getAllProfilesSync()
+                if (all.size <= 1) return@launch
+                dao.deleteProfile(id)
+                val remaining = all.filterNot { it.id == id }
+                if (settings.value.activeProfileId == id && remaining.isNotEmpty()) {
+                    val next = remaining.first()
+                    preferences.setActiveProfileId(next.id)
+                    preferences.setProfileName(next.displayName)
+                }
+                showToast(if (settings.value.isArabic) "تم حذف البروفايل" else "Profile deleted")
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                Log.e("CinarViewModel", "Failed deleting profile", e)
             }
-            showToast(if (settings.value.isArabic) "تم حذف البروفايل" else "Profile deleted")
         }
     }
 
@@ -837,6 +928,33 @@ class CinarViewModel @JvmOverloads constructor(
                     targetWidthPx = 342,
                     isBackdrop = false
                 )
+                // Non-blocking background hydration for Arabic TMDB posters, hero logos & live studio collages
+                launch(Dispatchers.IO) {
+                    val preferAr = settings.value.posterSettings.preferArabicPosters
+                    val hydrated = runCatching { catalogRepo.hydrateHomeExtras(snapshot, preferAr) }.getOrNull()
+                        ?: return@launch
+                    _homeState.value = _homeState.value.copy(
+                        heroItems = hydrated.heroItems,
+                        trendingShows = hydrated.trendingShows,
+                        popularMovies = hydrated.popularMovies,
+                        topRatedMovies = hydrated.topRatedMovies,
+                        topRatedSeries = hydrated.topRatedSeries,
+                        studioPreviewPosters = hydrated.studioPreviewPosters
+                    )
+                    com.example.core.TmdbImageOptimizer.preloadPosters(
+                        urls = hydrated.heroItems.take(4).mapNotNull { it.titleLogoUrl },
+                        targetWidthPx = 500,
+                        isBackdrop = false
+                    )
+                    com.example.core.TmdbImageOptimizer.preloadPosters(
+                        urls = (
+                            hydrated.popularMovies.take(8).mapNotNull { it.posterUrl } +
+                                hydrated.trendingShows.take(8).mapNotNull { it.posterUrl }
+                            ),
+                        targetWidthPx = 342,
+                        isBackdrop = false
+                    )
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -868,24 +986,20 @@ class CinarViewModel @JvmOverloads constructor(
 
     fun openTrailer(item: MediaItem) {
         trailerJob?.cancel()
-        _trailerTitle.value = item.title
-        _showTrailerSheet.value = true
-        _trailerState.value = UiState.Loading
+        _showTrailerSheet.value = false
+        val presetUrl = item.trailerUrl?.trim()?.takeIf { it.isNotBlank() }
+        if (presetUrl != null) {
+            _youtubeTrailerEvents.tryEmit(Triple(presetUrl, item.title, item.originalTitle))
+            return
+        }
+        showToast(if (settings.value.isArabic) "جارٍ فتح الإعلان في يوتيوب..." else "Opening trailer on YouTube...")
         trailerJob = viewModelScope.launch {
-            val resolved = withContext(Dispatchers.IO) {
-                catalogRepo.resolveTrailerUrl(item)
-            }
-            if (!resolved.isNullOrBlank()) {
-                _trailerState.value = UiState.Success(resolved)
-            } else {
-                val query = java.net.URLEncoder.encode("${item.originalTitle.ifBlank { item.title }} official trailer", "UTF-8")
-                _trailerState.value = UiState.Error(
-                    message = if (settings.value.isArabic) "لا يتوفر إعلان مضمّن رسمي لهذا العمل حالياً" else "No official embedded trailer available right now",
-                    suggestion = if (settings.value.isArabic) "تأكد من إضافة مفتاح TMDB أو جرّب البحث عن الإعلان مباشرة على YouTube" else "Add a TMDB key or watch directly on YouTube"
-                )
-                // Provide direct search fallback URL only if user taps external? Better keep error clean
-                Log.d("CINAR_TRAILER", "No trailer found for ${item.title} (fallback query=$query)")
-            }
+            val candidates = withTimeoutOrNull(2200L) {
+                withContext(Dispatchers.IO) {
+                    runCatching { catalogRepo.resolveTrailerCandidates(item) }.getOrDefault(emptyList())
+                }
+            }.orEmpty()
+            _youtubeTrailerEvents.tryEmit(Triple(candidates.firstOrNull(), item.title, item.originalTitle))
         }
     }
 
@@ -893,10 +1007,15 @@ class CinarViewModel @JvmOverloads constructor(
         trailerJob?.cancel()
         _showTrailerSheet.value = false
         _trailerState.value = UiState.Idle
+        _trailerCandidates.value = emptyList()
     }
 
     suspend fun resolveTrailerUrlDirect(item: MediaItem): String? = withContext(Dispatchers.IO) {
         item.trailerUrl?.takeIf { it.isNotBlank() } ?: catalogRepo.resolveTrailerUrl(item)
+    }
+
+    suspend fun resolveTrailerCandidatesDirect(item: MediaItem): List<String> = withContext(Dispatchers.IO) {
+        catalogRepo.resolveTrailerCandidates(item)
     }
 
     fun openDetails(item: MediaItem, pushToStack: Boolean = false) {
@@ -935,12 +1054,18 @@ class CinarViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             val eps = catalogRepo.loadEpisodesFor(item)
             val castCredits = catalogRepo.loadCastCreditsFor(item)
-            _detailState.value = _detailState.value.copy(
-                episodes = eps,
-                cast = castCredits.map { it.name },
-                castCredits = castCredits,
-                isLoadingExtras = false
-            )
+            val crewCredits = catalogRepo.loadCrewCreditsFor(item)
+            val collection = catalogRepo.loadCollectionPartsFor(item)
+            if (_detailState.value.item?.id == item.id) {
+                _detailState.value = _detailState.value.copy(
+                    episodes = eps,
+                    cast = castCredits.map { it.name },
+                    castCredits = castCredits,
+                    crewCredits = crewCredits,
+                    collection = collection,
+                    isLoadingExtras = false
+                )
+            }
         }
 
         viewModelScope.launch {
@@ -1087,7 +1212,8 @@ class CinarViewModel @JvmOverloads constructor(
             val epsList = if (_detailState.value.item?.id == item.id) _detailState.value.episodes else emptyList()
             val activeSource = finalSources[startIndex]
 
-            if (!_p2pConsentApprovedForSession.value && playbackResolver.willLikelyUseDirectP2p(activeSource)) {
+            val hasP2pApproval = settings.value.playerSettings.p2pPermanentConsent || _p2pConsentApprovedForSession.value
+            if (!hasP2pApproval && playbackResolver.willLikelyUseDirectP2p(activeSource)) {
                 _pendingP2pConsent.value = PendingP2pConsent(
                     item = item,
                     episode = episode,
@@ -1152,6 +1278,7 @@ class CinarViewModel @JvmOverloads constructor(
             )
         )
 
+        _isPlayerMinimized.value = false
         _playerSession.value = PlayerLaunchSession(
             item = item,
             episode = episode,
@@ -1224,7 +1351,26 @@ class CinarViewModel @JvmOverloads constructor(
         }
     }
 
-    fun closePlayer() { _playerSession.value = null }
+    fun minimizePlayer(positionMs: Long, durationMs: Long) {
+        _minimizedPosMs.value = positionMs.coerceAtLeast(0L)
+        _minimizedDurMs.value = durationMs.coerceAtLeast(0L)
+        _isPlayerMinimized.value = true
+    }
+
+    fun restorePlayer() {
+        _playerSession.value?.let { cur ->
+            val resumed = if (_minimizedPosMs.value > 0L) _minimizedPosMs.value else cur.resumePositionMs
+            _playerSession.value = cur.copy(resumePositionMs = resumed)
+        }
+        _isPlayerMinimized.value = false
+    }
+
+    fun closePlayer() {
+        _isPlayerMinimized.value = false
+        _minimizedPosMs.value = 0L
+        _minimizedDurMs.value = 0L
+        _playerSession.value = null
+    }
 
     fun saveWatchProgress(
         item: MediaItem,
@@ -1459,6 +1605,47 @@ class CinarViewModel @JvmOverloads constructor(
         return root.toString(2)
     }
 
+    fun importLibraryBackupJson(rawJson: String) {
+        viewModelScope.launch {
+            val parsed = com.example.ui.screens.parseLibraryBackupJson(rawJson)
+            if (!parsed.isValidCinarBackup) {
+                showToast(
+                    if (settings.value.isArabic) "ملف النسخة الاحتياطية غير صالح"
+                    else "Invalid CINAR backup JSON file"
+                )
+                return@launch
+            }
+            var importedCount = 0
+            parsed.items.forEach { entry ->
+                val entity = LibraryItemEntity(
+                    mediaId = entry.mediaId,
+                    title = entry.title,
+                    originalTitle = entry.title,
+                    mediaType = entry.mediaType,
+                    posterUrl = null,
+                    backdropUrl = null,
+                    rating = entry.rating,
+                    year = entry.year,
+                    country = entry.country,
+                    genresCsv = "",
+                    listStatus = entry.status,
+                    customListId = null,
+                    personalRating = entry.rating.takeIf { it > 0.0 },
+                    journalNote = entry.journalNote,
+                    moodTag = "",
+                    addedAt = System.currentTimeMillis(),
+                    updatedAt = System.currentTimeMillis()
+                )
+                dao.upsertLibraryItem(entity)
+                importedCount++
+            }
+            showToast(
+                if (settings.value.isArabic) "تم استيراد $importedCount عنصر إلى مكتبتك ✓"
+                else "Imported $importedCount items into your library ✓"
+            )
+        }
+    }
+
     private var searchDebounceJob: Job? = null
 
     // Search
@@ -1585,6 +1772,7 @@ class CinarViewModel @JvmOverloads constructor(
             val exists = reminders.value.any { it.id == item.id }
             if (exists) {
                 dao.deleteReminder(item.id)
+                com.example.system.CinarReminderScheduler.cancelReminder(getApplication(), item.id)
                 showToast(if (settings.value.isArabic) "تم إلغاء التذكير" else "Reminder removed")
             } else {
                 dao.upsertReminder(
@@ -1597,6 +1785,13 @@ class CinarViewModel @JvmOverloads constructor(
                         enabled = true,
                         createdAt = System.currentTimeMillis()
                     )
+                )
+                val triggerAtMs = System.currentTimeMillis() + 3_600_000L
+                com.example.system.CinarReminderScheduler.scheduleReminder(
+                    context = getApplication(),
+                    reminderId = item.id,
+                    title = "${item.title} ${item.episodeLabel}".trim(),
+                    triggerAtMs = triggerAtMs
                 )
                 showToast(if (settings.value.isArabic) "تم تفعيل التذكير للحلقة" else "Episode reminder saved")
             }

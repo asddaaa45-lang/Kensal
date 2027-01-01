@@ -149,6 +149,18 @@ data class PersonCredit(
     val knownFor: String = ""
 )
 
+data class CrewCredit(
+    val key: String,
+    val roleAr: String,
+    val roleEn: String,
+    val names: List<String>
+)
+
+data class FranchiseCollection(
+    val name: String,
+    val parts: List<MediaItem>
+)
+
 data class StudioTile(
     val id: String,
     val name: String,
@@ -307,7 +319,10 @@ data class PlayerSettings(
     val profileSeriesSpeed: Float = 1.0f,
     val profileAnimeSpeed: Float = 1.1f,
     val audioPreset: CinarAudioPreset = CinarAudioPreset.STANDARD,
-    val eqBandsCsv: String = "0.0,0.0,0.0,0.0,0.0"
+    val eqBandsCsv: String = "0.0,0.0,0.0,0.0,0.0",
+    val p2pPermanentConsent: Boolean = false,
+    val hdrCinemaMode: Boolean = false,
+    val cinemaAudioMode: Boolean = false
 ) {
     fun parsedEqBands(): List<Float> {
         val raw = eqBandsCsv.split(",").mapNotNull { it.trim().toFloatOrNull()?.coerceIn(-12f, 12f) }
