@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 
 val LocalIsArabic = staticCompositionLocalOf { true }
+val LocalIsInPipMode = staticCompositionLocalOf { false }
 
 object CinarStrings {
     @Composable

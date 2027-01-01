@@ -15,6 +15,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -28,6 +29,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -222,10 +224,20 @@ fun CinarNetworkHubScreen(
         accentPrimary = blendedAccent,
         accentSecondary = baseAccentSecondary
     ) {
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.TopCenter
+        ) {
+        val gridColumns = when {
+            maxWidth >= 820.dp -> 5
+            maxWidth >= 580.dp -> 4
+            else -> 3
+        }
         LazyColumn(
             state = hubListState,
             modifier = Modifier
                 .fillMaxSize()
+                .widthIn(max = 1040.dp)
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .testTag("network_hub_screen"),
@@ -696,8 +708,8 @@ fun CinarNetworkHubScreen(
                             )
                         }
                     } else {
-                        val chunked = filteredWorks.chunked(3)
-                        items(chunked.size, key = { idx -> "hub_row_${activeStudio?.id}_${selectedType.key}_${selectedGenre}_$idx" }) { rowIdx ->
+                        val chunked = filteredWorks.chunked(gridColumns)
+                        items(chunked.size, key = { idx -> "hub_row_${activeStudio?.id}_${selectedType.key}_${selectedGenre}_${gridColumns}_$idx" }) { rowIdx ->
                             val rowItems = chunked[rowIdx]
                             Row(
                                 modifier = Modifier
@@ -715,7 +727,7 @@ fun CinarNetworkHubScreen(
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
-                                repeat(3 - rowItems.size) {
+                                repeat(gridColumns - rowItems.size) {
                                     Spacer(Modifier.weight(1f))
                                 }
                             }
@@ -723,6 +735,7 @@ fun CinarNetworkHubScreen(
                     }
                 }
             }
+        }
         }
     }
 }

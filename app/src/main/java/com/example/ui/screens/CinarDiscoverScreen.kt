@@ -128,6 +128,7 @@ fun CinarDiscoverScreen(
     watchedIds: Set<String> = emptySet(),
     onSelectMood: (MoodPreset?) -> Unit,
     onItemClick: (MediaItem) -> Unit,
+    onItemLongClick: (MediaItem) -> Unit = {},
     onSwipeLike: (MediaItem, LibraryStatus) -> Unit,
     onToggleReminder: (CalendarItem) -> Unit,
     onJoinRoom: (String) -> Unit,
@@ -160,6 +161,7 @@ fun CinarDiscoverScreen(
     val dragOffsetX = remember { Animatable(0f) }
     val dragScope = rememberCoroutineScope()
     var selectedDecade by remember { mutableStateOf("All") }
+    var calendarFilterKey by remember { mutableStateOf("ALL") }
     var roomCodeInput by remember { mutableStateOf("") }
 
     val moodFiltered = remember(allMedia, selectedMood) {
@@ -344,6 +346,7 @@ fun CinarDiscoverScreen(
                                             item = item,
                                             isWatched = item.id in watchedIds,
                                             onClick = { onItemClick(item) },
+                                            onLongClick = { onItemLongClick(item) },
                                             showMatchBadge = true
                                         )
                                     }
@@ -365,7 +368,8 @@ fun CinarDiscoverScreen(
                                         CinarTop10PosterCard(
                                             rank = rank,
                                             item = item,
-                                            onClick = { onItemClick(item) }
+                                            onClick = { onItemClick(item) },
+                                            onLongClick = { onItemLongClick(item) }
                                         )
                                     }
                                 }
@@ -425,7 +429,8 @@ fun CinarDiscoverScreen(
                                         CinarPosterCard(
                                             item = item,
                                             isWatched = item.id in watchedIds,
-                                            onClick = { onItemClick(item) }
+                                            onClick = { onItemClick(item) },
+                                            onLongClick = { onItemLongClick(item) }
                                         )
                                     }
                                 }
@@ -454,7 +459,8 @@ fun CinarDiscoverScreen(
                                             CinarPosterCard(
                                                 item = item,
                                                 isWatched = item.id in watchedIds,
-                                                onClick = { onItemClick(item) }
+                                                onClick = { onItemClick(item) },
+                                                onLongClick = { onItemLongClick(item) }
                                             )
                                         }
                                     }
@@ -799,10 +805,64 @@ fun CinarDiscoverScreen(
 
                 "calendar" -> {
                     item {
+                        val reminderIds = remember(reminders) { reminders.map { it.id }.toSet() }
+                        val todayEpoch = remember { currentLocalEpochDay() }
+                        val filteredCalendar = remember(homeState.upcomingCalendar, calendarFilterKey, reminderIds, todayEpoch) {
+                            filterCalendarItems(
+                                items = homeState.upcomingCalendar,
+                                filterKey = calendarFilterKey,
+                                reminderIds = reminderIds,
+                                todayEpochDay = todayEpoch
+                            )
+                        }
+                        val calFilters = listOf(
+                            "ALL" to CinarStrings.t("الكل", "All"),
+                            "TODAY" to CinarStrings.t("اليوم", "Today"),
+                            "WEEK" to CinarStrings.t("هذا الأسبوع", "This Week"),
+                            "REMINDERS" to CinarStrings.t("تذكيراتي (${reminders.size})", "Reminders (${reminders.size})")
+                        )
+                        val isArCalendar = com.example.core.LocalIsArabic.current
                         Column(modifier = Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Icon(Icons.Rounded.CalendarMonth, contentDescription = null, tint = accentPrimary)
-                                Text(CinarStrings.t("تقويم الحلقات والتذكيرات", "Release Calendar & Alerts"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Icon(Icons.Rounded.CalendarMonth, contentDescription = null, tint = accentPrimary)
+                                    Text(
+                                        CinarStrings.t("تقويم الحلقات والتذكيرات", "Release Calendar & Alerts"),
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.Black
+                                    )
+                                }
+                                CinarMetaPill("${filteredCalendar.size}", accent = CinarChampagneGold)
+                            }
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(calFilters, key = { "cal_f_${it.first}" }) { (key, lbl) ->
+                                    val active = calendarFilterKey == key
+                                    val chipInter = remember { MutableInteractionSource() }
+                                    Surface(
+                                        onClick = { calendarFilterKey = key },
+                                        interactionSource = chipInter,
+                                        shape = RoundedCornerShape(50),
+                                        color = if (active) CinarOliveSoft else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
+                                        border = BorderStroke(1.dp, if (active) CinarOliveSoft else CinarWarmStone.copy(alpha = 0.30f)),
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .cinarPressScale(chipInter, 0.94f)
+                                            .testTag("calendar_filter_$key")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
+                                            Text(
+                                                text = lbl,
+                                                color = if (active) Color(0xFF0A0C0A) else CinarPureWhite,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = if (active) FontWeight.Black else FontWeight.SemiBold
+                                            )
+                                        }
+                                    }
+                                }
                             }
                             if (homeState.upcomingCalendar.isEmpty()) {
                                 CinarLuxuryGlassCard(shape = RoundedCornerShape(20.dp)) {
@@ -812,9 +872,18 @@ fun CinarDiscoverScreen(
                                         modifier = Modifier.padding(16.dp)
                                     )
                                 }
+                            } else if (filteredCalendar.isEmpty()) {
+                                CinarLuxuryGlassCard(shape = RoundedCornerShape(20.dp)) {
+                                    Text(
+                                        CinarStrings.t("لا توجد حلقات مجدولة ضمن هذا الفلتر حالياً.", "No episodes match this calendar filter."),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(16.dp)
+                                    )
+                                }
                             }
-                            homeState.upcomingCalendar.forEachIndexed { idx, cal ->
+                            filteredCalendar.forEachIndexed { idx, cal ->
                                 val hasReminder = reminders.any { it.id == cal.id }
+                                val countdown = computeCalendarCountdownTag(cal.airDate, todayEpoch, isArCalendar)
                                 val bellInteraction = remember { MutableInteractionSource() }
                                 val bellBg by animateColorAsState(
                                     if (hasReminder) accentPrimary.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceContainer,
@@ -832,8 +901,22 @@ fun CinarDiscoverScreen(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
-                                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                                Text(cal.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Text(
+                                                        cal.title,
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f, fill = false)
+                                                    )
+                                                    CinarMetaPill(countdown, accent = CinarChampagneGold)
+                                                }
                                                 Text(cal.episodeLabel, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                 Text("${cal.airDate} • ${cal.airTime}", style = MaterialTheme.typography.labelSmall, color = accentPrimary)
                                             }
@@ -1005,3 +1088,57 @@ private fun AiToolMiniCard(
         }
     }
 }
+
+internal fun parseIsoDateToEpochDay(isoDate: String): Long? {
+    val parts = isoDate.trim().split("-")
+    if (parts.size < 3) return null
+    val y = parts[0].toIntOrNull() ?: return null
+    val m = parts[1].toIntOrNull() ?: return null
+    val d = parts[2].take(2).toIntOrNull() ?: return null
+    if (m !in 1..12 || d !in 1..31) return null
+    val adjY = y - if (m <= 2) 1 else 0
+    val era = if (adjY >= 0) adjY / 400 else (adjY - 399) / 400
+    val yoe = adjY - era * 400
+    val doy = (153 * (m + if (m > 2) -3 else 9) + 2) / 5 + d - 1
+    val doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097L + doe - 719468L
+}
+
+private fun currentLocalEpochDay(): Long {
+    val cal = java.util.Calendar.getInstance()
+    val y = cal.get(java.util.Calendar.YEAR)
+    val m = cal.get(java.util.Calendar.MONTH) + 1
+    val d = cal.get(java.util.Calendar.DAY_OF_MONTH)
+    return parseIsoDateToEpochDay(String.format(java.util.Locale.US, "%04d-%02d-%02d", y, m, d)) ?: 0L
+}
+
+internal fun computeCalendarCountdownTag(airDate: String, todayEpochDay: Long, isArabic: Boolean): String {
+    val parsedDay = parseIsoDateToEpochDay(airDate)
+        ?: return airDate.ifBlank { if (isArabic) "قريباً" else "Soon" }
+    val diff = parsedDay - todayEpochDay
+    return when {
+        diff <= 0L -> if (isArabic) "اليوم" else "Today"
+        diff == 1L -> if (isArabic) "غداً" else "Tomorrow"
+        diff <= 7L -> if (isArabic) "خلال $diff أيام" else "In ${diff}d"
+        else -> airDate
+    }
+}
+
+internal fun filterCalendarItems(
+    items: List<CalendarItem>,
+    filterKey: String,
+    reminderIds: Set<String>,
+    todayEpochDay: Long
+): List<CalendarItem> = when (filterKey) {
+    "TODAY" -> items.filter { cal ->
+        val d = parseIsoDateToEpochDay(cal.airDate)
+        d != null && (d - todayEpochDay) <= 0L
+    }
+    "WEEK" -> items.filter { cal ->
+        val d = parseIsoDateToEpochDay(cal.airDate)
+        d != null && (d - todayEpochDay) in 0L..7L
+    }
+    "REMINDERS" -> items.filter { it.id in reminderIds }
+    else -> items
+}
+

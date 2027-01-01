@@ -703,11 +703,17 @@ object TorrentEngine {
                 )
                 appContext?.let { ctx ->
                     runCatching {
+                        val sub = if (paused) {
+                            "متوقف مؤقتاً • $pct%"
+                        } else {
+                            "${TorrentPieceScheduler.formatSpeed(dlRate)} • $seeds متصل • $pct%"
+                        }
                         TorrentForegroundService.startOrUpdate(
                             ctx,
                             entry.name,
-                            "${TorrentPieceScheduler.formatSpeed(dlRate)} • $seeds متصل",
-                            pct
+                            sub,
+                            pct,
+                            isPaused = paused
                         )
                     }
                 }
@@ -721,15 +727,27 @@ object TorrentEngine {
             runCatching { activeHandle?.takeIf { it.isValid }?.pause() }
         }
         val hash = _metrics.value.activeInfoHash ?: return
+        val pct = _metrics.value.progressPercent
         _metrics.value = _metrics.value.copy(isPaused = true, stateLabelAr = "متوقف مؤقتاً", stateLabelEn = "Paused")
         _engineState.value = TorrentEngineState.Paused(hash, _metrics.value.fileName)
+        appContext?.let { ctx ->
+            runCatching {
+                TorrentForegroundService.startOrUpdate(ctx, _metrics.value.fileName, "متوقف مؤقتاً • $pct%", pct, isPaused = true)
+            }
+        }
     }
 
     fun resumeCurrent() {
         sessionLock.withLock {
             runCatching { activeHandle?.takeIf { it.isValid }?.resume() }
         }
+        val pct = _metrics.value.progressPercent
         _metrics.value = _metrics.value.copy(isPaused = false, stateLabelAr = "بث P2P نشط", stateLabelEn = "P2P Active")
+        appContext?.let { ctx ->
+            runCatching {
+                TorrentForegroundService.startOrUpdate(ctx, _metrics.value.fileName, "جاري الاستئناف • $pct%", pct, isPaused = false)
+            }
+        }
     }
 
     /**
@@ -873,6 +891,17 @@ object TorrentEngine {
             stopCurrentSession(deleteFiles = false)
         }
         return runCatching { target.deleteRecursively() }.getOrDefault(false)
+    }
+
+    fun resolveCachedVideoFile(infoHash: String): File? {
+        val clean = infoHash.trim().lowercase()
+        if (clean.isBlank() || clean.contains('/') || clean.contains('\\') || clean.contains("..")) return null
+        val root = runCatching { cacheRootDir() }.getOrNull() ?: return null
+        val targetDir = File(root, clean)
+        if (!targetDir.exists() || !isSafeChildFile(root, targetDir)) return null
+        return targetDir.walkBottomUp()
+            .filter { it.isFile && TorrentPieceScheduler.isVideoFileName(it.name) && it.length() > 512_000L }
+            .maxByOrNull { it.length() }
     }
 
     fun updateCacheCapMb(capMb: Int) {

@@ -1,8 +1,10 @@
 package com.example
 
+import android.app.PictureInPictureParams
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.util.Rational
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -48,6 +50,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.PagerSnapDistance
@@ -122,6 +125,7 @@ import com.example.core.BackgroundTheme
 import com.example.core.CinarStrings
 import com.example.core.LibraryStatus
 import com.example.core.LocalIsArabic
+import com.example.core.LocalIsInPipMode
 import com.example.core.configureAppCheck
 import com.example.data.local.UserProfileEntity
 import com.example.ui.CinarViewModel
@@ -194,6 +198,8 @@ import kotlin.math.sin
 
 class MainActivity : ComponentActivity() {
     private lateinit var volumeController: CinarVolumeController
+    private var isInPipModeState by mutableStateOf(false)
+    private var isPlayerPipEligible: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -201,6 +207,12 @@ class MainActivity : ComponentActivity() {
         // STEP 1: Mandatory App Check init with launch intent BEFORE Compose UI, ViewModels, or Firebase calls
         configureAppCheck(this, intent)
         volumeController = CinarVolumeController(applicationContext)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            isInPipModeState = isInPictureInPictureMode
+            addOnPictureInPictureModeChangedListener { info ->
+                isInPipModeState = info.isInPictureInPictureMode
+            }
+        }
 
         // STEP 3: Full-bleed edge-to-edge display
         enableEdgeToEdge()
@@ -211,6 +223,7 @@ class MainActivity : ComponentActivity() {
 
             CompositionLocalProvider(
                 LocalIsArabic provides settings.isArabic,
+                LocalIsInPipMode provides isInPipModeState,
                 LocalLayoutDirection provides if (settings.isArabic) LayoutDirection.Rtl else LayoutDirection.Ltr,
                 LocalCinarVolumeController provides volumeController
             ) {
@@ -223,19 +236,41 @@ class MainActivity : ComponentActivity() {
                     posterStyleSettings = settings.posterSettings
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
-                        CinarAppRoot(vm = vm)
-                        CinarVolumeHudOverlay(
-                            controller = volumeController,
-                            modifier = Modifier.zIndex(999f)
+                        CinarAppRoot(
+                            vm = vm,
+                            onPlayerPipStateChanged = { eligible ->
+                                isPlayerPipEligible = eligible
+                            }
                         )
+                        if (!isInPipModeState) {
+                            CinarVolumeHudOverlay(
+                                controller = volumeController,
+                                modifier = Modifier.zIndex(999f)
+                            )
+                        }
                     }
                 }
             }
         }
     }
 
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isPlayerPipEligible && !isInPictureInPictureMode) {
+            runCatching {
+                val params = PictureInPictureParams.Builder()
+                    .setAspectRatio(Rational(16, 9))
+                    .build()
+                enterPictureInPictureMode(params)
+            }
+        }
+    }
+
     override fun onResume() {
         super.onResume()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            isInPipModeState = isInPictureInPictureMode
+        }
         if (::volumeController.isInitialized) {
             volumeController.syncFromSystem()
         }
@@ -290,7 +325,10 @@ private sealed interface OverlayRoute {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CinarAppRoot(vm: CinarViewModel) {
+private fun CinarAppRoot(
+    vm: CinarViewModel,
+    onPlayerPipStateChanged: (Boolean) -> Unit = {}
+) {
     val context = LocalContext.current
     val settingsLoaded by vm.settingsLoaded.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
@@ -317,6 +355,9 @@ private fun CinarAppRoot(vm: CinarViewModel) {
     val isPlayerMinimized by vm.isPlayerMinimized.collectAsStateWithLifecycle()
     val minimizedPosMs by vm.minimizedPosMs.collectAsStateWithLifecycle()
     val minimizedDurMs by vm.minimizedDurMs.collectAsStateWithLifecycle()
+    LaunchedEffect(playerSession, isPlayerMinimized) {
+        onPlayerPipStateChanged(playerSession != null && !isPlayerMinimized)
+    }
     val watchedIds = remember(libraryItems) {
         libraryItems.filter { it.listStatus == com.example.core.LibraryStatus.WATCHED.name }
             .map { it.mediaId }
@@ -957,6 +998,7 @@ private fun CinarAppRoot(vm: CinarViewModel) {
                                     }
                                     context.startActivity(Intent.createChooser(shareIntent, "CINAR Backup JSON"))
                                 },
+                                onImportJsonBackup = { json -> vm.importLibraryBackupJson(json) },
                                 onOpenAddonGuide = { overlay = OverlayRoute.AddonGuide },
                                 onBack = { overlay = OverlayRoute.None }
                             )
@@ -1002,6 +1044,7 @@ private fun CinarAppRoot(vm: CinarViewModel) {
                                     watchedIds = watchedIds,
                                     onSelectMood = { vm.selectMood(it) },
                                     onItemClick = { item -> vm.openDetails(item); overlay = OverlayRoute.Detail },
+                                    onItemLongClick = { item -> vm.openQuickPreview(item) },
                                     onSwipeLike = { item, st -> vm.saveToLibrary(item, st) },
                                     onToggleReminder = { vm.toggleReminder(it) },
                                     onJoinRoom = { code ->
@@ -1137,6 +1180,7 @@ private fun CinarAppRoot(vm: CinarViewModel) {
                                     onSearch = { vm.performSearch(it) },
                                     onClearHistory = { vm.clearSearchHistory() },
                                     onItemClick = { item -> vm.openDetails(item); overlay = OverlayRoute.Detail },
+                                    onItemLongClick = { item -> vm.openQuickPreview(item) },
                                     onStudioClick = { studio ->
                                         vm.openNetworkHub(studio)
                                         overlay = OverlayRoute.NetworkHub(studio.id)
@@ -1151,6 +1195,7 @@ private fun CinarAppRoot(vm: CinarViewModel) {
                                 bookmarks = bookmarks,
                                 watchGoalMonthly = settings.watchGoalMonthly,
                                 onItemOpen = { item -> vm.openDetails(item); overlay = OverlayRoute.Detail },
+                                onItemLongClick = { item -> vm.openQuickPreview(item) },
                                 onRemoveItem = { vm.removeFromLibrary(it) },
                                 onUpdateItemMeta = { entity, listId, myRating, note, status ->
                                     vm.updateLibraryItemMeta(entity, listId, myRating, note, status)
@@ -1254,7 +1299,8 @@ private fun CinarAppRoot(vm: CinarViewModel) {
                 onDismissRequest = { vm.dismissQuickPreview() },
                 containerColor = MaterialTheme.colorScheme.surface
             ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Column(modifier = Modifier.fillMaxWidth().widthIn(max = 600.dp).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         CinarArtworkImage(
                             item = preview,
@@ -1338,6 +1384,7 @@ private fun CinarAppRoot(vm: CinarViewModel) {
                         }
                     }
                     Spacer(Modifier.height(12.dp))
+                }
                 }
             }
         }

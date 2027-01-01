@@ -35,10 +35,22 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.Icon
+import androidx.compose.ui.platform.testTag
 import com.example.core.CinarStrings
+import com.example.core.CommunityReviewModel
 import com.example.core.CrewCredit
 import com.example.core.FranchiseCollection
 import com.example.core.MediaItem
+import com.example.core.PersonCredit
+import com.example.core.computeRatingsComparison
+import com.example.ui.components.CinarMetaPill
 import com.example.ui.components.CinarPosterCard
 import com.example.ui.components.CinarPosterPrefetchEffect
 import com.example.ui.components.SectionHeader
@@ -47,6 +59,7 @@ import com.example.ui.theme.CinarChampagneGold
 import com.example.ui.theme.CinarOliveDeep
 import com.example.ui.theme.CinarOliveSoft
 import com.example.ui.theme.CinarPureWhite
+import com.example.ui.theme.CinarSuccess
 import com.example.ui.theme.CinarWarmStone
 import java.util.Locale
 
@@ -205,11 +218,129 @@ private fun SpectrumRatingTile(
 }
 
 /**
- * Refined hairline crew credits table (Director, Writer, Composer, Cinematography, Editor, Producer).
+ * Unified comparison card putting Global Critics score, Community Reviews average,
+ * and User Personal score side by side in one clear glance.
  */
+@Composable
+fun CinarRatingsComparisonCard(
+    globalRating: Double,
+    reviews: List<CommunityReviewModel>,
+    personalRating: Double?,
+    modifier: Modifier = Modifier
+) {
+    val summary = remember(globalRating, reviews, personalRating) {
+        computeRatingsComparison(globalRating, reviews, personalRating)
+    }
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = Color(0xFF0A0D0A),
+        border = BorderStroke(0.95.dp, CinarOliveSoft.copy(alpha = 0.34f)),
+        modifier = modifier.fillMaxWidth().testTag("detail_ratings_comparison_card")
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = CinarStrings.t("مقارنة التقييمات وآراء المجتمع", "Critics vs. Community"),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Black,
+                    color = CinarPureWhite
+                )
+                CinarMetaPill(
+                    text = CinarStrings.t(summary.verdictAr, summary.verdictEn),
+                    accent = CinarChampagneGold
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ComparisonScoreColumn(
+                    label = CinarStrings.t("متوسط النقاد", "Global Critics"),
+                    scoreText = if (summary.globalScore > 0.0) String.format(Locale.US, "%.1f / 10", summary.globalScore) else "—",
+                    subText = CinarStrings.t("IMDb & TMDB", "IMDb & TMDB"),
+                    accent = CinarChampagneGold,
+                    modifier = Modifier.weight(1f)
+                )
+                ComparisonScoreColumn(
+                    label = CinarStrings.t("آراء المجتمع", "Community"),
+                    scoreText = summary.communityAvg?.let { String.format(Locale.US, "%.1f / 10", it) } ?: "—",
+                    subText = CinarStrings.t("${summary.communityCount} مراجعة", "${summary.communityCount} reviews"),
+                    accent = CinarOliveSoft,
+                    modifier = Modifier.weight(1f)
+                )
+                ComparisonScoreColumn(
+                    label = CinarStrings.t("تقييمك", "Your Score"),
+                    scoreText = summary.personalScore?.let { String.format(Locale.US, "%.0f / 10", it) } ?: "—",
+                    subText = if (summary.personalScore != null) CinarStrings.t("محفوظ", "Saved") else CinarStrings.t("لم تقيّم", "Not rated"),
+                    accent = CinarSuccess,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComparisonScoreColumn(
+    label: String,
+    scoreText: String,
+    subText: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = Color(0xFF101410),
+        border = BorderStroke(0.8.dp, accent.copy(alpha = 0.28f)),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(
+                text = label,
+                fontSize = 10.5.sp,
+                color = CinarWarmStone,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = scoreText,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Black,
+                color = accent,
+                maxLines = 1
+            )
+            Text(
+                text = subText,
+                fontSize = 10.sp,
+                color = CinarPureWhite.copy(alpha = 0.72f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/**
+ * Interactive hairline crew credits table (Director, Writer, Composer, Cinematography, Editor, Producer)
+ * with 1-tap filmography search and Follow Creator button.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CinarCrewCreditsTable(
     credits: List<CrewCredit>,
+    followedPeople: Set<String> = emptySet(),
+    onPersonClick: ((PersonCredit) -> Unit)? = null,
+    onToggleFollow: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     if (credits.isEmpty()) return
@@ -240,28 +371,74 @@ fun CinarCrewCreditsTable(
                         modifier = Modifier.padding(vertical = 6.dp)
                     )
                 }
+                val roleLabel = CinarStrings.t(credit.roleAr, credit.roleEn)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.Top
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = CinarStrings.t(credit.roleAr, credit.roleEn),
+                        text = roleLabel,
                         color = CinarOliveSoft,
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         softWrap = false,
-                        modifier = Modifier.width(86.dp)
+                        modifier = Modifier.width(82.dp)
                     )
-                    Text(
-                        text = credit.names.joinToString(" • "),
-                        color = CinarPureWhite.copy(alpha = 0.92f),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        lineHeight = 17.sp,
-                        modifier = Modifier.weight(1f)
-                    )
+                    FlowRow(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        credit.names.forEach { personName ->
+                            val isFollowed = followedPeople.any { it.equals(personName, ignoreCase = true) }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Surface(
+                                    onClick = {
+                                        onPersonClick?.invoke(
+                                            PersonCredit(id = -1, name = personName, roleLabel = roleLabel, profileUrl = null)
+                                        )
+                                    },
+                                    shape = RoundedCornerShape(50),
+                                    color = Color(0xFF121612),
+                                    border = BorderStroke(0.8.dp, CinarWarmStone.copy(alpha = 0.24f)),
+                                    modifier = Modifier.height(48.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                                        Text(
+                                            text = personName,
+                                            color = CinarPureWhite,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                                if (onToggleFollow != null) {
+                                    Surface(
+                                        onClick = { onToggleFollow(personName) },
+                                        shape = CircleShape,
+                                        color = if (isFollowed) CinarOliveDeep else Color(0xFF141814),
+                                        border = BorderStroke(0.8.dp, if (isFollowed) CinarOliveSoft else CinarWarmStone.copy(alpha = 0.25f)),
+                                        modifier = Modifier.size(48.dp).testTag("crew_follow_$personName")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = if (isFollowed) Icons.Rounded.Check else Icons.Rounded.Add,
+                                                contentDescription = CinarStrings.t("متابعة $personName", "Follow $personName"),
+                                                tint = if (isFollowed) CinarChampagneGold else CinarPureWhite,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

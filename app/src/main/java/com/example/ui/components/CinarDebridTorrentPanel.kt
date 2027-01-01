@@ -18,6 +18,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.LinkOff
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -44,6 +45,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.CinarStrings
+import com.example.core.StreamSource
 import com.example.core.TmdbImageOptimizer
 import com.example.torrent.DebridProviderType
 import com.example.torrent.TorrentEngine
@@ -61,7 +63,10 @@ import java.util.Locale
  * (stored encrypted via Android Keystore) plus native P2P Wi-Fi/cache controls and TMDB image cache stats.
  */
 @Composable
-fun CinarDebridTorrentPanel(modifier: Modifier = Modifier) {
+fun CinarDebridTorrentPanel(
+    modifier: Modifier = Modifier,
+    onPlayCachedTorrent: ((StreamSource) -> Unit)? = null
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val resolver = remember(context) { UnifiedPlaybackResolver(context) }
@@ -78,6 +83,7 @@ fun CinarDebridTorrentPanel(modifier: Modifier = Modifier) {
     var wifiOnly by remember { mutableStateOf(TorrentEngine.settingsConfig.wifiOnlyP2p) }
     var preferDebrid by remember { mutableStateOf(TorrentEngine.settingsConfig.preferDebridOverP2p) }
     var torboxCachedOnly by remember { mutableStateOf(TorrentEngine.settingsConfig.torboxOnlyIfCached) }
+    var keepOfflineCache by remember { mutableStateOf(TorrentEngine.settingsConfig.keepOfflineCache) }
     var cacheBytes by remember { mutableLongStateOf(TorrentEngine.currentCacheBytes()) }
     val imageStats = remember { TmdbImageOptimizer.snapshotStats() }
 
@@ -238,6 +244,25 @@ fun CinarDebridTorrentPanel(modifier: Modifier = Modifier) {
                     }
                 )
             }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    CinarStrings.t("حفظ التورنت مؤقتاً للمشاهدة دون إنترنت", "Keep Cache for Offline Playback"),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = CinarPureWhite,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                )
+                Switch(
+                    checked = keepOfflineCache,
+                    onCheckedChange = {
+                        keepOfflineCache = it
+                        TorrentEngine.settingsConfig = TorrentEngine.settingsConfig.copy(keepOfflineCache = it)
+                    }
+                )
+            }
 
             // Cache size limit selector chips
             var maxCacheMb by remember { mutableStateOf(TorrentEngine.settingsConfig.maxCacheSizeMb) }
@@ -363,22 +388,55 @@ fun CinarDebridTorrentPanel(modifier: Modifier = Modifier) {
                                     style = MaterialTheme.typography.labelSmall
                                 )
                             }
-                            Surface(
-                                onClick = {
-                                    TorrentEngine.deleteCachedTorrent(entry.infoHash)
-                                    cacheBytes = TorrentEngine.currentCacheBytes()
-                                    cachedItems = TorrentEngine.listCachedTorrents()
-                                },
-                                shape = RoundedCornerShape(50),
-                                color = Color(0xFF1A1414),
-                                border = BorderStroke(1.dp, Color(0xFF7D4B4B).copy(alpha = 0.5f)),
-                                modifier = Modifier.height(48.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(horizontal = 12.dp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                if (onPlayCachedTorrent != null) {
+                                    Surface(
+                                        onClick = {
+                                            onPlayCachedTorrent(
+                                                StreamSource(
+                                                    id = "cached_${entry.infoHash}",
+                                                    name = entry.displayName,
+                                                    url = "cinar-torrent-cached://${entry.infoHash}",
+                                                    addonName = "Offline Cache",
+                                                    quality = "Local",
+                                                    sizeBytes = entry.sizeBytes,
+                                                    isTorrent = true,
+                                                    infoHash = entry.infoHash
+                                                )
+                                            )
+                                        },
+                                        shape = RoundedCornerShape(50),
+                                        color = CinarOliveDeep,
+                                        border = BorderStroke(1.dp, CinarOliveSoft.copy(alpha = 0.72f)),
+                                        modifier = Modifier.height(48.dp).testTag("play_cached_torrent_${entry.infoHash}")
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.padding(horizontal = 12.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.PlayArrow, contentDescription = CinarStrings.t("تشغيل", "Play"), tint = CinarPureWhite, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(CinarStrings.t("تشغيل", "Play"), color = CinarPureWhite, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                                Surface(
+                                    onClick = {
+                                        TorrentEngine.deleteCachedTorrent(entry.infoHash)
+                                        cacheBytes = TorrentEngine.currentCacheBytes()
+                                        cachedItems = TorrentEngine.listCachedTorrents()
+                                    },
+                                    shape = RoundedCornerShape(50),
+                                    color = Color(0xFF1A1414),
+                                    border = BorderStroke(1.dp, Color(0xFF7D4B4B).copy(alpha = 0.5f)),
+                                    modifier = Modifier.height(48.dp)
                                 ) {
-                                    Text(CinarStrings.t("حذف", "Delete"), color = CinarPureWhite, fontSize = 11.sp)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 12.dp)
+                                    ) {
+                                        Text(CinarStrings.t("حذف", "Delete"), color = CinarPureWhite, fontSize = 11.sp)
+                                    }
                                 }
                             }
                         }

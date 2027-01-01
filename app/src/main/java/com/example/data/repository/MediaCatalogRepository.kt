@@ -658,6 +658,15 @@ class MediaCatalogRepository(
     suspend fun resolveTrailerUrl(item: MediaItem): String? =
         resolveTrailerCandidates(item).firstOrNull()
 
+    suspend fun resolvePlayableTrailerVideoUrl(item: MediaItem): String? {
+        val candidates = resolveTrailerCandidates(item)
+        for (candidate in candidates.take(3)) {
+            val stream = runCatching { api.resolveDirectTrailerStream(candidate) }.getOrNull()
+            if (!stream.isNullOrBlank()) return stream
+        }
+        return null
+    }
+
     suspend fun resolveSources(
         item: MediaItem,
         enabledAddons: List<AddonEntity>,

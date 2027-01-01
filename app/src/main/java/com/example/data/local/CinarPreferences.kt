@@ -47,7 +47,8 @@ data class CinarAppSettings(
     val subtitleSettings: SubtitleStyleSettings = SubtitleStyleSettings(),
     val posterSettings: PosterStyleSettings = PosterStyleSettings(),
     val displaySettings: DisplaySettings = DisplaySettings(),
-    val featureFlags: FeatureFlags = FeatureFlags()
+    val featureFlags: FeatureFlags = FeatureFlags(),
+    val followedPeople: Set<String> = emptySet()
 )
 
 class CinarPreferences(private val context: Context) {
@@ -165,6 +166,8 @@ class CinarPreferences(private val context: Context) {
         val FF_LOW_RAM = booleanPreferencesKey("ff_low_ram")
         val FF_ALERTS = booleanPreferencesKey("ff_alerts")
         val FF_SFX = booleanPreferencesKey("ff_sfx")
+
+        val FOLLOWED_PEOPLE = stringPreferencesKey("followed_people_json")
     }
 
     private val defaultHomeOrder = listOf(
@@ -314,8 +317,41 @@ class CinarPreferences(private val context: Context) {
                 enableLowRamMode = prefs[Keys.FF_LOW_RAM] ?: false,
                 enableEpisodeAlerts = prefs[Keys.FF_ALERTS] ?: true,
                 enableSoundEffects = prefs[Keys.FF_SFX] ?: false
-            )
+            ),
+            followedPeople = parseFollowedPeople(prefs[Keys.FOLLOWED_PEOPLE])
         )
+    }
+
+    private fun parseFollowedPeople(raw: String?): Set<String> {
+        if (raw.isNullOrBlank()) return emptySet()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildSet {
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i).trim()
+                    if (v.isNotBlank()) add(v)
+                }
+            }
+        }.getOrDefault(emptySet())
+    }
+
+    suspend fun toggleFollowPerson(name: String): Boolean {
+        val clean = name.trim()
+        if (clean.isBlank()) return false
+        var nowFollowing = false
+        context.cinarDataStore.edit { prefs ->
+            val cur = parseFollowedPeople(prefs[Keys.FOLLOWED_PEOPLE]).toMutableSet()
+            val existing = cur.firstOrNull { it.equals(clean, ignoreCase = true) }
+            if (existing != null) {
+                cur.remove(existing)
+                nowFollowing = false
+            } else {
+                cur.add(clean)
+                nowFollowing = true
+            }
+            prefs[Keys.FOLLOWED_PEOPLE] = JSONArray(cur.toList()).toString()
+        }
+        return nowFollowing
     }
 
     suspend fun setDarkTheme(enabled: Boolean) { context.cinarDataStore.edit { it[Keys.DARK_THEME] = enabled } }

@@ -7,12 +7,15 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -27,6 +30,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -116,7 +120,7 @@ import com.example.ui.theme.LocalCinarAccentSecondary
 import com.example.ui.theme.LocalCinarReducedMotion
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun CinarLibraryScreen(
     items: List<LibraryItemEntity>,
@@ -124,6 +128,7 @@ fun CinarLibraryScreen(
     bookmarks: List<SceneBookmarkEntity>,
     watchGoalMonthly: Int,
     onItemOpen: (MediaItem) -> Unit,
+    onItemLongClick: (MediaItem) -> Unit = {},
     onRemoveItem: (String) -> Unit,
     onUpdateItemMeta: (LibraryItemEntity, String?, Double?, String, String) -> Unit,
     onCreateList: (String, String) -> Unit,
@@ -246,9 +251,10 @@ fun CinarLibraryScreen(
     )
 
     CinarAmbientBackground(accentPrimary = accentPrimary, accentSecondary = accentSecondary) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().widthIn(max = 960.dp),
             contentPadding = PaddingValues(bottom = 128.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -568,10 +574,29 @@ fun CinarLibraryScreen(
                     CinarWatchMilestonesStrip(items = items)
                 }
                 item(key = "lib_clean_row") {
+                    val isArReport = com.example.core.LocalIsArabic.current
+                    val shareReportTitle = CinarStrings.t("مشاركة تقرير المشاهدة", "Share Watch Report")
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        OutlinedButton(
+                            onClick = {
+                                val text = formatWatchReportText(recapStats, isArReport)
+                                val send = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, text)
+                                }
+                                runCatching { context.startActivity(Intent.createChooser(send, shareReportTitle)) }
+                            },
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(1.dp, CinarChampagneGold.copy(alpha = 0.55f)),
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("library_share_watch_report_btn")
+                        ) {
+                            Icon(Icons.Rounded.Share, null, tint = CinarChampagneGold, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(CinarStrings.t("مشاركة ملخصي", "Share Report"), color = CinarPureWhite, maxLines = 1)
+                        }
                         OutlinedButton(
                             onClick = onCleanDuplicates,
                             shape = RoundedCornerShape(50),
@@ -818,20 +843,32 @@ fun CinarLibraryScreen(
                 }
             } else if (posterWallMode) {
                 item {
-                    Column(modifier = Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        filtered.chunked(3).forEach { rowItems ->
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                rowItems.forEach { entity ->
-                                    val interaction = remember { MutableInteractionSource() }
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .aspectRatio(0.68f)
-                                            .cinarPressScale(interaction, 0.95f)
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .border(1.dp, accentPrimary.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
-                                            .clickable(interactionSource = interaction, indication = null) { onItemOpen(entity.toMediaItem()) }
-                                    ) {
+                    BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                        val columns = when {
+                            maxWidth >= 820.dp -> 5
+                            maxWidth >= 580.dp -> 4
+                            else -> 3
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            filtered.chunked(columns).forEach { rowItems ->
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    rowItems.forEach { entity ->
+                                        val interaction = remember { MutableInteractionSource() }
+                                        val mediaItem = entity.toMediaItem()
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .aspectRatio(0.68f)
+                                                .cinarPressScale(interaction, 0.95f)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .border(1.dp, accentPrimary.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
+                                                .combinedClickable(
+                                                    interactionSource = interaction,
+                                                    indication = null,
+                                                    onClick = { onItemOpen(mediaItem) },
+                                                    onLongClick = { onItemLongClick(mediaItem) }
+                                                )
+                                        ) {
                                         com.example.ui.components.CinarArtworkImage(
                                             item = entity.toMediaItem(),
                                             preferBackdrop = false,
@@ -881,16 +918,19 @@ fun CinarLibraryScreen(
                                             Text(entity.title, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                     }
+                                    }
+                                    repeat(columns - rowItems.size) { Spacer(Modifier.weight(1f)) }
                                 }
-                                repeat(3 - rowItems.size) { Spacer(Modifier.weight(1f)) }
                             }
                         }
                     }
                 }
             } else {
                 items(filtered, key = { it.mediaId }) { entity ->
+                    val mediaItem = entity.toMediaItem()
                     CinarLuxuryGlassCard(
-                        onClick = { onItemOpen(entity.toMediaItem()) },
+                        onClick = { onItemOpen(mediaItem) },
+                        onLongClick = { onItemLongClick(mediaItem) },
                         shape = RoundedCornerShape(20.dp),
                         containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f),
                         modifier = Modifier
@@ -994,6 +1034,7 @@ fun CinarLibraryScreen(
                     }
                 }
             }
+        }
         }
     }
 
@@ -1130,3 +1171,29 @@ private fun LibraryItemEntity.toMediaItem(): MediaItem = MediaItem(
     genres = genresCsv.split(",").filter { it.isNotBlank() },
     atmosphereTag = moodTag
 )
+
+internal fun formatWatchReportText(stats: LibraryRecapStats, isArabic: Boolean): String {
+    val topGenresText = stats.topGenres.take(3).joinToString(" • ") { "${it.first} (${it.second})" }
+        .ifBlank { if (isArabic) "متنوع" else "Mixed" }
+    val avgRatingStr = stats.avgPersonalRating?.let { String.format(java.util.Locale.US, "%.1f/10", it) } ?: "—"
+    return if (isArabic) {
+        buildString {
+            appendLine("🎬 تقرير مشاهداتي في سينار (CINAR)")
+            appendLine("• الأعمال المحفوظة: ${stats.totalCount} (تمت مشاهدة ${stats.watchedCount})")
+            appendLine("• ساعات المشاهدة المقدّرة: ~${stats.estimatedHours} ساعة")
+            appendLine("• التوزيع: ${stats.moviesCount} فيلم · ${stats.seriesCount} مسلسل · ${stats.animeCount} أنمي")
+            appendLine("• متوسط تقييمي: $avgRatingStr")
+            appendLine("• أبرز التصنيفات: $topGenresText")
+        }.trim()
+    } else {
+        buildString {
+            appendLine("🎬 My CINAR Watch Report")
+            appendLine("• Saved titles: ${stats.totalCount} (${stats.watchedCount} watched)")
+            appendLine("• Estimated watch time: ~${stats.estimatedHours}h")
+            appendLine("• Breakdown: ${stats.moviesCount} movies · ${stats.seriesCount} series · ${stats.animeCount} anime")
+            appendLine("• Avg personal rating: $avgRatingStr")
+            appendLine("• Top genres: $topGenresText")
+        }.trim()
+    }
+}
+

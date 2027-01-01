@@ -272,6 +272,42 @@ class FirebaseSyncRepository(context: Context) {
         }
     }
 
+    suspend fun syncThemePreference(compactThemeToken: String): Result<Unit> {
+        val user = currentUser
+            ?: return Result.failure(IllegalStateException("Sign in with Google to sync preferences."))
+        val path = "users/${user.uid}"
+        return try {
+            ensureUserProfile(user)
+            requireDb().collection("users").document(user.uid).update(
+                mapOf(
+                    "cinemaTheme" to compactThemeToken.trim().take(40),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun pullThemePreference(): Result<String?> {
+        val user = currentUser
+            ?: return Result.failure(IllegalStateException("Sign in with Google to pull preferences."))
+        val path = "users/${user.uid}"
+        return try {
+            val snap = requireDb().collection("users").document(user.uid).get().await()
+            Result.success(snap.getString("cinemaTheme"))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun syncLibraryItem(
         mediaId: String,
         title: String,

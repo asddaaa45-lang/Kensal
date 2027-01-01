@@ -42,7 +42,8 @@ object TorrentAddonManager {
             clean.startsWith("http://", ignoreCase = true) ||
             clean.startsWith("magnet:", ignoreCase = true) ||
             clean.startsWith("cinar-torrent://", ignoreCase = true) ||
-            clean.startsWith("cinar-torrent-file://", ignoreCase = true)
+            clean.startsWith("cinar-torrent-file://", ignoreCase = true) ||
+            clean.startsWith("cinar-torrent-cached://", ignoreCase = true)
     }
 
     suspend fun fetchAndValidateManifest(rawUrl: String): Result<VerifiedAddonManifest> = withContext(Dispatchers.IO) {

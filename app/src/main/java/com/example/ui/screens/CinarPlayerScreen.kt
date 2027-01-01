@@ -8,6 +8,8 @@ import android.media.AudioManager
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.util.Rational
 import android.view.ViewGroup
@@ -173,6 +175,7 @@ import com.example.core.CinarAudioPreset
 import com.example.core.CinarStrings
 import com.example.core.Episode
 import com.example.core.LocalIsArabic
+import com.example.core.LocalIsInPipMode
 import com.example.core.MediaType
 import com.example.core.PlayerSettings
 import com.example.core.StreamSource
@@ -539,7 +542,9 @@ fun CinarPlayerScreen(
             runCatching { audioBassBoost?.release() }
             exoPlayer.volume = 1f
             exoPlayer.release()
-            com.example.torrent.TorrentEngine.stopCurrentSessionAsync(deleteFiles = false)
+            com.example.torrent.TorrentEngine.stopCurrentSessionAsync(
+                deleteFiles = !com.example.torrent.TorrentEngine.settingsConfig.keepOfflineCache
+            )
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 runCatching { activity?.window?.colorMode = ActivityInfo.COLOR_MODE_DEFAULT }
             }
@@ -556,7 +561,8 @@ fun CinarPlayerScreen(
             activeSource.url.startsWith("magnet:", ignoreCase = true) ||
             activeSource.url.endsWith(".torrent", ignoreCase = true) ||
             activeSource.url.startsWith("cinar-torrent://", ignoreCase = true) ||
-            activeSource.url.startsWith("cinar-torrent-file://", ignoreCase = true)
+            activeSource.url.startsWith("cinar-torrent-file://", ignoreCase = true) ||
+            activeSource.url.startsWith("cinar-torrent-cached://", ignoreCase = true)
 
         if (isTorrentCandidate &&
             playbackResolver.willLikelyUseDirectP2p(activeSource) &&
@@ -870,7 +876,55 @@ fun CinarPlayerScreen(
         }
     }
 
-    val isInPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && (activity?.isInPictureInPictureMode == true)
+    // Smart network-aware auto-switch on prolonged buffering stall
+    LaunchedEffect(
+        isBuffering,
+        isPlaying,
+        activeSourceIndex,
+        playerSettings.autoSourceSwitch,
+        errorMessage,
+        torrentPrepText
+    ) {
+        if (!playerSettings.autoSourceSwitch ||
+            !isBuffering ||
+            errorMessage != null ||
+            torrentPrepText != null ||
+            session.sources.size <= 1 ||
+            activeSourceIndex >= session.sources.lastIndex
+        ) {
+            return@LaunchedEffect
+        }
+        val waitMs = if (activePlaybackKind == com.example.torrent.PlaybackKind.TORRENT_P2P &&
+            torrentMetrics.seeders > 0
+        ) {
+            22_000L
+        } else {
+            13_000L
+        }
+        delay(waitMs)
+        val bufferAheadMs = (exoPlayer.bufferedPosition - exoPlayer.currentPosition).coerceAtLeast(0L)
+        if (isBuffering && !exoPlayer.isPlaying && bufferAheadMs < 1_500L && activeSourceIndex < session.sources.lastIndex) {
+            val net = inspectPlayerNetworkQuality(context)
+            val remaining = (activeSourceIndex + 1..session.sources.lastIndex).toList()
+            val smartNextIdx = if (net.downstreamKbps in 1..4_500) {
+                remaining.firstOrNull { idx ->
+                    val candidate = session.sources[idx]
+                    candidate.isDebridCached || (!candidate.quality.contains("4K", true) && !candidate.quality.contains("2160", true))
+                } ?: remaining.first()
+            } else {
+                remaining.firstOrNull { session.sources[it].isDebridCached } ?: remaining.first()
+            }
+            activeSourceIndex = smartNextIdx
+            quickActionEmoji = "⚡"
+            quickActionToast = tr(
+                "تبديل ذكي لمصدر أسرع (${net.label})...",
+                "Smart switch to faster stream (${net.label})..."
+            )
+        }
+    }
+
+    val isInPip = LocalIsInPipMode.current ||
+        (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && (activity?.isInPictureInPictureMode == true))
 
     val resizeLabel = when (resizeMode) {
         AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> CinarStrings.t("تكبير", "Zoom")
@@ -1083,7 +1137,7 @@ fun CinarPlayerScreen(
 
         // Netflix-style Double-Tap Seek Ripple Overlay (Left / Right)
         AnimatedVisibility(
-            visible = doubleTapSide != 0 && !isLocked,
+            visible = doubleTapSide != 0 && !isLocked && !isInPip,
             enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.85f),
             exit = fadeOut(tween(240)) + scaleOut(targetScale = 1.08f),
             modifier = Modifier
@@ -1524,7 +1578,7 @@ fun CinarPlayerScreen(
 
         // Subtle Gesture Zone Discovery Pills when controls are visible (Zero clutter)
         AnimatedVisibility(
-            visible = controlsVisible && !isLocked && gestureHudLabel == null && doubleTapSide == 0,
+            visible = controlsVisible && !isLocked && !isInPip && gestureHudLabel == null && doubleTapSide == 0,
             enter = fadeIn(tween(180)),
             exit = fadeOut(tween(160)),
             modifier = Modifier
@@ -1547,7 +1601,7 @@ fun CinarPlayerScreen(
             }
         }
         AnimatedVisibility(
-            visible = controlsVisible && !isLocked && gestureHudLabel == null && doubleTapSide == 0,
+            visible = controlsVisible && !isLocked && !isInPip && gestureHudLabel == null && doubleTapSide == 0,
             enter = fadeIn(tween(180)),
             exit = fadeOut(tween(160)),
             modifier = Modifier
@@ -1613,7 +1667,7 @@ fun CinarPlayerScreen(
 
         // Animated Quick Feedback Pill (Double-Tap Seek, Zoom Mode, Audio Preset, Bookmark)
         AnimatedVisibility(
-            visible = quickActionToast != null && gestureHudLabel == null && autoSyncPillText == null,
+            visible = quickActionToast != null && !isInPip && gestureHudLabel == null && autoSyncPillText == null,
             enter = fadeIn(tween(140)) + slideInVertically { -it / 2 },
             exit = fadeOut(tween(200)),
             modifier = Modifier
@@ -2368,7 +2422,8 @@ fun CinarPlayerScreen(
                                         onClick = {
                                             runCatching {
                                                 val ratio = if (videoWidth > 0 && videoHeight > 0) {
-                                                    Rational(videoWidth.coerceAtLeast(1), videoHeight.coerceAtLeast(1))
+                                                    val aspect = (videoWidth.toFloat() / videoHeight.toFloat()).coerceIn(0.5f, 2.35f)
+                                                    Rational((aspect * 100).roundToInt(), 100)
                                                 } else Rational(16, 9)
                                                 val params = PictureInPictureParams.Builder()
                                                     .setAspectRatio(ratio)
@@ -3992,7 +4047,12 @@ private fun BoxScope.PlayerStatsHudOverlay(
                     }
                     CinarMetaPill(liveResolutionTag, accent = CinarChampagneGold)
                 }
+                val netContext = LocalContext.current
+                val netQuality = remember(netContext, ticker.positionMs / 5000L) {
+                    inspectPlayerNetworkQuality(netContext)
+                }
                 Text("${activeSource.addonName} • ${activeSource.format} • ${activeSource.latencyMs}ms", color = CinarPureWhite, fontSize = 11.sp)
+                Text("Network: ${netQuality.label}${if (netQuality.isMetered) " (Metered)" else ""}", color = CinarOliveSoft, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 Text("Video: ${videoWidth}x${videoHeight} • Dropped: $dropped", color = Color.White.copy(alpha = 0.80f), fontSize = 11.sp)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Buffer: ${bufferAheadSec}s ($bufferPercent%)", color = bufferHealthColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
@@ -4396,3 +4456,32 @@ private fun PlayerDockPill(
         }
     }
 }
+
+internal data class PlayerNetworkQuality(
+    val label: String,
+    val downstreamKbps: Int,
+    val isMetered: Boolean
+)
+
+internal fun inspectPlayerNetworkQuality(context: Context): PlayerNetworkQuality {
+    return runCatching {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return PlayerNetworkQuality("Online", 10_000, false)
+        val network = cm.activeNetwork ?: return PlayerNetworkQuality("Offline", 0, false)
+        val caps = cm.getNetworkCapabilities(network) ?: return PlayerNetworkQuality("Offline", 0, false)
+        val downKbps = caps.linkDownstreamBandwidthKbps.coerceAtLeast(0)
+        val downMbps = downKbps / 1000
+        val transport = when {
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "LAN"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Cellular"
+            else -> "Net"
+        }
+        val metered = cm.isActiveNetworkMetered
+        val label = if (downMbps > 0) "$transport · ${downMbps}Mbps" else transport
+        PlayerNetworkQuality(label = label, downstreamKbps = downKbps, isMetered = metered)
+    }.getOrElse {
+        PlayerNetworkQuality("Online", 10_000, false)
+    }
+}
+

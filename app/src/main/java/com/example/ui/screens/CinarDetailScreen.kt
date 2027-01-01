@@ -8,6 +8,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,13 +28,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
@@ -72,11 +79,15 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -195,10 +206,23 @@ fun CinarDetailScreen(
     onPersonClick: (PersonCredit) -> Unit = {},
     reminders: List<ReminderEntity> = emptyList(),
     onToggleReminder: (CalendarItem) -> Unit = {},
-    onOpenTorrentSettings: () -> Unit = {}
+    onOpenTorrentSettings: () -> Unit = {},
+    followedPeople: Set<String> = emptySet(),
+    onToggleFollowPerson: (String) -> Unit = {},
+    onResolveDirectTrailer: (suspend (MediaItem) -> String?)? = null
 ) {
     val item = state.item ?: return
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val detailListState = rememberLazyListState()
+    var highlightedEpisodeKey by remember(item.id) { mutableStateOf<String?>(null) }
+    LaunchedEffect(highlightedEpisodeKey) {
+        if (highlightedEpisodeKey != null) {
+            delay(3200)
+            highlightedEpisodeKey = null
+        }
+    }
+
     var showMagnetSheet by remember { mutableStateOf(false) }
     val isFav = libraryEntry?.listStatus == LibraryStatus.FAVORITE.name
     val isSaved = libraryEntry != null
@@ -212,6 +236,10 @@ fun CinarDetailScreen(
     }
     val seasonEpisodes = remember(state.episodes, selectedSeason) {
         state.episodes.filter { it.season == selectedSeason }
+    }
+    val mediaReviews = remember(reviews, item.id) {
+        val cleanId = item.id.replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+        reviews.filter { it.mediaId == cleanId }
     }
 
     var revealSpoilers by remember { mutableStateOf(!spoilerFilterEnabled) }
@@ -242,14 +270,12 @@ fun CinarDetailScreen(
 
     CinarAmbientBackground(accentPrimary = accentPrimary, accentSecondary = accentSecondary) {
         val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-        Box(modifier = Modifier.fillMaxSize()) {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(top = statusBarTop + 72.dp, bottom = 116.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp)
-            ) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val isTablet = maxWidth >= 780.dp
+
+            val heroSection: LazyListScope.() -> Unit = {
                 // Cinematic Widescreen Hero Artwork (16:9.5 — no harsh square zoom/crop!)
-                item {
+                item(key = "detail_hero") {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -443,9 +469,11 @@ fun CinarDetailScreen(
                         }
                     }
                 }
+            }
 
+            val metaSection: LazyListScope.() -> Unit = {
                 // Meta Pills Row (Gold IMDb + Year + Genres + Runtime)
-                item {
+                item(key = "detail_meta") {
                     CinarStaggeredReveal(index = 1) {
                         FlowRow(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -466,27 +494,37 @@ fun CinarDetailScreen(
                         }
                     }
                 }
+            }
 
+            val trailerSection: LazyListScope.() -> Unit = {
                 // Inline Official Trailer — appears right below the poster when scrolling!
-                item {
+                item(key = "detail_trailer") {
                     CinarStaggeredReveal(index = 2) {
                         CinarInlineTrailerCard(
                             item = item,
                             onResolveTrailer = onResolveTrailer,
                             onResolveTrailerCandidates = onResolveTrailerCandidates,
+                            onResolveDirectStream = onResolveDirectTrailer,
                             onOpenExternal = { url -> onOpenExternalUrl(url, item.title) },
                             modifier = Modifier.padding(horizontal = 16.dp)
                         )
                     }
                 }
+            }
 
-                // Multi-Rating Bar (Monochrome Noir + Glowing Stars)
-                item {
+            val ratingsSection: LazyListScope.() -> Unit = {
+                // Multi-Rating Bar (Monochrome Noir + Glowing Stars + Critics vs Community Comparison)
+                item(key = "detail_ratings") {
                     CinarStaggeredReveal(index = 3) {
                         Column(
                             modifier = Modifier.padding(horizontal = 16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
+                        CinarRatingsComparisonCard(
+                            globalRating = item.rating,
+                            reviews = mediaReviews,
+                            personalRating = libraryEntry?.personalRating
+                        )
                         CinarSpectrumRatingGrid(rating = item.rating, isAnime = item.type == MediaType.ANIME)
 
                         // Interactive Personal Rating & Quick-Score Card
@@ -588,9 +626,11 @@ fun CinarDetailScreen(
                     }
                     }
                 }
+            }
 
+            val synopsisSection: LazyListScope.() -> Unit = {
                 // Synopsis (respects hideSynopsisSpoiler setting)
-                item {
+                item(key = "detail_synopsis") {
                     Column(
                         modifier = Modifier.padding(horizontal = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -656,12 +696,78 @@ fun CinarDetailScreen(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            val primaryDirector = item.director.split(",").firstOrNull()?.trim().orEmpty()
+                            if (primaryDirector.isNotBlank()) {
+                                val isDirFollowed = followedPeople.any { it.equals(primaryDirector, ignoreCase = true) }
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Surface(
+                                        onClick = { onToggleFollowPerson(primaryDirector) },
+                                        shape = RoundedCornerShape(50),
+                                        color = if (isDirFollowed) CinarOliveDeep else Color(0xFF121612),
+                                        border = BorderStroke(0.9.dp, if (isDirFollowed) CinarOliveSoft else CinarWarmStone.copy(alpha = 0.25f)),
+                                        modifier = Modifier.height(48.dp).testTag("detail_follow_director_btn")
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier.padding(horizontal = 14.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isDirFollowed) Icons.Rounded.Check else Icons.Rounded.Add,
+                                                contentDescription = null,
+                                                tint = if (isDirFollowed) CinarChampagneGold else CinarPureWhite,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = if (isDirFollowed) {
+                                                    CinarStrings.t("متابَع: $primaryDirector", "Following: $primaryDirector")
+                                                } else {
+                                                    CinarStrings.t("متابعة المخرج $primaryDirector", "Follow $primaryDirector")
+                                                },
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isDirFollowed) CinarChampagneGold else CinarPureWhite
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        onClick = {
+                                            onPersonClick(
+                                                PersonCredit(
+                                                    id = -1,
+                                                    name = primaryDirector,
+                                                    roleLabel = CinarStrings.t("مخرج", "Director"),
+                                                    profileUrl = null
+                                                )
+                                            )
+                                        },
+                                        shape = RoundedCornerShape(50),
+                                        color = Color(0xFF121612),
+                                        border = BorderStroke(0.9.dp, CinarOliveSoft.copy(alpha = 0.30f)),
+                                        modifier = Modifier.height(48.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
+                                            Text(
+                                                text = CinarStrings.t("أعمال المخرج", "Filmography"),
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = CinarWarmStone
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
+            }
 
+            val aiMatchSection: LazyListScope.() -> Unit = {
                 // Signature "AI's Reason You'll Enjoy This" + "AI Review Summary" Bento Glass Card (Image 1!)
-                item {
+                item(key = "detail_ai_match") {
                     Column(
                         modifier = Modifier.padding(horizontal = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -778,9 +884,11 @@ fun CinarDetailScreen(
                         }
                     }
                 }
+            }
 
+            val quickActionsSection: LazyListScope.() -> Unit = {
                 // Quick Smart Actions Row: AI Recap (No Spoiler) + Watch Party + Popout Trailer
-                item {
+                item(key = "detail_quick_actions") {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -805,9 +913,11 @@ fun CinarDetailScreen(
                         }
                     }
                 }
+            }
 
+            val sourcesSection: LazyListScope.() -> Unit = {
                 // Available Stream Sources (Built-in + Full Stremio/Nuvio Addons with Arabic Formatting & Torrent Seeders)
-                item {
+                item(key = "detail_sources") {
                     val isArStream = LocalIsArabic.current
                     val filteredSources = remember(state.sources, sourceFilter, sourceSort) {
                         val base = state.sources.filter { src ->
@@ -1461,10 +1571,12 @@ fun CinarDetailScreen(
                         }
                     }
                 }
+            }
 
+            val chaptersSection: LazyListScope.() -> Unit = {
                 // Scene Chapters (when available)
                 if (item.chapters.isNotEmpty()) {
-                    item {
+                    item(key = "detail_chapters") {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             SectionHeader(CinarStrings.t("فصول المشاهد", "Scene Chapters"))
                             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1475,20 +1587,27 @@ fun CinarDetailScreen(
                         }
                     }
                 }
+            }
 
+            val crewSection: LazyListScope.() -> Unit = {
                 // Behind the Camera Crew Credits Table
                 if (state.crewCredits.isNotEmpty()) {
                     item(key = "detail_crew_credits") {
                         CinarCrewCreditsTable(
                             credits = state.crewCredits,
+                            followedPeople = followedPeople,
+                            onPersonClick = onPersonClick,
+                            onToggleFollow = onToggleFollowPerson,
                             modifier = Modifier.padding(horizontal = 16.dp)
                         )
                     }
                 }
+            }
 
+            val castSection: LazyListScope.() -> Unit = {
                 // Cast Circular Portraits
                 if (state.castCredits.isNotEmpty() || state.cast.isNotEmpty()) {
-                    item {
+                    item(key = "detail_cast") {
                         val fallbackCastRole = CinarStrings.t("ممثل", "Cast")
                         val castList = remember(state.castCredits, state.cast, fallbackCastRole) {
                             if (state.castCredits.isNotEmpty()) state.castCredits
@@ -1503,19 +1622,31 @@ fun CinarDetailScreen(
                             )
                             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 items(castList, key = { "${it.id}_${it.name}" }) { actor ->
+                                    val actorFollowed = followedPeople.any { it.equals(actor.name, ignoreCase = true) }
                                     CinarPersonCard(
                                         person = actor,
-                                        onClick = { onPersonClick(actor) }
+                                        onClick = { onPersonClick(actor) },
+                                        isFollowed = actorFollowed,
+                                        onToggleFollow = { onToggleFollowPerson(actor.name) }
                                     )
                                 }
                             }
                         }
                     }
                 }
+            }
 
-                // Seasons & Episodes Guide (Image 4 horizontal episodes vibe!)
+            val episodesSection: LazyListScope.() -> Unit = {
+                // Seasons & Episodes Guide
                 if (state.episodes.isNotEmpty()) {
-                    item {
+                    val displayedEpisodes = seasonEpisodes.take(25)
+                    val optionalAboveCount =
+                        (if (item.chapters.isNotEmpty()) 1 else 0) +
+                        (if (state.crewCredits.isNotEmpty()) 1 else 0) +
+                        (if (state.castCredits.isNotEmpty() || state.cast.isNotEmpty()) 1 else 0)
+                    val episodesHeaderIndex = (if (isTablet) 3 else 8) + optionalAboveCount
+
+                    item(key = "detail_episodes_header") {
                         val nextUnwatchedEp = seasonEpisodes.firstOrNull { ep ->
                             episodeProgress.none { it.season == ep.season && it.episode == ep.number && it.watched }
                         }
@@ -1741,6 +1872,46 @@ fun CinarDetailScreen(
                                                     )
                                                 }
                                             }
+                                            Surface(
+                                                onClick = {
+                                                    detailHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    val key = "s${nextUnwatchedEp.season}_e${nextUnwatchedEp.number}"
+                                                    highlightedEpisodeKey = key
+                                                    val epOffset = displayedEpisodes.indexOfFirst {
+                                                        it.season == nextUnwatchedEp.season && it.number == nextUnwatchedEp.number
+                                                    }.coerceAtLeast(0)
+                                                    scope.launch {
+                                                        runCatching {
+                                                            detailListState.animateScrollToItem(episodesHeaderIndex + 1 + epOffset)
+                                                        }
+                                                    }
+                                                },
+                                                shape = RoundedCornerShape(14.dp),
+                                                color = Color(0xFF141814),
+                                                border = BorderStroke(1.dp, CinarChampagneGold.copy(alpha = 0.55f)),
+                                                modifier = Modifier
+                                                    .height(48.dp)
+                                                    .testTag("detail_jump_next_episode")
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 10.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                ) {
+                                                    Icon(
+                                                        Icons.Rounded.ArrowDownward,
+                                                        contentDescription = CinarStrings.t("الانتقال للحلقة", "Jump to episode"),
+                                                        tint = CinarChampagneGold,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Text(
+                                                        text = CinarStrings.t("انتقال", "Jump"),
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        color = CinarChampagneGold,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                     if (reminderDate != null) {
@@ -1845,23 +2016,31 @@ fun CinarDetailScreen(
                                     }
                                 }
                             }
-                            Column(
-                                modifier = Modifier.padding(horizontal = 16.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                seasonEpisodes.take(25).forEach { ep ->
-                                    val watched = episodeProgress.any { it.season == ep.season && it.episode == ep.number && it.watched }
-                                    val epPoster = ep.thumbnailUrl?.takeIf { it.isNotBlank() }
-                                        ?: item.backdropUrl?.takeIf { it.isNotBlank() }
-                                        ?: item.posterUrl?.takeIf { it.isNotBlank() }
-                                    CinarLuxuryGlassCard(
-                                        onClick = { onPlay(item, ep, null) },
-                                        shape = RoundedCornerShape(20.dp),
-                                        accentPrimary = if (watched) CinarSuccess else CinarOliveSoft,
-                                        accentSecondary = CinarWarmStone,
-                                        containerColor = if (watched) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceContainer,
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
+                        }
+                    }
+                    items(displayedEpisodes, key = { "ep_${it.season}_${it.number}" }) { ep ->
+                        val watched = episodeProgress.any { it.season == ep.season && it.episode == ep.number && it.watched }
+                        val epKey = "s${ep.season}_e${ep.number}"
+                        val isHighlighted = highlightedEpisodeKey == epKey
+                        val epPoster = ep.thumbnailUrl?.takeIf { it.isNotBlank() }
+                            ?: item.backdropUrl?.takeIf { it.isNotBlank() }
+                            ?: item.posterUrl?.takeIf { it.isNotBlank() }
+                        CinarLuxuryGlassCard(
+                            onClick = { onPlay(item, ep, null) },
+                            shape = RoundedCornerShape(20.dp),
+                            accentPrimary = when {
+                                isHighlighted -> CinarChampagneGold
+                                watched -> CinarSuccess
+                                else -> CinarOliveSoft
+                            },
+                            accentSecondary = CinarWarmStone,
+                            containerColor = when {
+                                isHighlighted -> Color(0xFF1A1F16)
+                                watched -> MaterialTheme.colorScheme.surfaceContainerHigh
+                                else -> MaterialTheme.colorScheme.surfaceContainer
+                            },
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                        ) {
                                         Row(
                                             modifier = Modifier.padding(10.dp),
                                             verticalAlignment = Alignment.CenterVertically,
@@ -2017,15 +2196,14 @@ fun CinarDetailScreen(
                                             }
                                         }
                                     }
-                                }
-                            }
                         }
                     }
                 }
+            }
 
+            val reviewsSection: LazyListScope.() -> Unit = {
                 // Spoiler-Safe Community Reviews
-                item {
-                    val mediaReviews = reviews.filter { it.mediaId == item.id.replace(Regex("[^a-zA-Z0-9_\\-]"), "_") }
+                item(key = "detail_reviews") {
                     Column(
                         modifier = Modifier.padding(horizontal = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -2131,7 +2309,9 @@ fun CinarDetailScreen(
                         }
                     }
                 }
+            }
 
+            val franchiseSection: LazyListScope.() -> Unit = {
                 // Franchise Parts + Same Vibe Curated Carousels
                 if (state.collection != null || state.similarItems.isNotEmpty()) {
                     item(key = "detail_franchise_and_vibe") {
@@ -2142,6 +2322,66 @@ fun CinarDetailScreen(
                             onItemClick = onSimilarClick
                         )
                     }
+                }
+            }
+
+            if (isTablet) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .widthIn(max = 1360.dp)
+                        .align(Alignment.Center),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    LazyColumn(
+                        modifier = Modifier.weight(0.43f).fillMaxHeight(),
+                        contentPadding = PaddingValues(top = statusBarTop + 72.dp, bottom = 116.dp),
+                        verticalArrangement = Arrangement.spacedBy(18.dp)
+                    ) {
+                        heroSection()
+                        metaSection()
+                        ratingsSection()
+                        synopsisSection()
+                        quickActionsSection()
+                    }
+                    LazyColumn(
+                        state = detailListState,
+                        modifier = Modifier.weight(0.57f).fillMaxHeight(),
+                        contentPadding = PaddingValues(top = statusBarTop + 72.dp, bottom = 116.dp),
+                        verticalArrangement = Arrangement.spacedBy(18.dp)
+                    ) {
+                        trailerSection()
+                        aiMatchSection()
+                        sourcesSection()
+                        chaptersSection()
+                        crewSection()
+                        castSection()
+                        episodesSection()
+                        reviewsSection()
+                        franchiseSection()
+                    }
+                }
+            } else {
+                LazyColumn(
+                    state = detailListState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(top = statusBarTop + 72.dp, bottom = 116.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp)
+                ) {
+                    heroSection()
+                    metaSection()
+                    trailerSection()
+                    ratingsSection()
+                    synopsisSection()
+                    aiMatchSection()
+                    quickActionsSection()
+                    sourcesSection()
+                    chaptersSection()
+                    crewSection()
+                    castSection()
+                    episodesSection()
+                    reviewsSection()
+                    franchiseSection()
                 }
             }
 

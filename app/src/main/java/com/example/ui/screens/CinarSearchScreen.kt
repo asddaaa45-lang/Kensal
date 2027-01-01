@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -117,6 +118,8 @@ import com.example.ui.theme.LocalCinarReducedMotion
 private data class GenreFilterChip(val key: String, val ar: String, val en: String, val keywords: List<String>)
 private data class YearFilterChip(val key: String, val ar: String, val en: String, val match: (Int) -> Boolean)
 private data class RatingFilterChip(val key: String, val label: String, val minRating: Double)
+private data class LanguageFilterChip(val key: String, val ar: String, val en: String)
+private data class SortFilterChip(val key: String, val ar: String, val en: String)
 
 private val genreFilterOptions = listOf(
     GenreFilterChip("ALL", "الكل", "All", emptyList()),
@@ -147,6 +150,20 @@ private val ratingFilterOptions = listOf(
     RatingFilterChip("8.5", "+8.5", 8.5)
 )
 
+private val languageFilterOptions = listOf(
+    LanguageFilterChip("ALL", "كل اللغات", "All Languages"),
+    LanguageFilterChip("AR", "العربية", "Arabic"),
+    LanguageFilterChip("EN", "الإنجليزية", "English"),
+    LanguageFilterChip("JA", "اليابانية", "Japanese"),
+    LanguageFilterChip("KO", "الكورية", "Korean")
+)
+
+private val sortFilterOptions = listOf(
+    SortFilterChip("RELEVANCE", "الأكثر صلة", "Relevance"),
+    SortFilterChip("RATING", "الأعلى تقييماً", "Top Rated"),
+    SortFilterChip("NEWEST", "الأحدث", "Newest")
+)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CinarSearchScreen(
@@ -160,6 +177,7 @@ fun CinarSearchScreen(
     onSearch: (String) -> Unit,
     onClearHistory: () -> Unit,
     onItemClick: (MediaItem) -> Unit,
+    onItemLongClick: (MediaItem) -> Unit = {},
     onStudioClick: (StudioTile) -> Unit = {},
     onOpenSceneFinder: () -> Unit
 ) {
@@ -174,6 +192,8 @@ fun CinarSearchScreen(
     var selectedGenreKey by remember { mutableStateOf("ALL") }
     var selectedYearKey by remember { mutableStateOf("ALL") }
     var selectedRatingKey by remember { mutableStateOf("ALL") }
+    var selectedLanguageKey by remember { mutableStateOf("ALL") }
+    var selectedSortKey by remember { mutableStateOf("RELEVANCE") }
     var unwatchedOnly by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
@@ -198,6 +218,8 @@ fun CinarSearchScreen(
         selectedGenreKey != "ALL",
         selectedYearKey != "ALL",
         selectedRatingKey != "ALL",
+        selectedLanguageKey != "ALL",
+        selectedSortKey != "RELEVANCE",
         unwatchedOnly
     ).count { it }
 
@@ -210,19 +232,23 @@ fun CinarSearchScreen(
         selectedGenreKey = "ALL"
         selectedYearKey = "ALL"
         selectedRatingKey = "ALL"
+        selectedLanguageKey = "ALL"
+        selectedSortKey = "RELEVANCE"
         unwatchedOnly = false
     }
 
-    fun applyFilters(list: List<MediaItem>): List<MediaItem> = list.filter { item ->
-        val typeOk = filterType == null || item.type == filterType
-        val genreOk = selectedGenre.keywords.isEmpty() || item.genres.any { g ->
-            selectedGenre.keywords.any { k -> g.contains(k, ignoreCase = true) }
-        } || (selectedGenre.key == "MYSTERY" && item.atmosphereTag.contains("غموض", true))
-        val yearOk = selectedYear.match(item.year)
-        val ratingOk = selectedRating.minRating <= 0.0 || item.rating >= selectedRating.minRating
-        val watchedOk = !unwatchedOnly || item.id !in watchedIds
-        typeOk && genreOk && yearOk && ratingOk && watchedOk
-    }
+    fun applyFilters(list: List<MediaItem>): List<MediaItem> = filterAndSortSearchItems(
+        list = list,
+        filterType = filterType,
+        genreKeywords = selectedGenre.keywords,
+        isMystery = selectedGenre.key == "MYSTERY",
+        yearMatch = selectedYear.match,
+        minRating = selectedRating.minRating,
+        languageKey = selectedLanguageKey,
+        sortKey = selectedSortKey,
+        unwatchedOnly = unwatchedOnly,
+        watchedIds = watchedIds
+    )
 
     val quickLocalHits = remember(query, trendingSuggestions) {
         val clean = query.trim()
@@ -251,9 +277,17 @@ fun CinarSearchScreen(
     }
 
     CinarAmbientBackground(accentPrimary = accentPrimary, accentSecondary = accentSecondary) {
-        Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
             Column(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                modifier = Modifier
+                    .widthIn(max = 880.dp)
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
@@ -463,6 +497,28 @@ fun CinarSearchScreen(
                                     ) { selectedRatingKey = r.key }
                                 }
                             }
+
+                            // Language Row
+                            Text(CinarStrings.t("اللغة والمنشأ", "Language & Origin"), style = MaterialTheme.typography.labelSmall, color = CinarWarmStone)
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(languageFilterOptions, key = { "lang_${it.key}" }) { lang ->
+                                    val active = selectedLanguageKey == lang.key
+                                    SearchCompactChip(CinarStrings.t(lang.ar, lang.en), active) {
+                                        selectedLanguageKey = lang.key
+                                    }
+                                }
+                            }
+
+                            // Sort Order Row
+                            Text(CinarStrings.t("ترتيب النتائج", "Sort Order"), style = MaterialTheme.typography.labelSmall, color = CinarWarmStone)
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(sortFilterOptions, key = { "sort_${it.key}" }) { srt ->
+                                    val active = selectedSortKey == srt.key
+                                    SearchCompactChip(CinarStrings.t(srt.ar, srt.en), active) {
+                                        selectedSortKey = srt.key
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -471,6 +527,7 @@ fun CinarSearchScreen(
             AnimatedContent(
                 targetState = resultsState,
                 transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(140)) },
+                modifier = Modifier.widthIn(max = 880.dp).fillMaxWidth().weight(1f),
                 label = "search_results_anim"
             ) { state ->
                 LazyColumn(
@@ -503,7 +560,8 @@ fun CinarSearchScreen(
                                         CinarPosterCard(
                                             item = hit,
                                             isWatched = hit.id in watchedIds,
-                                            onClick = { onItemClick(hit) }
+                                            onClick = { onItemClick(hit) },
+                                            onLongClick = { onItemLongClick(hit) }
                                         )
                                     }
                                 }
@@ -618,6 +676,7 @@ fun CinarSearchScreen(
                                     CinarStaggeredReveal(index = idx) {
                                         CinarLuxuryGlassCard(
                                             onClick = { onItemClick(item) },
+                                            onLongClick = { onItemLongClick(item) },
                                             shape = RoundedCornerShape(20.dp),
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
@@ -999,7 +1058,8 @@ fun CinarSearchScreen(
                                                 CinarPosterCard(
                                                     item = item,
                                                     isWatched = item.id in watchedIds,
-                                                    onClick = { onItemClick(item) }
+                                                    onClick = { onItemClick(item) },
+                                                    onLongClick = { onItemLongClick(item) }
                                                 )
                                             }
                                         }
@@ -1064,3 +1124,55 @@ private fun SearchCompactChip(text: String, active: Boolean, onClick: () -> Unit
         }
     }
 }
+
+internal fun matchesSearchLanguage(item: MediaItem, languageKey: String): Boolean {
+    if (languageKey == "ALL") return true
+    val country = item.country.uppercase()
+    val orig = item.originalTitle
+    return when (languageKey) {
+        "AR" -> country.contains("EG") || country.contains("SA") || country.contains("AE") ||
+            country.contains("LB") || country.contains("SY") || country.contains("MA") ||
+            country.contains("AR") || country.contains("مصر") || country.contains("سعود") ||
+            orig.any { it in '\u0600'..'\u06FF' }
+        "JA" -> item.type == MediaType.ANIME || country.contains("JP") ||
+            country.contains("JAPAN") || country.contains("اليابان") ||
+            orig.any { it in '\u3040'..'\u30FF' }
+        "KO" -> country.contains("KR") || country.contains("KOREA") ||
+            country.contains("كوريا") || orig.any { it in '\uAC00'..'\uD7AF' }
+        "EN" -> country.contains("US") || country.contains("GB") || country.contains("UK") ||
+            country.contains("CA") || country.contains("AU") || country.contains("AMERICA") ||
+            country.contains("BRIT") || (item.type != MediaType.ANIME && country.isBlank())
+        else -> true
+    }
+}
+
+internal fun filterAndSortSearchItems(
+    list: List<MediaItem>,
+    filterType: MediaType?,
+    genreKeywords: List<String>,
+    isMystery: Boolean,
+    yearMatch: (Int) -> Boolean,
+    minRating: Double,
+    languageKey: String,
+    sortKey: String,
+    unwatchedOnly: Boolean,
+    watchedIds: Set<String>
+): List<MediaItem> {
+    val filtered = list.filter { item ->
+        val typeOk = filterType == null || item.type == filterType
+        val genreOk = genreKeywords.isEmpty() || item.genres.any { g ->
+            genreKeywords.any { k -> g.contains(k, ignoreCase = true) }
+        } || (isMystery && item.atmosphereTag.contains("غموض", true))
+        val yearOk = yearMatch(item.year)
+        val ratingOk = minRating <= 0.0 || item.rating >= minRating
+        val langOk = matchesSearchLanguage(item, languageKey)
+        val watchedOk = !unwatchedOnly || item.id !in watchedIds
+        typeOk && genreOk && yearOk && ratingOk && langOk && watchedOk
+    }
+    return when (sortKey) {
+        "RATING" -> filtered.sortedByDescending { it.rating }
+        "NEWEST" -> filtered.sortedByDescending { it.year }
+        else -> filtered
+    }
+}
+

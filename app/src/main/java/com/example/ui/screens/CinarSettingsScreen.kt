@@ -1421,7 +1421,7 @@ private fun TorrentDebridSubPage(
             }
             item {
                 Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                    com.example.ui.components.CinarDebridTorrentPanel()
+                    com.example.ui.components.CinarDebridTorrentPanel(onPlayCachedTorrent = onPlayCustomTorrent)
                 }
             }
         }

@@ -88,7 +88,8 @@ data class TorrentSettingsConfig(
     val maxDownloadRateKb: Int = 0, // 0 = unlimited
     val maxCacheSizeMb: Int = 2048,
     val torboxOnlyIfCached: Boolean = true,
-    val preferDebridOverP2p: Boolean = true
+    val preferDebridOverP2p: Boolean = true,
+    val keepOfflineCache: Boolean = true
 )
 
 data class VerifiedAddonManifest(

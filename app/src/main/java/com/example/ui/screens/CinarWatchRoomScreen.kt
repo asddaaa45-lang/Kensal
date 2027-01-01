@@ -13,6 +13,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -33,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -54,10 +56,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,9 +72,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -123,18 +129,34 @@ fun CinarWatchRoomScreen(
     }
 
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val haptic = LocalHapticFeedback.current
     val isHost = room != null && currentUserId != null && room.hostId == currentUserId
     val isActive = room?.status == "active"
+    val roomState = rememberUpdatedState(room)
+    val messagesState = rememberUpdatedState(messages)
+    val isHostState = rememberUpdatedState(isHost)
+    val isActiveState = rememberUpdatedState(isActive)
+    val currentUserIdState = rememberUpdatedState(currentUserId)
+    val accentPrimaryState = rememberUpdatedState(accentPrimary)
+    val accentSecondaryState = rememberUpdatedState(accentSecondary)
     val quickReactions = remember { listOf("🔥", "👏", "😂", "😮", "❤️", "🎬") }
 
     var chatInput by remember { mutableStateOf("") }
     var localPosMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(1L) }
+    var copiedCodeBanner by remember { mutableStateOf(false) }
     var floatingReaction by remember { mutableStateOf<String?>(null) }
     var floatingReactionSeq by remember { mutableIntStateOf(0) }
     val floatProgress = remember { Animatable(0f) }
     val chatListState = rememberLazyListState()
+
+    LaunchedEffect(copiedCodeBanner) {
+        if (copiedCodeBanner) {
+            delay(2000L)
+            copiedCodeBanner = false
+        }
+    }
 
     LaunchedEffect(floatingReactionSeq) {
         if (floatingReactionSeq > 0 && floatingReaction != null) {
@@ -255,18 +277,39 @@ fun CinarWatchRoomScreen(
                     "Join my CINAR Watch Party! Room code: $roomId"
                 )
                 val shareChooserTitle = CinarStrings.t("مشاركة غرفة المشاهدة", "Share Watch Party")
-                GlassCircleIconButton(
-                    icon = Icons.Rounded.Share,
-                    contentDescription = CinarStrings.t("مشاركة رمز الغرفة", "Share room code"),
-                    onClick = {
-                        val send = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, shareRoomText)
-                        }
-                        context.startActivity(Intent.createChooser(send, shareChooserTitle))
-                    },
-                    modifier = Modifier.testTag("watch_room_share_button")
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (copiedCodeBanner) {
+                        CinarMetaPill(
+                            text = CinarStrings.t("تم النسخ ✓", "Copied ✓"),
+                            accent = CinarSuccess
+                        )
+                    }
+                    GlassCircleIconButton(
+                        icon = Icons.Rounded.ContentCopy,
+                        contentDescription = CinarStrings.t("نسخ رمز الغرفة", "Copy room code"),
+                        onClick = {
+                            clipboard.setText(AnnotatedString(roomId))
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            copiedCodeBanner = true
+                        },
+                        modifier = Modifier.testTag("watch_room_copy_code_button")
+                    )
+                    GlassCircleIconButton(
+                        icon = Icons.Rounded.Share,
+                        contentDescription = CinarStrings.t("مشاركة رمز الغرفة", "Share room code"),
+                        onClick = {
+                            val send = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, shareRoomText)
+                            }
+                            context.startActivity(Intent.createChooser(send, shareChooserTitle))
+                        },
+                        modifier = Modifier.testTag("watch_room_share_button")
+                    )
+                }
             }
 
             if (room == null) {
@@ -290,16 +333,24 @@ fun CinarWatchRoomScreen(
                 }
             }
 
-            // Video Player Surface with quiet-luxury olive rim
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .aspectRatio(16f / 9f)
-                    .clip(RoundedCornerShape(22.dp))
-                    .border(1.2.dp, Brush.linearGradient(listOf(CinarOliveSoft.copy(alpha = 0.65f), CinarWarmStone.copy(alpha = 0.35f))), RoundedCornerShape(22.dp))
-                    .background(Color.Black)
-            ) {
+            val videoPane = remember {
+                movableContentOf {
+                    @Suppress("NAME_SHADOWING")
+                    val room = roomState.value
+                    @Suppress("NAME_SHADOWING")
+                    val isHost = isHostState.value
+                    @Suppress("NAME_SHADOWING")
+                    val isActive = isActiveState.value
+                    // Video Player Surface with quiet-luxury olive rim
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .aspectRatio(16f / 9f)
+                            .clip(RoundedCornerShape(22.dp))
+                            .border(1.2.dp, Brush.linearGradient(listOf(CinarOliveSoft.copy(alpha = 0.65f), CinarWarmStone.copy(alpha = 0.35f))), RoundedCornerShape(22.dp))
+                            .background(Color.Black)
+                    ) {
                 AndroidView(
                     factory = { ctx ->
                         PlayerView(ctx).apply {
@@ -314,28 +365,49 @@ fun CinarWatchRoomScreen(
                     update = { it.player = exoPlayer },
                     modifier = Modifier.fillMaxSize()
                 )
+                val syncDriftMs = if (room != null && !isHost && isActive) abs(localPosMs - room.positionMs) else 0L
+                val needsSync = room != null && !isHost && isActive && syncDriftMs > 3000L
                 Surface(
+                    onClick = {
+                        if (needsSync && room != null) {
+                            exoPlayer.seekTo(room.positionMs.coerceAtLeast(0L))
+                            exoPlayer.playWhenReady = room.playbackActive
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                    },
+                    enabled = needsSync,
                     shape = RoundedCornerShape(50),
                     color = Color(0xC8090B09),
-                    border = BorderStroke(1.dp, CinarOliveSoft.copy(alpha = 0.50f)),
+                    border = BorderStroke(
+                        1.dp,
+                        if (needsSync) CinarChampagneGold.copy(alpha = 0.72f) else CinarOliveSoft.copy(alpha = 0.50f)
+                    ),
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(10.dp)
+                        .testTag("watch_room_sync_hud_pill")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             Icons.Rounded.Sync,
                             contentDescription = null,
-                            tint = CinarOliveSoft,
+                            tint = if (needsSync) CinarChampagneGold else CinarOliveSoft,
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = if (isHost) CinarStrings.t("مضيف", "HOST") else CinarStrings.t("متزامن", "SYNCED"),
-                            color = CinarPureWhite,
+                            text = when {
+                                isHost -> CinarStrings.t("مضيف", "HOST")
+                                needsSync -> CinarStrings.t(
+                                    "فرق ${(syncDriftMs / 1000)}ث • مزامنة",
+                                    "${(syncDriftMs / 1000)}s drift • Sync"
+                                )
+                                else -> CinarStrings.t("متزامن", "SYNCED")
+                            },
+                            color = if (needsSync) CinarChampagneGold else CinarPureWhite,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -477,7 +549,22 @@ fun CinarWatchRoomScreen(
                     )
                 }
             }
+                }
+            }
 
+            val chatPane = remember {
+                movableContentOf { chatModifier: Modifier ->
+                    @Suppress("NAME_SHADOWING")
+                    val messages = messagesState.value
+                    @Suppress("NAME_SHADOWING")
+                    val isActive = isActiveState.value
+                    @Suppress("NAME_SHADOWING")
+                    val currentUserId = currentUserIdState.value
+                    @Suppress("NAME_SHADOWING")
+                    val accentPrimary = accentPrimaryState.value
+                    @Suppress("NAME_SHADOWING")
+                    val accentSecondary = accentSecondaryState.value
+                    Column(modifier = chatModifier) {
             // Chat Header
             Row(
                 modifier = Modifier
@@ -648,6 +735,31 @@ fun CinarWatchRoomScreen(
                         contentDescription = CinarStrings.t("إرسال الرسالة", "Send message"),
                         tint = if (canSend) CinarPureWhite else CinarWarmStone.copy(alpha = 0.45f)
                     )
+                }
+            }
+                    }
+                }
+            }
+
+            BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                if (maxWidth >= 720.dp) {
+                    Row(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1.15f).fillMaxSize(),
+                            verticalArrangement = Arrangement.Top
+                        ) {
+                            videoPane()
+                        }
+                        chatPane(Modifier.weight(0.85f).fillMaxSize())
+                    }
+                } else {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        videoPane()
+                        chatPane(Modifier.weight(1f).fillMaxWidth())
+                    }
                 }
             }
         }

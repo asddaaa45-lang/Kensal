@@ -47,14 +47,18 @@ class TorrentForegroundService : Service() {
             ACTION_PAUSE -> {
                 TorrentEngine.pauseCurrent()
             }
+            ACTION_RESUME -> {
+                TorrentEngine.resumeCurrent()
+            }
         }
         val title = intent?.getStringExtra(EXTRA_TITLE) ?: "CINAR P2P"
         val subtitle = intent?.getStringExtra(EXTRA_SUBTITLE) ?: "بث التورنت نشط"
         val progress = intent?.getIntExtra(EXTRA_PROGRESS, 0) ?: 0
+        val paused = intent?.getBooleanExtra(EXTRA_PAUSED, false) ?: false
 
         runCatching {
             ensureNotificationChannel(this)
-            val notification = buildNotification(this, title, subtitle, progress)
+            val notification = buildNotification(this, title, subtitle, progress, paused)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 ServiceCompat.startForeground(
                     this,
@@ -78,9 +82,11 @@ class TorrentForegroundService : Service() {
         private const val NOTIFICATION_ID = 4910
         private const val ACTION_STOP = "com.example.torrent.ACTION_STOP"
         private const val ACTION_PAUSE = "com.example.torrent.ACTION_PAUSE"
+        private const val ACTION_RESUME = "com.example.torrent.ACTION_RESUME"
         private const val EXTRA_TITLE = "extra_title"
         private const val EXTRA_SUBTITLE = "extra_subtitle"
         private const val EXTRA_PROGRESS = "extra_progress"
+        private const val EXTRA_PAUSED = "extra_paused"
 
         private val isForegroundActive = AtomicBoolean(false)
         private val lastUpdateMs = AtomicLong(0L)
@@ -107,12 +113,20 @@ class TorrentForegroundService : Service() {
             context: Context,
             title: String,
             subtitle: String,
-            progress: Int
+            progress: Int,
+            isPaused: Boolean = false
         ): Notification {
             val openIntent = PendingIntent.getActivity(
                 context,
                 0,
                 Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val toggleAction = if (isPaused) ACTION_RESUME else ACTION_PAUSE
+            val toggleIntent = PendingIntent.getService(
+                context,
+                2,
+                Intent(context, TorrentForegroundService::class.java).setAction(toggleAction),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             val stopIntent = PendingIntent.getService(
@@ -122,27 +136,38 @@ class TorrentForegroundService : Service() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             return NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.stat_sys_download)
+                .setSmallIcon(if (isPaused) android.R.drawable.ic_media_pause else android.R.drawable.stat_sys_download)
                 .setContentTitle(title)
                 .setContentText(subtitle)
-                .setProgress(100, progress.coerceIn(0, 100), progress <= 0)
+                .setProgress(100, progress.coerceIn(0, 100), progress <= 0 && !isPaused)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setSilent(true)
                 .setContentIntent(openIntent)
+                .addAction(
+                    if (isPaused) android.R.drawable.ic_media_play else android.R.drawable.ic_media_pause,
+                    if (isPaused) "استئناف" else "إيقاف مؤقت",
+                    toggleIntent
+                )
                 .addAction(android.R.drawable.ic_menu_close_clear_cancel, "إيقاف", stopIntent)
                 .build()
         }
 
-        fun startOrUpdate(context: Context, title: String, subtitle: String, progress: Int) {
+        fun startOrUpdate(
+            context: Context,
+            title: String,
+            subtitle: String,
+            progress: Int,
+            isPaused: Boolean = false
+        ) {
             val now = System.currentTimeMillis()
             if (isForegroundActive.get()) {
-                if (now - lastUpdateMs.get() < 900L && progress in 1..99) return
+                if (now - lastUpdateMs.get() < 900L && progress in 1..99 && !isPaused) return
                 lastUpdateMs.set(now)
                 runCatching {
                     ensureNotificationChannel(context)
                     val nm = context.getSystemService(NotificationManager::class.java)
-                    nm?.notify(NOTIFICATION_ID, buildNotification(context, title, subtitle, progress))
+                    nm?.notify(NOTIFICATION_ID, buildNotification(context, title, subtitle, progress, isPaused))
                 }
                 return
             }
@@ -152,6 +177,7 @@ class TorrentForegroundService : Service() {
                 putExtra(EXTRA_TITLE, title)
                 putExtra(EXTRA_SUBTITLE, subtitle)
                 putExtra(EXTRA_PROGRESS, progress)
+                putExtra(EXTRA_PAUSED, isPaused)
             }
             runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -165,7 +191,7 @@ class TorrentForegroundService : Service() {
                 runCatching {
                     ensureNotificationChannel(context)
                     val nm = context.getSystemService(NotificationManager::class.java)
-                    nm?.notify(NOTIFICATION_ID, buildNotification(context, title, subtitle, progress))
+                    nm?.notify(NOTIFICATION_ID, buildNotification(context, title, subtitle, progress, isPaused))
                 }
             }
         }

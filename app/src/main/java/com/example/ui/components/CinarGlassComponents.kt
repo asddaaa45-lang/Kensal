@@ -858,11 +858,13 @@ fun CinarStaggeredReveal(
 /**
  * Signature frosted obsidian glass card with subtle jewel-gold specular rim highlight.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun CinarLuxuryGlassCard(
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(24.dp),
     onClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
     accentPrimary: Color = LocalCinarAccentPrimary.current,
     accentSecondary: Color = LocalCinarAccentSecondary.current,
     containerColor: Color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.90f),
@@ -902,7 +904,32 @@ fun CinarLuxuryGlassCard(
             Color.Transparent
         )
     )
-    if (onClick != null) {
+    if (onClick != null && onLongClick != null) {
+        val interaction = remember { MutableInteractionSource() }
+        Surface(
+            shape = shape,
+            color = containerColor,
+            border = BorderStroke(0.9.dp, borderBrush),
+            shadowElevation = 10.dp,
+            modifier = modifier
+                .clip(shape)
+                .cinarPressScale(interaction, 0.985f)
+                .combinedClickable(
+                    interactionSource = interaction,
+                    indication = LocalIndication.current,
+                    onClick = onClick,
+                    onLongClick = onLongClick
+                )
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(innerSheenBrush)
+                    .cinarQuietTexture(alpha = if (isDark) 0.04f else 0.03f, isDark = isDark),
+                content = content
+            )
+        }
+    } else if (onClick != null) {
         val interaction = remember { MutableInteractionSource() }
         Surface(
             onClick = onClick,
@@ -1702,7 +1729,9 @@ fun CinarTop10PosterCard(
 @Composable
 fun CinarPersonCard(
     person: PersonCredit,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    isFollowed: Boolean = false,
+    onToggleFollow: (() -> Unit)? = null
 ) {
     val accentPrimary = LocalCinarAccentPrimary.current
     val accentSecondary = LocalCinarAccentSecondary.current
@@ -1710,9 +1739,9 @@ fun CinarPersonCard(
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
         modifier = Modifier
-            .width(96.dp)
+            .width(102.dp)
             .cinarPressScale(interaction, 0.94f)
             .clip(RoundedCornerShape(18.dp))
             .clickable(interactionSource = interaction, indication = LocalIndication.current, onClick = onClick)
@@ -1758,6 +1787,33 @@ fun CinarPersonCard(
             color = CinarChampagneGold.copy(alpha = 0.80f),
             maxLines = 1
         )
+        if (onToggleFollow != null) {
+            Surface(
+                onClick = onToggleFollow,
+                shape = RoundedCornerShape(50),
+                color = if (isFollowed) CinarOliveDeep else Color(0xFF131713),
+                border = BorderStroke(0.8.dp, if (isFollowed) CinarOliveSoft else Color.White.copy(alpha = 0.14f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .padding(top = 2.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier.padding(horizontal = 6.dp)
+                ) {
+                    Text(
+                        text = if (isFollowed) CinarStrings.t("✓ متابَع", "✓ Following")
+                        else CinarStrings.t("+ متابعة", "+ Follow"),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isFollowed) CinarChampagneGold else CinarPureWhite,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
     }
 }
 

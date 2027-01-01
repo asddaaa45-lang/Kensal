@@ -24,6 +24,7 @@ class UnifiedPlaybackResolver(context: Context) {
 
     fun willLikelyUseDirectP2p(source: StreamSource, forceP2p: Boolean = false): Boolean {
         val rawUrl = source.url.trim()
+        if (rawUrl.startsWith("cinar-torrent-cached://", ignoreCase = true)) return false
         if (rawUrl.startsWith("cinar-torrent-file://", ignoreCase = true)) return true
         val isTorrentCandidate = source.isTorrent ||
             rawUrl.startsWith("magnet:", ignoreCase = true) ||
@@ -56,6 +57,24 @@ class UnifiedPlaybackResolver(context: Context) {
         episode: Int? = null
     ): Result<UnifiedResolvedPlayback> {
         val rawUrl = source.url.trim()
+        if (rawUrl.startsWith("cinar-torrent-cached://", ignoreCase = true)) {
+            val infoHash = rawUrl.removePrefix("cinar-torrent-cached://").substringBefore("/").substringBefore("#").trim()
+            val cachedFile = TorrentEngine.resolveCachedVideoFile(infoHash)
+                ?: return Result.failure(IllegalStateException("ملف التورنت المحفوظ غير مكتمل أو غير موجود على الجهاز."))
+            val localUri = android.net.Uri.fromFile(cachedFile).toString()
+            return Result.success(
+                UnifiedResolvedPlayback(
+                    kind = PlaybackKind.HTTP_DIRECT,
+                    source = source.copy(
+                        url = localUri,
+                        isTorrent = false,
+                        sizeLabel = source.sizeLabel.ifBlank { formatFileSize(cachedFile.length()) },
+                        sizeBytes = cachedFile.length()
+                    ),
+                    resolvedUrl = localUri
+                )
+            )
+        }
         val isLocalTorrentFile = rawUrl.startsWith("cinar-torrent-file://", ignoreCase = true)
         if (!isLocalTorrentFile && !TorrentAddonManager.isSafePlaybackUrl(rawUrl)) {
             return Result.failure(IllegalArgumentException("رابط المصدر غير صالح أو غير مدعوم"))

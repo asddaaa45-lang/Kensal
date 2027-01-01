@@ -10,9 +10,11 @@ import androidx.lifecycle.viewModelScope
 import coil.Coil
 import coil.request.CachePolicy
 import coil.request.ImageRequest
+import com.example.core.AccentSwatch
 import com.example.core.AddonInspectionResult
 import com.example.core.AnimeFranchise
 import com.example.core.ArabicFontChoice
+import com.example.core.BackgroundTheme
 import com.example.core.CalendarItem
 import com.example.core.CinemaThemePreset
 import com.example.core.CinarCollection
@@ -812,9 +814,12 @@ class CinarViewModel @JvmOverloads constructor(
         if (firebaseSync.currentUser == null) return
         viewModelScope.launch {
             firebaseSync.pullLibrary().onSuccess { remoteItems ->
+                val localList = dao.getAllLibrarySync()
+                val localById = localList.associateBy { it.mediaId }
+                val remoteById = remoteItems.associateBy { it.mediaId }
                 var merged = 0
                 remoteItems.forEach { cloud ->
-                    val existing = dao.getAllLibrarySync().firstOrNull { it.mediaId == cloud.mediaId }
+                    val existing = localById[cloud.mediaId]
                     val remoteTs = (cloud.updatedAt?.seconds ?: 0L) * 1000L
                     if (existing == null || remoteTs > existing.updatedAt) {
                         dao.upsertLibraryItem(
@@ -841,10 +846,28 @@ class CinarViewModel @JvmOverloads constructor(
                         merged++
                     }
                 }
-                if (merged > 0) {
+                // Two-way upload: push local items missing or newer on device to Firestore
+                var pushed = 0
+                localList.forEach { local ->
+                    val remote = remoteById[local.mediaId]
+                    val remoteTs = (remote?.updatedAt?.seconds ?: 0L) * 1000L
+                    if (remote == null || local.updatedAt > remoteTs + 2_000L) {
+                        firebaseSync.syncLibraryItem(
+                            mediaId = local.mediaId,
+                            title = local.title,
+                            mediaType = local.mediaType,
+                            posterUrl = local.posterUrl,
+                            rating = local.rating,
+                            listStatus = local.listStatus,
+                            personalRating = local.personalRating,
+                            journalNote = local.journalNote
+                        ).onSuccess { pushed++ }
+                    }
+                }
+                if (merged > 0 || pushed > 0) {
                     showToast(
-                        if (settings.value.isArabic) "تمت مزامنة $merged أعمال من السحابة"
-                        else "Synced $merged items from cloud"
+                        if (settings.value.isArabic) "تمت المزامنة السحابية (↓$merged / ↑$pushed)"
+                        else "Cloud sync complete (↓$merged / ↑$pushed)"
                     )
                 }
             }
@@ -871,6 +894,21 @@ class CinarViewModel @JvmOverloads constructor(
                             )
                         )
                     }
+                }
+            }
+            firebaseSync.pullThemePreference().onSuccess { remoteToken ->
+                val decoded = decodeCompactCloudThemeToken(remoteToken)
+                if (decoded != null) {
+                    preferences.setThemePreset(decoded.preset)
+                    preferences.setArabic(decoded.isArabic)
+                    preferences.updateDisplaySettings { cur ->
+                        cur.copy(
+                            backgroundTheme = decoded.backgroundTheme,
+                            accentSwatch = decoded.accentSwatch
+                        )
+                    }
+                } else if (remoteToken.isNullOrBlank() || remoteToken == "VIOLET_CYAN") {
+                    firebaseSync.syncThemePreference(encodeCompactCloudThemeToken(settings.value))
                 }
             }
         }
@@ -1016,6 +1054,25 @@ class CinarViewModel @JvmOverloads constructor(
 
     suspend fun resolveTrailerCandidatesDirect(item: MediaItem): List<String> = withContext(Dispatchers.IO) {
         catalogRepo.resolveTrailerCandidates(item)
+    }
+
+    suspend fun resolveDirectTrailerStreamDirect(item: MediaItem): String? = withContext(Dispatchers.IO) {
+        catalogRepo.resolvePlayableTrailerVideoUrl(item)
+    }
+
+    fun toggleFollowPerson(personName: String) {
+        val clean = personName.trim()
+        if (clean.isBlank()) return
+        viewModelScope.launch {
+            val followed = preferences.toggleFollowPerson(clean)
+            showToast(
+                if (settings.value.isArabic) {
+                    if (followed) "تمت متابعة $clean — ستظهر أعماله في ترشيحاتك" else "تم إلغاء متابعة $clean"
+                } else {
+                    if (followed) "Following $clean — works prioritized in For You" else "Unfollowed $clean"
+                }
+            )
+        }
     }
 
     fun openDetails(item: MediaItem, pushToStack: Boolean = false) {
@@ -1747,6 +1804,81 @@ class CinarViewModel @JvmOverloads constructor(
         }
     }
 
+    fun searchAlternativeSubtitlesForActivePlayer(
+        langFilter: String = "all",
+        onDone: (List<SubtitleTrack>, String) -> Unit = { _, _ -> }
+    ) {
+        val session = _playerSession.value ?: run {
+            onDone(emptyList(), if (settings.value.isArabic) "لا يوجد فيديو نشط" else "No active video")
+            return
+        }
+        viewModelScope.launch {
+            val enabledAddons = dao.getEnabledAddons()
+            val remoteSubs = runCatching {
+                catalogRepo.resolveAddonSubtitles(
+                    item = session.item,
+                    enabledAddons = enabledAddons,
+                    season = session.episode?.season ?: 1,
+                    episode = session.episode?.number ?: 1
+                )
+            }.getOrDefault(emptyList())
+
+            val normFilter = langFilter.trim().lowercase()
+            val candidates = when {
+                normFilter == "ar" -> remoteSubs.filter {
+                    it.lang.equals("ar", true) || it.lang.equals("ara", true) || it.lang.contains("arab", true)
+                }
+                normFilter == "en" -> remoteSubs.filter {
+                    it.lang.equals("en", true) || it.lang.equals("eng", true) || it.lang.contains("english", true)
+                }
+                normFilter.isNotBlank() && normFilter != "all" -> remoteSubs.filter {
+                    it.lang.contains(normFilter, true) || it.addonName.contains(normFilter, true)
+                }
+                else -> remoteSubs
+            }.ifEmpty { remoteSubs }.take(6)
+
+            if (candidates.isEmpty()) {
+                val msg = if (settings.value.isArabic) {
+                    "لم يتم العثور على ترجمات بديلة. تأكد من تفعيل إضافات الترجمة."
+                } else {
+                    "No alternative subtitles found. Check enabled subtitle addons."
+                }
+                onDone(emptyList(), msg)
+                return@launch
+            }
+
+            val downloaded = withContext(Dispatchers.IO) {
+                coroutineScope {
+                    candidates.map { sub ->
+                        async {
+                            val rawText = api.downloadSubtitleText(sub.url) ?: return@async null
+                            if (rawText.isBlank()) return@async null
+                            val parsed = subtitleEngine.parse(
+                                rawContent = rawText,
+                                label = "${sub.addonName} • ${sub.lang.uppercase()}",
+                                fileName = "${sub.id}.srt"
+                            )
+                            if (parsed.cues.isNotEmpty()) parsed else null
+                        }
+                    }.awaitAll().filterNotNull()
+                }
+            }
+            if (downloaded.isNotEmpty()) {
+                val existing = _availableSubtitles.value.filterNot { ex -> downloaded.any { it.id == ex.id } }
+                _availableSubtitles.value = downloaded + existing
+                val msg = if (settings.value.isArabic) {
+                    "تم العثور على ${downloaded.size} ترجمة بديلة جاهزة للاختيار"
+                } else {
+                    "Found ${downloaded.size} alternative subtitle track(s)"
+                }
+                onDone(downloaded, msg)
+            } else {
+                val msg = if (settings.value.isArabic) "تعذر تنزيل الترجمات البديلة" else "Could not download alternative subtitles"
+                onDone(emptyList(), msg)
+            }
+        }
+    }
+
     fun clearSearchHistory() { viewModelScope.launch { dao.clearSearchHistory() } }
 
     // Mood Selection
@@ -2441,8 +2573,22 @@ class CinarViewModel @JvmOverloads constructor(
 
     // Settings Helpers
     fun setDarkTheme(enabled: Boolean) { viewModelScope.launch { preferences.setDarkTheme(enabled) } }
-    fun setArabic(enabled: Boolean) { viewModelScope.launch { preferences.setArabic(enabled) } }
-    fun setThemePreset(preset: CinemaThemePreset) { viewModelScope.launch { preferences.setThemePreset(preset) } }
+    fun setArabic(enabled: Boolean) {
+        viewModelScope.launch {
+            preferences.setArabic(enabled)
+            if (firebaseSync.currentUser != null) {
+                firebaseSync.syncThemePreference(encodeCompactCloudThemeToken(settings.value.copy(isArabic = enabled)))
+            }
+        }
+    }
+    fun setThemePreset(preset: CinemaThemePreset) {
+        viewModelScope.launch {
+            preferences.setThemePreset(preset)
+            if (firebaseSync.currentUser != null) {
+                firebaseSync.syncThemePreference(encodeCompactCloudThemeToken(settings.value.copy(themePreset = preset)))
+            }
+        }
+    }
     fun setAccessibility(enabled: Boolean) { viewModelScope.launch { preferences.setAccessibility(enabled) } }
     fun setReducedMotion(enabled: Boolean) { viewModelScope.launch { preferences.setReducedMotion(enabled) } }
     fun setWatchGoal(goal: Int) { viewModelScope.launch { preferences.setWatchGoal(goal) } }
@@ -2454,7 +2600,15 @@ class CinarViewModel @JvmOverloads constructor(
     fun updatePlayerSettings(block: (PlayerSettings) -> PlayerSettings) { viewModelScope.launch { preferences.updatePlayerSettings(block) } }
     fun updateSubtitleSettings(block: (SubtitleStyleSettings) -> SubtitleStyleSettings) { viewModelScope.launch { preferences.updateSubtitleSettings(block) } }
     fun updateFeatureFlags(block: (FeatureFlags) -> FeatureFlags) { viewModelScope.launch { preferences.updateFeatureFlags(block) } }
-    fun updateDisplaySettings(block: (DisplaySettings) -> DisplaySettings) { viewModelScope.launch { preferences.updateDisplaySettings(block) } }
+    fun updateDisplaySettings(block: (DisplaySettings) -> DisplaySettings) {
+        viewModelScope.launch {
+            preferences.updateDisplaySettings(block)
+            if (firebaseSync.currentUser != null) {
+                val updatedDisplay = block(settings.value.displaySettings)
+                firebaseSync.syncThemePreference(encodeCompactCloudThemeToken(settings.value.copy(displaySettings = updatedDisplay)))
+            }
+        }
+    }
     fun updatePosterSettings(block: (PosterStyleSettings) -> PosterStyleSettings) { viewModelScope.launch { preferences.updatePosterSettings(block) } }
     fun setSpotlightCompleted(completed: Boolean) { viewModelScope.launch { preferences.setSpotlightCompleted(completed) } }
 
@@ -2823,3 +2977,37 @@ class CinarViewModel @JvmOverloads constructor(
         const val OPENSUBTITLES_V3_URL = "https://opensubtitles-v3.strem.io/manifest.json"
     }
 }
+
+internal data class CloudThemePreference(
+    val preset: CinemaThemePreset,
+    val backgroundTheme: BackgroundTheme,
+    val accentSwatch: AccentSwatch,
+    val isArabic: Boolean
+)
+
+internal fun encodeCompactCloudThemeToken(settings: CinarAppSettings): String {
+    val arFlag = if (settings.isArabic) 1 else 0
+    return "V2:${settings.themePreset.ordinal}:${settings.displaySettings.backgroundTheme.ordinal}:${settings.displaySettings.accentSwatch.ordinal}:$arFlag"
+        .take(40)
+}
+
+internal fun decodeCompactCloudThemeToken(token: String?): CloudThemePreference? {
+    val raw = token?.trim() ?: return null
+    if (!raw.startsWith("V2:")) return null
+    val parts = raw.split(":")
+    if (parts.size != 5) return null
+    val presetIdx = parts[1].toIntOrNull() ?: return null
+    val bgIdx = parts[2].toIntOrNull() ?: return null
+    val accentIdx = parts[3].toIntOrNull() ?: return null
+    val arFlag = parts[4].toIntOrNull() ?: return null
+    val preset = CinemaThemePreset.entries.getOrNull(presetIdx) ?: return null
+    val bg = BackgroundTheme.entries.getOrNull(bgIdx) ?: return null
+    val accent = AccentSwatch.entries.getOrNull(accentIdx) ?: return null
+    return CloudThemePreference(
+        preset = preset,
+        backgroundTheme = bg,
+        accentSwatch = accent,
+        isArabic = arFlag == 1
+    )
+}
+

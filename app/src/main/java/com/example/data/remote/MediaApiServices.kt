@@ -745,6 +745,75 @@ class MediaApiServices {
     suspend fun fetchTmdbTrailerUrl(tmdbId: Int, isMovie: Boolean): String? =
         fetchTmdbTrailerUrls(tmdbId, isMovie).firstOrNull()
 
+    private val directTrailerCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    suspend fun resolveDirectTrailerStream(candidateUrl: String): String? = withContext(Dispatchers.IO) {
+        val clean = candidateUrl.trim()
+        if (clean.isBlank()) return@withContext null
+        if (clean.contains(".mp4", ignoreCase = true) || clean.contains(".m3u8", ignoreCase = true)) {
+            return@withContext clean
+        }
+        val videoId = Regex("(?:youtube\\.com/watch\\?v=|youtu\\.be/|youtube\\.com/embed/|youtube\\.com/shorts/)([A-Za-z0-9_-]{6,15})")
+            .find(clean)?.groupValues?.getOrNull(1)
+            ?: return@withContext null
+        directTrailerCache[videoId]?.takeIf { it.isNotBlank() }?.let { return@withContext it }
+
+        val fastClient = httpClient.newBuilder()
+            .connectTimeout(2500, TimeUnit.MILLISECONDS)
+            .readTimeout(3200, TimeUnit.MILLISECONDS)
+            .build()
+        val pipedHosts = listOf(
+            "https://pipedapi.kavin.rocks",
+            "https://pipedapi.tokhmi.xyz",
+            "https://pipedapi.r4fo.com"
+        )
+        for (host in pipedHosts) {
+            val resolved = runCatching {
+                val req = Request.Builder()
+                    .url("$host/streams/$videoId")
+                    .header("User-Agent", "CINAR-Android/2.0")
+                    .header("Accept", "application/json")
+                    .build()
+                fastClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    val body = resp.body?.string().orEmpty()
+                    if (body.isBlank() || !body.trimStart().startsWith("{")) return@use null
+                    val json = JSONObject(body)
+                    val videoStreams = json.optJSONArray("videoStreams")
+                    var bestMuxedUrl: String? = null
+                    var bestScore = -1
+                    if (videoStreams != null) {
+                        for (i in 0 until videoStreams.length()) {
+                            val s = videoStreams.optJSONObject(i) ?: continue
+                            val url = s.optString("url").takeIf { it.startsWith("http") } ?: continue
+                            val videoOnly = s.optBoolean("videoOnly", true)
+                            if (videoOnly) continue
+                            val qualityStr = s.optString("quality")
+                            val mime = s.optString("mimeType")
+                            val score = when {
+                                qualityStr.contains("720") -> 100
+                                qualityStr.contains("480") -> 80
+                                qualityStr.contains("360") -> 60
+                                qualityStr.contains("1080") -> 90
+                                else -> 30
+                            } + if (mime.contains("mp4", true)) 20 else 0
+                            if (score > bestScore) {
+                                bestScore = score
+                                bestMuxedUrl = url
+                            }
+                        }
+                    }
+                    bestMuxedUrl ?: json.optString("hls").takeIf { it.startsWith("http") }
+                }
+            }.getOrNull()
+            if (!resolved.isNullOrBlank()) {
+                directTrailerCache[videoId] = resolved
+                return@withContext resolved
+            }
+        }
+        null
+    }
+
     suspend fun fetchTmdbTvEpisodes(tmdbId: Int, season: Int = 1): List<Episode> = runCatching {
         if (!hasTmdbKey()) return@runCatching emptyList()
         val arRaw = runCatching {

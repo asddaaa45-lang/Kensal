@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -68,6 +69,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -802,15 +804,34 @@ fun CinarSetupCodeScreen(
 fun CinarImportCenterScreen(
     onImportCsvUri: (Uri, String) -> Unit,
     onExportJsonBackup: () -> Unit,
+    onImportJsonBackup: (String) -> Unit = {},
     onOpenAddonGuide: () -> Unit,
     onBack: () -> Unit
 ) {
     val accentPrimary = LocalCinarAccentPrimary.current
     val accentSecondary = LocalCinarAccentSecondary.current
+    val context = LocalContext.current
     BackHandler(onBack = onBack)
     var activeSource by remember { mutableStateOf("imdb") }
+    var importFeedback by remember { mutableStateOf<String?>(null) }
     val csvLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) onImportCsvUri(uri, activeSource)
+    }
+    val jsonBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+            }.onSuccess { jsonText ->
+                if (!jsonText.isNullOrBlank()) {
+                    onImportJsonBackup(jsonText)
+                    importFeedback = "جاري استيراد النسخة الاحتياطية..."
+                } else {
+                    importFeedback = "تعذر قراءة ملف JSON"
+                }
+            }.onFailure {
+                importFeedback = "تعذر فتح ملف النسخة الاحتياطية"
+            }
+        }
     }
 
     CinarAmbientBackground(accentPrimary = accentPrimary, accentSecondary = accentSecondary) {
@@ -854,11 +875,24 @@ fun CinarImportCenterScreen(
                     OutlinedButton(
                         onClick = onExportJsonBackup,
                         shape = RoundedCornerShape(50),
-                        modifier = Modifier.fillMaxWidth().height(50.dp)
+                        modifier = Modifier.fillMaxWidth().height(50.dp).testTag("export_json_backup_btn")
                     ) {
                         Icon(Icons.Rounded.Download, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
                         Text("تصدير مكتبة سينار (JSON)")
+                    }
+                    OutlinedButton(
+                        onClick = { jsonBackupLauncher.launch(arrayOf("application/json", "text/*", "*/*")) },
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, accentPrimary.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth().height(50.dp).testTag("import_json_backup_btn")
+                    ) {
+                        Icon(Icons.Rounded.UploadFile, contentDescription = null, tint = CinarChampagneGold)
+                        Spacer(Modifier.width(8.dp))
+                        Text("استيراد نسخة احتياطية (JSON)", color = CinarChampagneGold, fontWeight = FontWeight.Bold)
+                    }
+                    importFeedback?.let { fb ->
+                        Text(fb, style = MaterialTheme.typography.labelMedium, color = CinarSuccess)
                     }
                     OutlinedButton(
                         onClick = onOpenAddonGuide,
@@ -985,11 +1019,12 @@ private fun StudioTopBar(title: String, subtitle: String, onBack: () -> Unit) {
 @Composable
 private fun StudioSectionCard(title: String, content: @Composable () -> Unit) {
     val accentPrimary = LocalCinarAccentPrimary.current
-    CinarLuxuryGlassCard(
-        shape = RoundedCornerShape(24.dp),
-        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
-    ) {
+    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        CinarLuxuryGlassCard(
+            shape = RoundedCornerShape(24.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f),
+            modifier = Modifier.fillMaxWidth().widthIn(max = 860.dp).padding(horizontal = 16.dp)
+        ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(
@@ -1005,6 +1040,7 @@ private fun StudioSectionCard(title: String, content: @Composable () -> Unit) {
             }
             content()
         }
+    }
     }
 }
 
