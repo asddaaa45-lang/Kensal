@@ -28,3 +28,8 @@
 
 # Coil
 -dontwarn coil.**
+
+# libtorrent4j (JNI bindings)
+-keep class org.libtorrent4j.** { *; }
+-keep class org.libtorrent4j.swig.libtorrent_jni { *; }
+-dontwarn org.libtorrent4j.**

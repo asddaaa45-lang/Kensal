@@ -1103,9 +1103,25 @@ fun CinarAddonHubScreen(
                                     )
                                 }
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    val resources = addon.resourcesCsv.split(",").map { it.trim() }.filter { it.isNotBlank() }.take(5)
+                                    val resources = addon.resourcesCsv.split(",")
+                                        .map { it.trim().lowercase() }
+                                        .filter { it.isNotBlank() }
+                                        .distinct()
+                                        .take(6)
                                     items(resources, key = { "${addon.id}_res_$it" }) { r ->
-                                        CinarMetaPill(r, accent = CinarChampagneGold)
+                                        val (label, badgeAccent) = when (r) {
+                                            "stream" -> CinarStrings.t("بث / مصادر", "Stream") to CinarOliveSoft
+                                            "catalog" -> CinarStrings.t("كتالوج", "Catalog") to CinarChampagneGold
+                                            "subtitles" -> CinarStrings.t("ترجمة", "Subtitles") to CinarSuccess
+                                            "meta" -> CinarStrings.t("بيانات", "Meta") to CinarWarmStone
+                                            else -> r.replaceFirstChar { it.uppercase() } to CinarChampagneGold
+                                        }
+                                        CinarMetaPill(label, accent = badgeAccent)
+                                    }
+                                    if (addonCatalogs.isNotEmpty() && "catalog" !in resources) {
+                                        item(key = "${addon.id}_cap_cat_extra") {
+                                            CinarMetaPill(CinarStrings.t("كتالوج", "Catalog"), accent = CinarChampagneGold)
+                                        }
                                     }
                                 }
                                 // Interactive Synced Catalogs Row

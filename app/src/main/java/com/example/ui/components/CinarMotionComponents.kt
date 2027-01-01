@@ -2,13 +2,8 @@ package com.example.ui.components
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -57,7 +52,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
@@ -91,47 +85,28 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Subtle breathing quiet-luxury specular border for featured cinema hero cards.
+ * Quiet-luxury Matte Obsidian + Olive + Champagne specular border for featured cinema cards (zero continuous animation overhead).
  */
 fun Modifier.cinarAnimatedLuxuryBorder(
     cornerRadius: Dp = 30.dp,
     borderWidth: Dp = 1.4.dp
-): Modifier = composed {
-    val reducedMotion = LocalCinarReducedMotion.current
-    val phase = if (reducedMotion) {
-        0.5f
-    } else {
-        val inf = rememberInfiniteTransition(label = "luxury_border_breath")
-        val v by inf.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 5200, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse
+): Modifier = this.drawBehind {
+    val strokePx = borderWidth.toPx()
+    val r = cornerRadius.toPx()
+    drawRoundRect(
+        brush = Brush.linearGradient(
+            colors = listOf(
+                CinarOliveSoft.copy(alpha = 0.68f),
+                CinarPureWhite.copy(alpha = 0.34f),
+                CinarWarmStone.copy(alpha = 0.58f),
+                CinarOliveMuted.copy(alpha = 0.35f)
             ),
-            label = "border_phase"
-        )
-        v
-    }
-    this.drawBehind {
-        val strokePx = borderWidth.toPx()
-        val r = cornerRadius.toPx()
-        val shift = size.width * (0.2f + 0.6f * phase)
-        drawRoundRect(
-            brush = Brush.linearGradient(
-                colors = listOf(
-                    CinarOliveSoft.copy(alpha = 0.72f),
-                    CinarPureWhite.copy(alpha = 0.28f + 0.14f * phase),
-                    CinarWarmStone.copy(alpha = 0.65f),
-                    CinarOliveMuted.copy(alpha = 0.35f)
-                ),
-                start = Offset(shift - size.width * 0.6f, 0f),
-                end = Offset(shift + size.width * 0.6f, size.height)
-            ),
-            cornerRadius = CornerRadius(r, r),
-            style = Stroke(width = strokePx)
-        )
-    }
+            start = Offset(0f, 0f),
+            end = Offset(size.width, size.height)
+        ),
+        cornerRadius = CornerRadius(r, r),
+        style = Stroke(width = strokePx)
+    )
 }
 
 /**
@@ -498,7 +473,7 @@ fun CinarNightRouletteDialog(
 
                 // Filter Strip
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(RouletteFilter.entries) { opt ->
+                    items(RouletteFilter.entries, key = { it.name }) { opt ->
                         val active = filter == opt
                         val inter = remember { MutableInteractionSource() }
                         Surface(

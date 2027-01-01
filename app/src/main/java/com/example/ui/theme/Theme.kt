@@ -134,10 +134,19 @@ fun CINARTheme(
         )
     }
 
+    val contextForMotion = androidx.compose.ui.platform.LocalContext.current
+    val isMidRangeOrLowRam = androidx.compose.runtime.remember(contextForMotion) {
+        val am = contextForMotion.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+        val lowRam = am?.isLowRamDevice == true
+        val memMb = am?.memoryClass ?: 256
+        lowRam || memMb <= 192
+    }
+    val effectiveReducedMotion = reducedMotion || isMidRangeOrLowRam
+
     val scaleFactor = (if (accessibilityMode) 1.12f else 1.0f) * displaySettings.fontScale.coerceIn(0.85f, 1.25f)
 
     CompositionLocalProvider(
-        LocalCinarReducedMotion provides reducedMotion,
+        LocalCinarReducedMotion provides effectiveReducedMotion,
         LocalCinarDynamicAccent provides dynamicAccent,
         LocalCinarHighContrast provides accessibilityMode,
         LocalCinarAccentPrimary provides primaryColor,

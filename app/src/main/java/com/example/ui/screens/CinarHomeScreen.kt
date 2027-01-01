@@ -620,21 +620,8 @@ fun CinarHomeScreen(
                         }
                     }
 
-                    val heroMotion = if (reducedMotion) {
-                        0f
-                    } else {
-                        val inf = rememberInfiniteTransition(label = "hero_ken_burns")
-                        val p by inf.animateFloat(
-                            initialValue = 0f,
-                            targetValue = 1f,
-                            animationSpec = infiniteRepeatable(
-                                animation = tween(9500, easing = FastOutSlowInEasing),
-                                repeatMode = RepeatMode.Reverse
-                            ),
-                            label = "kb_progress"
-                        )
-                        p
-                    }
+                    // Calm static hero framing to prevent continuous GPU scaling and keep scrolling silky smooth
+                    val heroMotion = 0f
 
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
@@ -903,40 +890,32 @@ fun CinarHomeScreen(
                                             Row(
                                                 modifier = Modifier.fillMaxWidth(),
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.SpaceBetween
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
-                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                    CinarGradientButton(
-                                                        text = CinarStrings.t("شاهد الآن", "Watch Now"),
-                                                        onClick = { onPlayNow(item) },
-                                                        tag = "hero_watch_button"
-                                                    )
-                                                    GlassCircleIconButton(
-                                                        icon = Icons.Rounded.PlayCircle,
-                                                        contentDescription = CinarStrings.t("الإعلان الرسمي", "Official Trailer"),
-                                                        tint = CinarChampagneGold,
-                                                        onClick = { onOpenTrailer(item) },
-                                                        tag = "hero_trailer_button"
-                                                    )
-                                                    GlassCircleIconButton(
-                                                        icon = Icons.Rounded.BookmarkAdd,
-                                                        contentDescription = CinarStrings.t("إضافة للقائمة", "Add to watchlist"),
-                                                        onClick = { onAddWatchlist(item, LibraryStatus.WATCHLIST) },
-                                                        tag = "hero_watchlist_button"
-                                                    )
-                                                    GlassCircleIconButton(
-                                                        icon = Icons.Rounded.Shuffle,
-                                                        contentDescription = CinarStrings.t("قرعة السهرة", "Tonight's Roulette"),
-                                                        onClick = {
-                                                            if (allLoadedPool.isNotEmpty()) showNightRoulette = true
-                                                        },
-                                                        tag = "hero_shuffle_button"
-                                                    )
-                                                }
+                                                CinarGradientButton(
+                                                    text = CinarStrings.t("شاهد الآن", "Watch Now"),
+                                                    onClick = { onPlayNow(item) },
+                                                    tag = "hero_watch_button",
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                GlassCircleIconButton(
+                                                    icon = Icons.Rounded.PlayCircle,
+                                                    contentDescription = CinarStrings.t("الإعلان الرسمي", "Official Trailer"),
+                                                    tint = CinarChampagneGold,
+                                                    onClick = { onOpenTrailer(item) },
+                                                    tag = "hero_trailer_button"
+                                                )
+                                                GlassCircleIconButton(
+                                                    icon = Icons.Rounded.BookmarkAdd,
+                                                    contentDescription = CinarStrings.t("إضافة للقائمة", "Add to watchlist"),
+                                                    onClick = { onAddWatchlist(item, LibraryStatus.WATCHLIST) },
+                                                    tag = "hero_watchlist_button"
+                                                )
                                                 GlassCircleIconButton(
                                                     icon = Icons.Rounded.Info,
                                                     contentDescription = CinarStrings.t("التفاصيل", "Details"),
-                                                    onClick = { onItemClick(item) }
+                                                    onClick = { onItemClick(item) },
+                                                    tag = "hero_info_button"
                                                 )
                                             }
                                         }
@@ -1286,7 +1265,7 @@ fun CinarHomeScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier.cinarIsolateHorizontalScroll()
                             ) {
-                                items(compassChips) { (key, emoji, label) ->
+                                items(compassChips, key = { it.first }, contentType = { "compass_chip" }) { (key, emoji, label) ->
                                     val selected = compassFilter == key
                                     val chipInteraction = remember { MutableInteractionSource() }
                                     Surface(
@@ -1872,7 +1851,7 @@ fun CinarHomeScreen(
                                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                                             modifier = Modifier.cinarIsolateHorizontalScroll()
                                         ) {
-                                            items(filteredCols) { col ->
+                                            items(filteredCols, key = { "${it.titleEn}_${it.accentHex}" }, contentType = { "collection_card" }) { col ->
                                                 val accent = Color(col.accentHex)
                                                 CinarLuxuryGlassCard(
                                                     onClick = { col.items.firstOrNull()?.let(onItemClick) },
@@ -1938,7 +1917,7 @@ fun CinarHomeScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     modifier = Modifier.cinarIsolateHorizontalScroll()
                                 ) {
-                                    items(vibes) { vibe ->
+                                    items(vibes, key = { it }, contentType = { "vibe_chip" }) { vibe ->
                                         val interaction = remember { MutableInteractionSource() }
                                         Surface(
                                             onClick = { onOpenVibe(vibe) },
@@ -2076,7 +2055,12 @@ private fun ContinueWatchingRowSection(
                     shape = RoundedCornerShape(20.dp),
                     containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f),
                     accentPrimary = accentPrimary,
-                    modifier = Modifier.width(224.dp)
+                    modifier = Modifier
+                        .width(224.dp)
+                        .animateItem(
+                            fadeInSpec = tween(220),
+                            fadeOutSpec = tween(160)
+                        )
                 ) {
                     Column {
                         Box(
@@ -2292,13 +2276,30 @@ private fun UpcomingCalendarSection(
                     accentPrimary = accentPrimary,
                     accentSecondary = accentSecondary,
                     containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.84f),
-                    modifier = Modifier.width(244.dp)
+                    modifier = Modifier
+                        .width(244.dp)
+                        .animateItem(
+                            fadeInSpec = tween(220),
+                            fadeOutSpec = tween(160)
+                        )
                 ) {
                     Row(
                         modifier = Modifier.padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        val calContext = androidx.compose.ui.platform.LocalContext.current
+                        val calPosterReq = remember(entry.posterUrl, calContext) {
+                            entry.posterUrl?.takeIf { it.isNotBlank() }?.let { url ->
+                                com.example.core.TmdbImageOptimizer.buildRequest(
+                                    context = calContext,
+                                    rawUrl = url,
+                                    targetWidthPx = 180,
+                                    isBackdrop = false,
+                                    crossfadeMs = 120
+                                )
+                            }
+                        }
                         Box(
                             modifier = Modifier
                                 .size(width = 54.dp, height = 74.dp)
@@ -2307,7 +2308,7 @@ private fun UpcomingCalendarSection(
                                 .border(0.8.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(12.dp))
                         ) {
                             AsyncImage(
-                                model = entry.posterUrl,
+                                model = calPosterReq,
                                 contentDescription = entry.title,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()

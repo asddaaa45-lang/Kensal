@@ -20,9 +20,11 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.scale
@@ -78,6 +80,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -136,6 +139,7 @@ import com.example.ui.components.CinarGlowIcon
 import com.example.ui.components.CinarGradientButton
 import com.example.ui.components.CinarMetaPill
 import com.example.ui.components.CinarNoSourceSheet
+import com.example.ui.components.CinarP2pConsentDialog
 import com.example.ui.components.CinarProfileAvatar
 import com.example.ui.components.CinarRatingPill
 import com.example.ui.components.CinarSpotlightOverlay
@@ -174,9 +178,11 @@ import com.example.ui.theme.CINARTheme
 import com.example.ui.theme.CinarBrightGold
 import com.example.ui.theme.CinarChampagneGold
 import com.example.ui.theme.CinarCrimson
+import com.example.ui.theme.CinarOliveSoft
 import com.example.ui.theme.CinarPureWhite
 import com.example.ui.theme.CinarRoyalGold
 import com.example.ui.theme.CinarRoyalYellow
+import com.example.ui.theme.CinarWarmStone
 import com.example.ui.theme.LocalCinarAccentPrimary
 import com.example.ui.theme.LocalCinarAccentSecondary
 import com.example.ui.theme.LocalCinarDisplaySettings
@@ -377,6 +383,8 @@ private fun CinarAppRoot(vm: CinarViewModel) {
     val roomMessages by vm.roomMessages.collectAsStateWithLifecycle()
     val detailInsightsState by vm.detailInsightsState.collectAsStateWithLifecycle()
     val noSourceAlert by vm.noSourceAlert.collectAsStateWithLifecycle()
+    val pendingP2pConsent by vm.pendingP2pConsent.collectAsStateWithLifecycle()
+    val p2pConsentApproved by vm.p2pConsentApprovedForSession.collectAsStateWithLifecycle()
     val showTrailerSheet by vm.showTrailerSheet.collectAsStateWithLifecycle()
     val trailerTitle by vm.trailerTitle.collectAsStateWithLifecycle()
     val trailerState by vm.trailerState.collectAsStateWithLifecycle()
@@ -412,9 +420,11 @@ private fun CinarAppRoot(vm: CinarViewModel) {
         }
     }
     var overlay by remember { mutableStateOf<OverlayRoute>(OverlayRoute.None) }
+    var openTorrentSettingsNonce by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var onboardingDismissedThisSession by remember { mutableStateOf(false) }
     var profilesLoaded by remember { mutableStateOf(false) }
     var showSpotlight by remember { mutableStateOf(false) }
+    var spotlightDismissedThisSession by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var showSplash by remember { mutableStateOf(settings.displaySettings.openingAnimationEnabled && !settings.reducedMotion) }
     var enteringProfile by remember { mutableStateOf<UserProfileEntity?>(null) }
 
@@ -433,7 +443,7 @@ private fun CinarAppRoot(vm: CinarViewModel) {
 
     LaunchedEffect(Unit) {
         if (showSplash) {
-            delay(1480)
+            delay(1380)
             showSplash = false
         }
     }
@@ -456,8 +466,8 @@ private fun CinarAppRoot(vm: CinarViewModel) {
         }
     }
 
-    LaunchedEffect(settings.onboardingCompleted, settings.spotlightCompleted, showSplash, settingsLoaded) {
-        if (settingsLoaded && settings.onboardingCompleted && !settings.spotlightCompleted && !showSplash) {
+    LaunchedEffect(settings.onboardingCompleted, settings.spotlightCompleted, showSplash, settingsLoaded, spotlightDismissedThisSession) {
+        if (settingsLoaded && settings.onboardingCompleted && !settings.spotlightCompleted && !spotlightDismissedThisSession && !showSplash) {
             showSpotlight = true
         }
     }
@@ -500,7 +510,6 @@ private fun CinarAppRoot(vm: CinarViewModel) {
                         isArabic = isAr,
                         monthlyGoal = goal
                     )
-                    showSpotlight = false
                 },
                 franchiseAvatars = franchiseAvatars,
                 loadingFranchiseId = loadingFranchiseId,
@@ -564,7 +573,11 @@ private fun CinarAppRoot(vm: CinarViewModel) {
             onOpenExternalPlayer = { url, title ->
                 vm.openExternalPlayer(context, url, title, settings.playerSettings.externalPlayer)
             },
-            onUpdatePlayerSettings = { vm.updatePlayerSettings(it) }
+            onUpdatePlayerSettings = { vm.updatePlayerSettings(it) },
+            onUpdateSubtitleSettings = { vm.updateSubtitleSettings(it) },
+            onSearchArabicSubtitles = { onDone -> vm.searchAndLoadArabicSubtitlesForActivePlayer(onDone) },
+            p2pConsentApproved = p2pConsentApproved,
+            onApproveP2pSession = { remember -> vm.approveP2pForSession(remember) }
         )
         return
     }
@@ -625,8 +638,28 @@ private fun CinarAppRoot(vm: CinarViewModel) {
                             if (settings.reducedMotion) {
                                 fadeIn(tween(120)) togetherWith fadeOut(tween(100))
                             } else {
-                                (fadeIn(tween(240)) + slideInVertically(tween(260)) { it / 28 } + scaleIn(tween(260), initialScale = 0.985f)) togetherWith
-                                    fadeOut(tween(180))
+                                val enteringOverlay = initialState is OverlayRoute.None && targetState !is OverlayRoute.None
+                                val returningHome = initialState !is OverlayRoute.None && targetState is OverlayRoute.None
+                                when {
+                                    enteringOverlay -> {
+                                        (fadeIn(tween(210, easing = FastOutSlowInEasing)) +
+                                            slideInVertically(tween(240, easing = FastOutSlowInEasing)) { it / 22 } +
+                                            scaleIn(tween(240, easing = FastOutSlowInEasing), initialScale = 0.972f)) togetherWith
+                                            (fadeOut(tween(150, easing = FastOutSlowInEasing)) +
+                                                scaleOut(tween(180, easing = FastOutSlowInEasing), targetScale = 0.975f))
+                                    }
+                                    returningHome -> {
+                                        (fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+                                            scaleIn(tween(210, easing = FastOutSlowInEasing), initialScale = 0.985f)) togetherWith
+                                            (fadeOut(tween(160, easing = FastOutSlowInEasing)) +
+                                                slideOutVertically(tween(190, easing = FastOutSlowInEasing)) { it / 24 })
+                                    }
+                                    else -> {
+                                        (fadeIn(tween(210, easing = FastOutSlowInEasing)) +
+                                            scaleIn(tween(220, easing = FastOutSlowInEasing), initialScale = 0.982f)) togetherWith
+                                            fadeOut(tween(145, easing = FastOutSlowInEasing))
+                                    }
+                                }
                             }
                         },
                         label = "overlay_transition"
@@ -676,7 +709,13 @@ private fun CinarAppRoot(vm: CinarViewModel) {
                                 hideSynopsisSpoiler = settings.displaySettings.hideSynopsisSpoiler,
                                 externalPlayerChoice = settings.playerSettings.externalPlayer,
                                 onOpenAddonGuide = { overlay = OverlayRoute.AddonGuide },
+                                onOpenTorrentSettings = {
+                                    overlay = OverlayRoute.None
+                                    navigateToTab(MainTab.SETTINGS)
+                                    openTorrentSettingsNonce++
+                                },
                                 onOpenTrailer = { item -> vm.openTrailer(item) },
+                                onResolveTrailer = { item -> vm.resolveTrailerUrlDirect(item) },
                                 onOpenExternalUrl = { url, title ->
                                     vm.openExternalPlayer(context, url, title, settings.playerSettings.externalPlayer)
                                 },
@@ -750,6 +789,10 @@ private fun CinarAppRoot(vm: CinarViewModel) {
                                 onItemClick = { item -> vm.openDetails(item); overlay = OverlayRoute.Detail },
                                 onWatchNow = { item -> vm.preparePlayer(item) },
                                 onOpenTrailer = { item -> vm.openTrailer(item) },
+                                savedIds = libraryItems.map { it.mediaId }.toSet(),
+                                onSaveItem = { item ->
+                                    vm.saveToLibrary(item, com.example.core.LibraryStatus.WATCHLIST)
+                                },
                                 onBack = { overlay = OverlayRoute.None },
                                 onSendPrompt = { p, m -> vm.sendAiPrompt(p, m) },
                                 onRequestBlindPick = { vm.requestBlindPick(it) },
@@ -944,7 +987,7 @@ private fun CinarAppRoot(vm: CinarViewModel) {
                             )
                             HorizontalPager(
                                 state = tabPagerState,
-                                beyondViewportPageCount = 0,
+                                beyondViewportPageCount = 1,
                                 flingBehavior = pagerFling,
                                 key = { MainTab.entries[it].route },
                                 modifier = Modifier
@@ -957,22 +1000,15 @@ private fun CinarAppRoot(vm: CinarViewModel) {
                                     .fillMaxSize()
                                     .clipToBounds()
                                     .graphicsLayer {
-                                        clip = true
                                         if (!settings.reducedMotion) {
-                                            val signedOffset = (tabPagerState.currentPage - page) + tabPagerState.currentPageOffsetFraction
-                                            val absOffset = signedOffset.absoluteValue.coerceIn(0f, 1f)
-                                            // Arc is strictly 0 at rest (0f and 1f), peaking smoothly at mid-swipe (0.5f)
-                                            // so offscreen neighbor tabs NEVER bleed or cast a dark strip onto the active tab.
-                                            val swipeArc = sin(absOffset * PI).toFloat()
-                                            val dirSign = if (isRtl) -1f else 1f
-                                            val depthScale = 1f - 0.035f * swipeArc
-                                            cameraDistance = 16f * density
+                                            val absOffset = ((tabPagerState.currentPage - page) + tabPagerState.currentPageOffsetFraction)
+                                                .absoluteValue
+                                                .coerceIn(0f, 1f)
+                                            // Lightweight 2D fade/scale (no 3D rotationY or cameraDistance offscreen pass)
+                                            val depthScale = 1f - 0.02f * absOffset
                                             scaleX = depthScale
                                             scaleY = depthScale
-                                            rotationY = (signedOffset * -2.8f * swipeArc * dirSign).coerceIn(-3.2f, 3.2f)
-                                            translationX = 0f
-                                            translationY = 6f * swipeArc * density
-                                            alpha = (1f - 0.16f * swipeArc).coerceIn(0.82f, 1f)
+                                            alpha = (1f - 0.12f * absOffset).coerceIn(0.88f, 1f)
                                         }
                                     }
                             ) {
@@ -1013,7 +1049,10 @@ private fun CinarAppRoot(vm: CinarViewModel) {
                                         "CINAR VIBE"
                                     )
                                 },
-                                onOpenTour = { showSpotlight = true },
+                                onOpenTour = {
+                                    spotlightDismissedThisSession = false
+                                    showSpotlight = true
+                                },
                                 onRetry = { vm.loadCatalog() }
                             )
 
@@ -1038,10 +1077,15 @@ private fun CinarAppRoot(vm: CinarViewModel) {
                                     resultsState = searchResults,
                                     history = searchHistory,
                                     trendingSuggestions = trendingSuggestions,
+                                    studios = homeState.studios,
                                     onQueryChange = { vm.updateSearchQuery(it) },
                                     onSearch = { vm.performSearch(it) },
                                     onClearHistory = { vm.clearSearchHistory() },
                                     onItemClick = { item -> vm.openDetails(item); overlay = OverlayRoute.Detail },
+                                    onStudioClick = { studio ->
+                                        vm.openNetworkHub(studio)
+                                        overlay = OverlayRoute.NetworkHub(studio.id)
+                                    },
                                     onOpenSceneFinder = { overlay = OverlayRoute.AiStudio("scene") }
                                 )
                             }
@@ -1092,11 +1136,24 @@ private fun CinarAppRoot(vm: CinarViewModel) {
                                 onOpenSetupCode = { overlay = OverlayRoute.SetupCode },
                                 onOpenImportCenter = { overlay = OverlayRoute.ImportCenter },
                                 onOpenLanguageInfo = { overlay = OverlayRoute.LanguageInfo },
-                                onReplaySpotlight = { showSpotlight = true },
+                                onReplaySpotlight = {
+                                    spotlightDismissedThisSession = false
+                                    showSpotlight = true
+                                },
                                 onRunNetworkTest = { vm.runNetworkDiagnostics() },
                                 onClearCache = { vm.clearCache() },
                                 onClearSearchHistory = { vm.clearSearchHistory() },
-                                onFactoryReset = { vm.factoryReset() }
+                                onFactoryReset = { vm.factoryReset() },
+                                openTorrentSectionNonce = openTorrentSettingsNonce,
+                                onPlayCustomTorrent = { src ->
+                                    val placeholder = com.example.core.MediaItem(
+                                        id = "custom_torrent_${src.url.hashCode()}",
+                                        title = src.name.ifBlank { "CINAR Torrent" },
+                                        synopsis = "Custom Magnet / .torrent P2P stream",
+                                        type = com.example.core.MediaType.MOVIE
+                                    )
+                                    vm.preparePlayer(placeholder, null, src)
+                                }
                             )
                             }
                             if (!settings.reducedMotion) {
@@ -1246,8 +1303,29 @@ private fun CinarAppRoot(vm: CinarViewModel) {
                 },
                 onOpenExternalSource = { src ->
                     vm.dismissNoSourceAlert()
-                    val url = src.externalUrl ?: src.ytId?.let { "https://www.youtube.com/watch?v=$it" } ?: src.url
-                    vm.openExternalPlayer(context, url, alert.item.title, settings.playerSettings.externalPlayer)
+                    val isInAppTorrent = src.isTorrent ||
+                        src.url.startsWith("magnet:", ignoreCase = true) ||
+                        src.url.startsWith("cinar-torrent", ignoreCase = true)
+                    if (isInAppTorrent && src.externalUrl == null && src.ytId == null) {
+                        vm.preparePlayer(alert.item, null, src)
+                    } else {
+                        val url = src.externalUrl ?: src.ytId?.let { "https://www.youtube.com/watch?v=$it" } ?: src.url
+                        vm.openExternalPlayer(context, url, alert.item.title, settings.playerSettings.externalPlayer)
+                    }
+                }
+            )
+        }
+
+        // Direct P2P Torrent Visitor Consent Disclosure Dialog (runs BEFORE libtorrent4j activation)
+        pendingP2pConsent?.let { consent ->
+            CinarP2pConsentDialog(
+                source = consent.source,
+                mediaTitle = consent.item.title,
+                onConfirm = { rememberForSession ->
+                    vm.confirmPendingP2pConsent(rememberForSession)
+                },
+                onDismiss = {
+                    vm.dismissPendingP2pConsent()
                 }
             )
         }
@@ -1287,11 +1365,13 @@ private fun CinarAppRoot(vm: CinarViewModel) {
                 isMandatoryFirstRun = !settings.spotlightCompleted,
                 featuredPosters = academyPosters,
                 onOpenAddonGuide = {
+                    spotlightDismissedThisSession = true
                     showSpotlight = false
                     vm.setSpotlightCompleted(true)
                     overlay = OverlayRoute.AddonGuide
                 },
                 onDismiss = {
+                    spotlightDismissedThisSession = true
                     showSpotlight = false
                     vm.setSpotlightCompleted(true)
                 }
@@ -1435,53 +1515,89 @@ private fun CinarOpeningRevealOverlay(
 ) {
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(tween(140)),
-        exit = fadeOut(tween(420, easing = FastOutSlowInEasing))
+        enter = fadeIn(tween(80)),
+        exit = fadeOut(tween(260, easing = FastOutSlowInEasing)) + scaleOut(
+            targetScale = 1.06f,
+            animationSpec = tween(260, easing = FastOutSlowInEasing)
+        )
     ) {
-        val splashOlive = LocalCinarIconGlowCrimson.current
-        val splashStone = LocalCinarIconGlowYellow.current
-        var entered by remember { mutableStateOf(false) }
-        LaunchedEffect(Unit) { entered = true }
+        val splashOlive = CinarOliveSoft
+        val splashGold = CinarChampagneGold
+        val splashStone = CinarWarmStone
 
+        var phase by remember { mutableIntStateOf(0) }
+        LaunchedEffect(Unit) {
+            phase = 1
+            delay(160)
+            phase = 2
+            delay(220)
+            phase = 3
+        }
+
+        val irisProgress by animateFloatAsState(
+            targetValue = if (phase >= 1) 1f else 0f,
+            animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
+            label = "splash_iris"
+        )
+        val ringSweep by animateFloatAsState(
+            targetValue = if (phase >= 1) 1f else 0f,
+            animationSpec = tween(durationMillis = 680, easing = FastOutSlowInEasing),
+            label = "splash_ring_sweep"
+        )
         val emblemScale by animateFloatAsState(
-            targetValue = if (entered) 1f else 0.72f,
-            animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMediumLow),
-            label = "splash_scale"
+            targetValue = when {
+                phase >= 2 -> 1f
+                phase >= 1 -> 0.88f
+                else -> 0.56f
+            },
+            animationSpec = spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMedium),
+            label = "splash_emblem_scale"
         )
-        val apertureProgress by animateFloatAsState(
-            targetValue = if (entered) 1f else 0f,
-            animationSpec = tween(durationMillis = 980, easing = FastOutSlowInEasing),
-            label = "splash_aperture"
+        val emblemAlpha by animateFloatAsState(
+            targetValue = if (phase >= 1) 1f else 0f,
+            animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+            label = "splash_emblem_alpha"
         )
-        val streakProgress by animateFloatAsState(
-            targetValue = if (entered) 1f else 0f,
-            animationSpec = tween(durationMillis = 860, delayMillis = 80, easing = FastOutSlowInEasing),
-            label = "splash_streak"
+        val shockwaveProgress by animateFloatAsState(
+            targetValue = if (phase >= 2) 1f else 0f,
+            animationSpec = tween(durationMillis = 580, easing = FastOutSlowInEasing),
+            label = "splash_shockwave"
+        )
+        val sheenProgress by animateFloatAsState(
+            targetValue = if (phase >= 2) 1f else 0f,
+            animationSpec = tween(durationMillis = 600, easing = FastOutSlowInEasing),
+            label = "splash_sheen"
         )
         val textAlpha by animateFloatAsState(
-            targetValue = if (entered) 1f else 0f,
-            animationSpec = tween(durationMillis = 540, delayMillis = 190, easing = FastOutSlowInEasing),
+            targetValue = if (phase >= 2) 1f else 0f,
+            animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
             label = "splash_text_alpha"
         )
         val textLift by animateFloatAsState(
-            targetValue = if (entered) 0f else 18f,
-            animationSpec = tween(durationMillis = 620, delayMillis = 170, easing = FastOutSlowInEasing),
+            targetValue = if (phase >= 2) 0f else 22f,
+            animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
             label = "splash_text_lift"
         )
         val wordSpacing by animateFloatAsState(
-            targetValue = if (entered) 11f else 21f,
-            animationSpec = tween(durationMillis = 820, delayMillis = 110, easing = FastOutSlowInEasing),
+            targetValue = if (phase >= 3) 11f else 22f,
+            animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
             label = "splash_letter_spacing"
         )
-        val lineProgress by animateFloatAsState(
-            targetValue = if (entered) 1f else 0f,
-            animationSpec = tween(durationMillis = 1320, easing = FastOutSlowInEasing),
-            label = "splash_line_progress"
+        val dividerProgress by animateFloatAsState(
+            targetValue = if (phase >= 2) 1f else 0f,
+            animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing),
+            label = "splash_divider"
         )
+        val bottomLine by animateFloatAsState(
+            targetValue = if (phase >= 1) 1f else 0f,
+            animationSpec = tween(durationMillis = 1080, easing = FastOutSlowInEasing),
+            label = "splash_bottom_line"
+        )
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFF050605))
+                .background(Color(0xFF040504))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -1489,92 +1605,193 @@ private fun CinarOpeningRevealOverlay(
                 ),
             contentAlignment = Alignment.Center
         ) {
-            // Soft Matte Obsidian dual olive-stone cinema spotlight wash
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(
-                                splashOlive.copy(alpha = 0.24f * apertureProgress),
-                                splashStone.copy(alpha = 0.08f * apertureProgress),
-                                Color(0xCC030403)
-                            ),
-                            radius = 920f
-                        )
-                    )
-            )
+            // 1. Animated Cinema Atmosphere, Iris Aperture & Twin Orbital Arcs
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val cx = size.width / 2f
+                val cy = size.height * 0.48f
+                val maxR = size.maxDimension * 0.56f
 
-            // Soft Matte Obsidian ambient halo behind pure geometric C emblem
-            Box(
-                modifier = Modifier
-                    .size(220.dp)
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(
-                                splashOlive.copy(alpha = 0.22f * apertureProgress),
-                                splashStone.copy(alpha = 0.08f * apertureProgress),
-                                Color.Transparent
-                            )
-                        )
-                    )
-            )
-
-            Column(
-                modifier = Modifier.scale(emblemScale),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                CinarCrestLogo(
-                    sizeDp = 122.dp,
-                    showGlowRing = false,
-                    ringWidth = 1.6.dp
-                )
-                Text(
-                    text = "CINAR",
-                    style = cinarRoyalGlowText(
-                        MaterialTheme.typography.displayLarge.copy(
-                            fontSize = 46.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = wordSpacing.sp
+                // Ambient velvet spotlight wash
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            splashOlive.copy(alpha = 0.24f * irisProgress),
+                            splashGold.copy(alpha = 0.08f * irisProgress),
+                            Color.Transparent
                         ),
-                        crimsonAlpha = 0.52f,
-                        blurRadius = 6f
+                        center = Offset(cx, cy),
+                        radius = maxR * (0.45f + 0.55f * irisProgress)
                     ),
-                    color = CinarPureWhite,
+                    center = Offset(cx, cy),
+                    radius = maxR
+                )
+
+                // Subtle expanding shockwave pulse ring
+                if (shockwaveProgress > 0f && shockwaveProgress < 1f) {
+                    val pulseR = 64.dp.toPx() + shockwaveProgress * 155.dp.toPx()
+                    drawCircle(
+                        color = splashGold.copy(alpha = (1f - shockwaveProgress) * 0.42f),
+                        radius = pulseR,
+                        center = Offset(cx, cy),
+                        style = Stroke(width = (2.2f * (1f - shockwaveProgress)).coerceAtLeast(0.6f).dp.toPx())
+                    )
+                }
+
+                // Twin precision orbital arcs sweeping counter-direction around the crest
+                val outerR = 92.dp.toPx() * (0.86f + 0.14f * irisProgress)
+                val innerR = 76.dp.toPx() * (0.90f + 0.10f * irisProgress)
+                drawArc(
+                    brush = Brush.sweepGradient(
+                        listOf(Color.Transparent, splashOlive.copy(alpha = 0.85f), CinarPureWhite.copy(alpha = 0.90f), Color.Transparent)
+                    ),
+                    startAngle = -140f + ringSweep * 230f,
+                    sweepAngle = 128f * ringSweep,
+                    useCenter = false,
+                    topLeft = Offset(cx - outerR, cy - outerR),
+                    size = Size(outerR * 2f, outerR * 2f),
+                    style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+                )
+                drawArc(
+                    color = splashGold.copy(alpha = 0.65f * ringSweep),
+                    startAngle = 60f - ringSweep * 200f,
+                    sweepAngle = 92f * ringSweep,
+                    useCenter = false,
+                    topLeft = Offset(cx - innerR, cy - innerR),
+                    size = Size(innerR * 2f, innerR * 2f),
+                    style = Stroke(width = 1.25.dp.toPx(), cap = StrokeCap.Round)
+                )
+
+                // Hairline diagonal cinema projector flare
+                val flareHalf = size.width * 0.46f * irisProgress
+                drawLine(
+                    brush = Brush.horizontalGradient(
+                        listOf(Color.Transparent, splashOlive.copy(alpha = 0.28f), CinarPureWhite.copy(alpha = 0.55f), splashGold.copy(alpha = 0.28f), Color.Transparent),
+                        startX = cx - flareHalf,
+                        endX = cx + flareHalf
+                    ),
+                    start = Offset(cx - flareHalf, cy),
+                    end = Offset(cx + flareHalf, cy),
+                    strokeWidth = 1.1.dp.toPx(),
+                    alpha = (1f - shockwaveProgress * 0.65f).coerceIn(0f, 1f)
+                )
+
+                // Crisp minimalist cinema shutter ticks around the aperture
+                val tickOuter = outerR + 12.dp.toPx()
+                val tickInner = outerR + 5.dp.toPx()
+                for (i in 0 until 12) {
+                    val deg = i * 30.0 + ringSweep * 18.0
+                    val rad = Math.toRadians(deg)
+                    val cosA = kotlin.math.cos(rad).toFloat()
+                    val sinA = kotlin.math.sin(rad).toFloat()
+                    drawLine(
+                        color = (if (i % 3 == 0) splashGold else splashStone).copy(alpha = 0.34f * irisProgress),
+                        start = Offset(cx + cosA * tickInner, cy + sinA * tickInner),
+                        end = Offset(cx + cosA * tickOuter, cy + sinA * tickOuter),
+                        strokeWidth = if (i % 3 == 0) 1.8.dp.toPx() else 1.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                }
+            }
+
+            // 2. Center Faceted Hex-C Emblem + Sheen Sweep + Crisp Wordmark
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                modifier = Modifier.graphicsLayer { translationY = -12.dp.toPx() }
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(124.dp)
+                        .graphicsLayer {
+                            scaleX = emblemScale
+                            scaleY = emblemScale
+                            alpha = emblemAlpha
+                        }
+                        .clip(CircleShape)
+                ) {
+                    CinarCrestLogo(
+                        sizeDp = 122.dp,
+                        showGlowRing = true,
+                        ringWidth = 1.6.dp
+                    )
+                    // Specular diagonal light sheen sweeping once across the logo
+                    if (sheenProgress > 0f && sheenProgress < 1f) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val sx = -size.width * 0.6f + sheenProgress * size.width * 2.2f
+                            drawLine(
+                                brush = Brush.linearGradient(
+                                    listOf(Color.Transparent, Color.White.copy(alpha = 0.42f), Color.Transparent),
+                                    start = Offset(sx - 28f, 0f),
+                                    end = Offset(sx + 28f, size.height)
+                                ),
+                                start = Offset(sx - 24f, 0f),
+                                end = Offset(sx + 24f, size.height),
+                                strokeWidth = 34.dp.toPx()
+                            )
+                        }
+                    }
+                }
+
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier
                         .alpha(textAlpha)
                         .graphicsLayer { translationY = textLift }
-                )
-                Text(
-                    text = "سينار • صالة السينما الهادئة",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = CinarRoyalYellow,
-                    modifier = Modifier
-                        .alpha(textAlpha * 0.92f)
-                        .graphicsLayer { translationY = textLift * 1.15f }
-                )
+                ) {
+                    Text(
+                        text = "CINAR",
+                        style = cinarRoyalGlowText(
+                            MaterialTheme.typography.displayLarge.copy(
+                                fontSize = 42.sp,
+                                fontWeight = FontWeight.Black,
+                                letterSpacing = wordSpacing.sp
+                            ),
+                            crimsonAlpha = 0.48f,
+                            blurRadius = 6f
+                        ),
+                        color = CinarPureWhite
+                    )
+                    // Expanding champagne-olive editorial divider
+                    Box(
+                        modifier = Modifier
+                            .width((108.dp * dividerProgress))
+                            .height(1.4.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(Color.Transparent, splashOlive, CinarPureWhite, splashGold, Color.Transparent)
+                                )
+                            )
+                    )
+                    Text(
+                        text = CinarStrings.t("صالة السينما الهادئة", "Quiet Cinema Sanctuary"),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = splashGold.copy(alpha = 0.92f)
+                    )
+                }
             }
 
-            // Minimalist bottom cinema reel loading hairline
+            // 3. Sleek minimal capsule progress bar at bottom
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(bottom = 36.dp)
-                    .width(124.dp)
-                    .height(2.dp)
+                    .padding(bottom = 42.dp)
+                    .width(136.dp)
+                    .height(3.dp)
                     .clip(RoundedCornerShape(50))
                     .background(CinarPureWhite.copy(alpha = 0.12f))
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(lineProgress)
-                        .height(2.dp)
+                        .fillMaxWidth(bottomLine)
+                        .height(3.dp)
                         .clip(RoundedCornerShape(50))
                         .background(
                             Brush.horizontalGradient(
-                                listOf(splashOlive, CinarPureWhite, splashStone)
+                                listOf(splashOlive, CinarPureWhite, splashGold)
                             )
                         )
                 )

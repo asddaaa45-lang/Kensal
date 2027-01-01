@@ -438,7 +438,7 @@ fun CinarLibraryScreen(
                             }
                         }
                     }
-                    items(LibraryStatus.entries) { status ->
+                    items(LibraryStatus.entries, key = { it.name }) { status ->
                         val active = selectedStatus == status
                         val count = countsByStatus[status.name] ?: 0
                         val interaction = remember { MutableInteractionSource() }
@@ -505,7 +505,7 @@ fun CinarLibraryScreen(
                                 }
                             }
                         }
-                        items(customLists) { list ->
+                        items(customLists, key = { it.id }) { list ->
                             val count = items.count { it.customListId == list.id }
                             val active = selectedListId == list.id
                             val interaction = remember { MutableInteractionSource() }
@@ -557,7 +557,7 @@ fun CinarLibraryScreen(
                             Triple("personal", "تقييمي", "My Rating"),
                             Triple("year", "السنة", "Year")
                         )
-                        items(sorts) { (key, ar, en) ->
+                        items(sorts, key = { it.first }) { (key, ar, en) ->
                             val active = sortMode == key
                             val interaction = remember { MutableInteractionSource() }
                             Surface(
@@ -609,12 +609,28 @@ fun CinarLibraryScreen(
                                             contentDescription = entity.title,
                                             modifier = Modifier.fillMaxSize()
                                         )
+                                        if (entity.rating > 0.0) {
+                                            Surface(
+                                                shape = RoundedCornerShape(50),
+                                                color = Color(0xDC070907),
+                                                border = BorderStroke(0.6.dp, CinarChampagneGold.copy(alpha = 0.42f)),
+                                                modifier = Modifier.align(Alignment.TopEnd).padding(5.dp)
+                                            ) {
+                                                Text(
+                                                    text = "★ ${String.format("%.1f", entity.rating)}",
+                                                    color = CinarChampagneGold,
+                                                    fontSize = 8.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp)
+                                                )
+                                            }
+                                        }
                                         Box(
                                             modifier = Modifier.fillMaxWidth().align(Alignment.BottomCenter)
-                                                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))))
+                                                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f))))
                                                 .padding(6.dp)
                                         ) {
-                                            Text(entity.title, color = Color.White, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(entity.title, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                     }
                                 }
@@ -629,7 +645,13 @@ fun CinarLibraryScreen(
                         onClick = { onItemOpen(entity.toMediaItem()) },
                         shape = RoundedCornerShape(20.dp),
                         containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f),
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .animateItem(
+                                fadeInSpec = tween(220),
+                                fadeOutSpec = tween(160)
+                            )
                     ) {
                         Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             com.example.ui.components.CinarArtworkImage(

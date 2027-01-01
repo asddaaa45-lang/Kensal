@@ -78,6 +78,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -140,6 +141,16 @@ data class NoSourceAlert(
     val externalSources: List<StreamSource> = emptyList()
 )
 
+data class PendingP2pConsent(
+    val item: MediaItem,
+    val episode: Episode? = null,
+    val source: StreamSource,
+    val sources: List<StreamSource>,
+    val initialSourceIndex: Int = 0,
+    val resumePositionMs: Long = 0L,
+    val episodes: List<Episode> = emptyList()
+)
+
 data class NetworkHubUiState(
     val activeStudio: StudioTile? = null,
     val worksState: UiState<List<MediaItem>> = UiState.Idle
@@ -154,6 +165,7 @@ class CinarViewModel @JvmOverloads constructor(
     val api = MediaApiServices()
     val catalogRepo = MediaCatalogRepository(api)
     val subtitleEngine = SubtitleEngine()
+    val playbackResolver = com.example.torrent.UnifiedPlaybackResolver(application)
     private val aiRepo = CinarAiRepository()
     private val firebaseSync = FirebaseSyncRepository(application)
 
@@ -230,6 +242,42 @@ class CinarViewModel @JvmOverloads constructor(
     val noSourceAlert: StateFlow<NoSourceAlert?> = _noSourceAlert.asStateFlow()
 
     fun dismissNoSourceAlert() { _noSourceAlert.value = null }
+
+    private val _pendingP2pConsent = MutableStateFlow<PendingP2pConsent?>(null)
+    val pendingP2pConsent: StateFlow<PendingP2pConsent?> = _pendingP2pConsent.asStateFlow()
+
+    private val _p2pConsentApprovedForSession = MutableStateFlow(false)
+    val p2pConsentApprovedForSession: StateFlow<Boolean> = _p2pConsentApprovedForSession.asStateFlow()
+
+    fun approveP2pForSession(rememberForSession: Boolean) {
+        if (rememberForSession) {
+            _p2pConsentApprovedForSession.value = true
+        }
+    }
+
+    fun dismissPendingP2pConsent() {
+        _pendingP2pConsent.value = null
+    }
+
+    fun confirmPendingP2pConsent(rememberForSession: Boolean) {
+        val pending = _pendingP2pConsent.value ?: return
+        _pendingP2pConsent.value = null
+        if (rememberForSession) {
+            _p2pConsentApprovedForSession.value = true
+        }
+        viewModelScope.launch {
+            val enabledAddons = dao.getEnabledAddons()
+            launchPreparedPlayerSession(
+                item = pending.item,
+                episode = pending.episode,
+                episodes = pending.episodes,
+                finalSources = pending.sources,
+                startIndex = pending.initialSourceIndex,
+                resumePos = pending.resumePositionMs,
+                enabledAddons = enabledAddons
+            )
+        }
+    }
 
     // Official In-App Trailer Viewer State
     private val _showTrailerSheet = MutableStateFlow(false)
@@ -618,9 +666,8 @@ class CinarViewModel @JvmOverloads constructor(
             dao.upsertProfile(entity)
             preferences.setActiveProfileId(entity.id)
             preferences.setProfileName(entity.displayName)
-            preferences.completeOnboarding(genres, isArabic, monthlyGoal)
-            // Onboarding Stage 3 already runs the interactive guide once — prevent duplicate spotlight launch
-            preferences.setSpotlightCompleted(true)
+            // Single atomic write: mark onboarding completed & trigger the top interactive tour once
+            preferences.completeOnboarding(genres, isArabic, monthlyGoal, spotlightCompleted = false)
         }
     }
 
@@ -769,29 +816,27 @@ class CinarViewModel @JvmOverloads constructor(
                     collections = snapshot.collections,
                     studioPreviewPosters = snapshot.studioPreviewPosters
                 )
-                // Pre-warm hero backdrops & leading posters so home rows appear instantaneously
-                val appCtx = getApplication<Application>()
-                val loader = Coil.imageLoader(appCtx)
-                val warmUrls = buildList {
-                    snapshot.heroItems.take(4).forEach {
-                        it.backdropUrl?.let(::add)
-                        it.posterUrl?.let(::add)
-                        it.titleLogoUrl?.let(::add)
-                    }
-                    (snapshot.popularMovies.take(8) + snapshot.trendingShows.take(8) + snapshot.topAnime.take(8)).forEach {
-                        it.posterUrl?.let(::add)
-                    }
-                }.distinct().filter { it.startsWith("http") }
-                warmUrls.forEach { url ->
-                    loader.enqueue(
-                        ImageRequest.Builder(appCtx)
-                            .data(url)
-                            .allowRgb565(true)
-                            .memoryCachePolicy(CachePolicy.ENABLED)
-                            .diskCachePolicy(CachePolicy.ENABLED)
-                            .build()
-                    )
-                }
+                // Adaptive network/RAM-aware preloading with exact cache keys matching CinarArtworkImage
+                com.example.core.TmdbImageOptimizer.preloadPosters(
+                    urls = snapshot.heroItems.take(4).mapNotNull { it.backdropUrl },
+                    targetWidthPx = 720,
+                    isBackdrop = true
+                )
+                com.example.core.TmdbImageOptimizer.preloadPosters(
+                    urls = snapshot.heroItems.take(4).mapNotNull { it.titleLogoUrl },
+                    targetWidthPx = 500,
+                    isBackdrop = false
+                )
+                com.example.core.TmdbImageOptimizer.preloadPosters(
+                    urls = (
+                        snapshot.heroItems.take(4).mapNotNull { it.posterUrl } +
+                            snapshot.popularMovies.take(10).mapNotNull { it.posterUrl } +
+                            snapshot.trendingShows.take(10).mapNotNull { it.posterUrl } +
+                            snapshot.topAnime.take(8).mapNotNull { it.posterUrl }
+                        ),
+                    targetWidthPx = 342,
+                    isBackdrop = false
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -848,6 +893,10 @@ class CinarViewModel @JvmOverloads constructor(
         trailerJob?.cancel()
         _showTrailerSheet.value = false
         _trailerState.value = UiState.Idle
+    }
+
+    suspend fun resolveTrailerUrlDirect(item: MediaItem): String? = withContext(Dispatchers.IO) {
+        item.trailerUrl?.takeIf { it.isNotBlank() } ?: catalogRepo.resolveTrailerUrl(item)
     }
 
     fun openDetails(item: MediaItem, pushToStack: Boolean = false) {
@@ -986,29 +1035,38 @@ class CinarViewModel @JvmOverloads constructor(
             } else {
                 resolvedSources.filterNot { it.isTorrent }.ifEmpty { resolvedSources }
             }
-            val directPlayable = filteredResolved.filter { !it.isTorrent && it.externalUrl == null && it.ytId == null }
-            val externalOnly = resolvedSources.filter { it.isTorrent || it.externalUrl != null || it.ytId != null }
+            val inAppPlayable = filteredResolved.filter { it.externalUrl == null && it.ytId == null }
+            val externalOnly = resolvedSources.filter { it.externalUrl != null || it.ytId != null }
             val lowBandwidthMode = settings.value.playerSettings.dataSaver || settings.value.playerSettings.lowNetworkMode
-            val rankedDirect = if (lowBandwidthMode) {
-                directPlayable.sortedBy { src ->
-                    when {
-                        src.quality.contains("720") -> 0
-                        src.quality.contains("1080") -> 1
-                        src.quality.contains("4K", true) || src.quality.contains("2160") -> 3
-                        else -> 2
-                    }
-                }
+            val rankedInApp = if (lowBandwidthMode) {
+                inAppPlayable.sortedWith(
+                    compareByDescending<StreamSource> { it.isDebridCached }
+                        .thenByDescending { !it.isTorrent }
+                        .thenBy { src ->
+                            when {
+                                src.quality.contains("720") -> 0
+                                src.quality.contains("1080") -> 1
+                                src.quality.contains("4K", true) || src.quality.contains("2160") -> 3
+                                else -> 2
+                            }
+                        }
+                        .thenByDescending { it.seeders }
+                )
             } else {
-                directPlayable
+                inAppPlayable.sortedWith(
+                    compareByDescending<StreamSource> { it.isDebridCached }
+                        .thenByDescending { !it.isTorrent }
+                        .thenByDescending { if (it.isTorrent) it.seeders else Int.MAX_VALUE }
+                        .thenByDescending { it.stabilityScore }
+                )
             }
             val finalSources = when {
-                selectedSource != null && !selectedSource.isTorrent && selectedSource.externalUrl == null && selectedSource.ytId == null -> {
-                    (listOf(selectedSource) + rankedDirect).distinctBy { it.url }
+                selectedSource != null && selectedSource.externalUrl == null && selectedSource.ytId == null -> {
+                    (listOf(selectedSource) + rankedInApp).distinctBy { it.url }
                 }
-                rankedDirect.isNotEmpty() -> rankedDirect
+                rankedInApp.isNotEmpty() -> rankedInApp
                 item.isPlayableBuiltIn && item.directSources.isNotEmpty() -> item.directSources
                 else -> {
-                    // Honestly inform user there is no source instead of playing an unrelated demo video!
                     _noSourceAlert.value = NoSourceAlert(
                         item = item,
                         externalSources = externalOnly
@@ -1026,104 +1084,140 @@ class CinarViewModel @JvmOverloads constructor(
             ) {
                 saved.positionMs
             } else 0L
+            val epsList = if (_detailState.value.item?.id == item.id) _detailState.value.episodes else emptyList()
+            val activeSource = finalSources[startIndex]
 
-            // Prepare independent subtitle engine tracks
-            val tracks = subtitleEngine.builtInDemoTracks(episode?.title ?: item.title)
-            _availableSubtitles.value = tracks
-            val preferredAr = tracks.firstOrNull { it.language == "ar" } ?: tracks.firstOrNull()
-            val preferredEn = tracks.firstOrNull { it.language == "en" }
-            _primarySubtitle.value = if (settings.value.isArabic) preferredAr else (preferredEn ?: preferredAr)
-            _secondarySubtitle.value = if (settings.value.isArabic) preferredEn else preferredAr
-            preferredAr?.let {
-                _lastSubtitleReport.value = subtitleEngine.diagnose(it.cues, it.format, it.language)
-                val profile = dao.getSubtitleSyncProfile(it.fingerprint)
-                if (profile != null) {
-                    preferences.updateSubtitleSettings { s -> s.copy(offsetMs = profile.offsetMs) }
-                }
+            if (!_p2pConsentApprovedForSession.value && playbackResolver.willLikelyUseDirectP2p(activeSource)) {
+                _pendingP2pConsent.value = PendingP2pConsent(
+                    item = item,
+                    episode = episode,
+                    source = activeSource,
+                    sources = finalSources,
+                    initialSourceIndex = startIndex,
+                    resumePositionMs = resumePos,
+                    episodes = epsList
+                )
+                return@launch
             }
 
-            // Record source history
-            val activeSource = finalSources[startIndex]
-            dao.upsertSourceHistory(
-                SourceHistoryEntity(
-                    id = "${item.id}_${System.currentTimeMillis()}",
-                    mediaId = item.id,
-                    mediaTitle = item.title,
-                    sourceName = activeSource.name,
-                    addonName = activeSource.addonName,
-                    quality = activeSource.quality,
-                    latencyMs = activeSource.latencyMs,
-                    success = true,
-                    timestamp = System.currentTimeMillis()
-                )
-            )
-
-            val epsList = if (_detailState.value.item?.id == item.id) _detailState.value.episodes else emptyList()
-            _playerSession.value = PlayerLaunchSession(
+            launchPreparedPlayerSession(
                 item = item,
                 episode = episode,
                 episodes = epsList,
-                sources = finalSources,
-                initialSourceIndex = startIndex,
-                resumePositionMs = resumePos
+                finalSources = finalSources,
+                startIndex = startIndex,
+                resumePos = resumePos,
+                enabledAddons = enabledAddons
             )
+        }
+    }
 
-            // Fetch and attach remote Stremio subtitle tracks (Arabic + English) in parallel in background
-            if (settings.value.subtitleSettings.secondaryAddonSubsEnabled && enabledAddons.isNotEmpty()) {
-                launch {
-                    val remoteSubs = runCatching {
-                        catalogRepo.resolveAddonSubtitles(
-                            item = item,
-                            enabledAddons = enabledAddons,
-                            season = episode?.season ?: 1,
-                            episode = episode?.number ?: 1
+    private suspend fun launchPreparedPlayerSession(
+        item: MediaItem,
+        episode: Episode?,
+        episodes: List<Episode>,
+        finalSources: List<StreamSource>,
+        startIndex: Int,
+        resumePos: Long,
+        enabledAddons: List<AddonEntity>
+    ) {
+        // Prepare independent subtitle engine tracks
+        val tracks = subtitleEngine.builtInDemoTracks(episode?.title ?: item.title)
+        _availableSubtitles.value = tracks
+        val preferredAr = tracks.firstOrNull { it.language == "ar" } ?: tracks.firstOrNull()
+        val preferredEn = tracks.firstOrNull { it.language == "en" }
+        _primarySubtitle.value = if (settings.value.isArabic) preferredAr else (preferredEn ?: preferredAr)
+        _secondarySubtitle.value = if (settings.value.isArabic) preferredEn else preferredAr
+        preferredAr?.let {
+            _lastSubtitleReport.value = subtitleEngine.diagnose(it.cues, it.format, it.language)
+            val profile = dao.getSubtitleSyncProfile(it.fingerprint)
+            if (profile != null) {
+                preferences.updateSubtitleSettings { s -> s.copy(offsetMs = profile.offsetMs) }
+            }
+        }
+
+        // Record source history
+        val activeSource = finalSources[startIndex]
+        dao.upsertSourceHistory(
+            SourceHistoryEntity(
+                id = "${item.id}_${System.currentTimeMillis()}",
+                mediaId = item.id,
+                mediaTitle = item.title,
+                sourceName = activeSource.name,
+                addonName = activeSource.addonName,
+                quality = activeSource.quality,
+                latencyMs = activeSource.latencyMs,
+                success = true,
+                timestamp = System.currentTimeMillis()
+            )
+        )
+
+        _playerSession.value = PlayerLaunchSession(
+            item = item,
+            episode = episode,
+            episodes = episodes,
+            sources = finalSources,
+            initialSourceIndex = startIndex,
+            resumePositionMs = resumePos
+        )
+
+        // Fetch and attach remote Stremio subtitle tracks (Arabic + English) in parallel in background
+        if (settings.value.subtitleSettings.secondaryAddonSubsEnabled && enabledAddons.isNotEmpty()) {
+            viewModelScope.launch {
+                val remoteSubs = runCatching {
+                    catalogRepo.resolveAddonSubtitles(
+                        item = item,
+                        enabledAddons = enabledAddons,
+                        season = episode?.season ?: 1,
+                        episode = episode?.number ?: 1
+                    )
+                }.getOrDefault(emptyList())
+                val firstArabic = remoteSubs.firstOrNull {
+                    it.lang.equals("ar", true) || it.lang.equals("ara", true) || it.lang.contains("arab", true)
+                }
+                val firstEnglish = remoteSubs.firstOrNull {
+                    it.lang.equals("en", true) || it.lang.equals("eng", true) || it.lang.contains("english", true)
+                }
+                val toDownload = listOfNotNull(firstArabic, firstEnglish)
+                    .distinctBy { it.url }
+                    .ifEmpty { remoteSubs.take(1) }
+
+                val downloadedTracks = withContext(Dispatchers.IO) {
+                    coroutineScope {
+                        toDownload.map { sub ->
+                            async {
+                                val rawText = api.downloadSubtitleText(sub.url) ?: return@async null
+                                if (rawText.isBlank()) return@async null
+                                val parsed = subtitleEngine.parse(
+                                    rawContent = rawText,
+                                    label = "${sub.addonName} (${sub.lang.uppercase()})",
+                                    fileName = "${sub.id}.srt"
+                                )
+                                if (parsed.cues.isNotEmpty()) parsed else null
+                            }
+                        }.awaitAll().filterNotNull()
+                    }
+                }
+                if (downloadedTracks.isNotEmpty()) {
+                    val existing = _availableSubtitles.value.filterNot { ex -> downloadedTracks.any { it.id == ex.id } }
+                    _availableSubtitles.value = downloadedTracks + existing
+                    val primaryCandidate = if (settings.value.isArabic) {
+                        downloadedTracks.firstOrNull { it.language == "ar" } ?: downloadedTracks.first()
+                    } else {
+                        downloadedTracks.firstOrNull { it.language == "en" } ?: downloadedTracks.first()
+                    }
+                    if (settings.value.subtitleSettings.autoEnableSubtitles &&
+                        (_primarySubtitle.value == null || _primarySubtitle.value?.label?.contains("Demo", true) == true)
+                    ) {
+                        _primarySubtitle.value = primaryCandidate
+                        _lastSubtitleReport.value = subtitleEngine.diagnose(
+                            primaryCandidate.cues,
+                            primaryCandidate.format,
+                            primaryCandidate.language
                         )
-                    }.getOrDefault(emptyList())
-                    val firstArabic = remoteSubs.firstOrNull {
-                        it.lang.equals("ar", true) || it.lang.equals("ara", true) || it.lang.contains("arab", true)
                     }
-                    val firstEnglish = remoteSubs.firstOrNull {
-                        it.lang.equals("en", true) || it.lang.equals("eng", true) || it.lang.contains("english", true)
-                    }
-                    val toDownload = listOfNotNull(firstArabic, firstEnglish)
-                        .distinctBy { it.url }
-                        .ifEmpty { remoteSubs.take(1) }
-
-                    val downloadedTracks = withContext(Dispatchers.IO) {
-                        coroutineScope {
-                            toDownload.map { sub ->
-                                async {
-                                    val rawText = api.downloadSubtitleText(sub.url) ?: return@async null
-                                    if (rawText.isBlank()) return@async null
-                                    val parsed = subtitleEngine.parse(
-                                        rawContent = rawText,
-                                        label = "${sub.addonName} (${sub.lang.uppercase()})",
-                                        fileName = "${sub.id}.srt"
-                                    )
-                                    if (parsed.cues.isNotEmpty()) parsed else null
-                                }
-                            }.awaitAll().filterNotNull()
-                        }
-                    }
-                    if (downloadedTracks.isNotEmpty()) {
-                        val existing = _availableSubtitles.value.filterNot { ex -> downloadedTracks.any { it.id == ex.id } }
-                        _availableSubtitles.value = downloadedTracks + existing
-                        val primaryCandidate = if (settings.value.isArabic) {
-                            downloadedTracks.firstOrNull { it.language == "ar" } ?: downloadedTracks.first()
-                        } else {
-                            downloadedTracks.firstOrNull { it.language == "en" } ?: downloadedTracks.first()
-                        }
-                        if (settings.value.subtitleSettings.autoEnableSubtitles && _primarySubtitle.value?.label?.contains("Demo", true) == true) {
-                            _primarySubtitle.value = primaryCandidate
-                            _lastSubtitleReport.value = subtitleEngine.diagnose(
-                                primaryCandidate.cues,
-                                primaryCandidate.format,
-                                primaryCandidate.language
-                            )
-                        }
-                        downloadedTracks.firstOrNull { it.id != primaryCandidate.id }?.let { sec ->
-                            _secondarySubtitle.value = sec
-                        }
+                    downloadedTracks.firstOrNull { it.id != primaryCandidate.id }?.let { sec ->
+                        _secondarySubtitle.value = sec
                     }
                 }
             }
@@ -1365,10 +1459,27 @@ class CinarViewModel @JvmOverloads constructor(
         return root.toString(2)
     }
 
-    // Search
-    fun updateSearchQuery(q: String) { _searchQuery.value = q }
+    private var searchDebounceJob: Job? = null
 
-    fun performSearch(query: String = _searchQuery.value) {
+    // Search
+    fun updateSearchQuery(q: String) {
+        _searchQuery.value = q
+        searchDebounceJob?.cancel()
+        val clean = q.trim()
+        if (clean.isBlank()) {
+            _searchResults.value = UiState.Idle
+            return
+        }
+        if (clean.length >= 3) {
+            searchDebounceJob = viewModelScope.launch {
+                delay(420L)
+                performSearch(clean, saveToHistory = false)
+            }
+        }
+    }
+
+    fun performSearch(query: String = _searchQuery.value, saveToHistory: Boolean = true) {
+        searchDebounceJob?.cancel()
         val clean = query.trim()
         _searchQuery.value = clean
         if (clean.isBlank()) {
@@ -1377,7 +1488,9 @@ class CinarViewModel @JvmOverloads constructor(
         }
         viewModelScope.launch {
             _searchResults.value = UiState.Loading
-            dao.upsertSearchQuery(SearchHistoryEntity(clean, System.currentTimeMillis()))
+            if (saveToHistory) {
+                dao.upsertSearchQuery(SearchHistoryEntity(clean, System.currentTimeMillis()))
+            }
             try {
                 val results = catalogRepo.searchAll(clean, dao.getAllLibrarySync())
                 _searchResults.value = UiState.Success(results)
@@ -1385,6 +1498,64 @@ class CinarViewModel @JvmOverloads constructor(
                 throw e
             } catch (e: Exception) {
                 _searchResults.value = UiState.Error(e.localizedMessage ?: "Search failed")
+            }
+        }
+    }
+
+    fun searchAndLoadArabicSubtitlesForActivePlayer(onDone: (Int, String) -> Unit = { _, _ -> }) {
+        val session = _playerSession.value ?: run {
+            onDone(0, if (settings.value.isArabic) "لا يوجد فيديو نشط" else "No active video")
+            return
+        }
+        viewModelScope.launch {
+            val enabledAddons = dao.getEnabledAddons()
+            if (enabledAddons.none { it.resourcesCsv.contains("subtitles", ignoreCase = true) }) {
+                onDone(0, if (settings.value.isArabic) "أضف إضافة ترجمة مثل OpenSubtitles من مركز الإضافات" else "Add a subtitle addon like OpenSubtitles in Addon Hub")
+                return@launch
+            }
+            val remoteSubs = runCatching {
+                catalogRepo.resolveAddonSubtitles(
+                    item = session.item,
+                    enabledAddons = enabledAddons,
+                    season = session.episode?.season ?: 1,
+                    episode = session.episode?.number ?: 1
+                )
+            }.getOrDefault(emptyList())
+            val preferred = remoteSubs.filter {
+                it.lang.equals("ar", true) || it.lang.equals("ara", true) || it.lang.contains("arab", true)
+            }.take(4).ifEmpty { remoteSubs.take(3) }
+            if (preferred.isEmpty()) {
+                onDone(0, if (settings.value.isArabic) "لم يتم العثور على ترجمات عربية مطابقة حالياً" else "No matching Arabic subtitles found")
+                return@launch
+            }
+            val downloaded = withContext(Dispatchers.IO) {
+                coroutineScope {
+                    preferred.map { sub ->
+                        async {
+                            val rawText = api.downloadSubtitleText(sub.url) ?: return@async null
+                            if (rawText.isBlank()) return@async null
+                            val parsed = subtitleEngine.parse(
+                                rawContent = rawText,
+                                label = "${sub.addonName} (${sub.lang.uppercase()})",
+                                fileName = "${sub.id}.srt"
+                            )
+                            if (parsed.cues.isNotEmpty()) parsed else null
+                        }
+                    }.awaitAll().filterNotNull()
+                }
+            }
+            if (downloaded.isNotEmpty()) {
+                val existing = _availableSubtitles.value.filterNot { ex -> downloaded.any { it.id == ex.id } }
+                _availableSubtitles.value = downloaded + existing
+                val arPick = downloaded.firstOrNull { it.language == "ar" } ?: downloaded.first()
+                _primarySubtitle.value = arPick
+                _lastSubtitleReport.value = subtitleEngine.diagnose(arPick.cues, arPick.format, arPick.language)
+                onDone(
+                    downloaded.size,
+                    if (settings.value.isArabic) "تم تحميل وتفعيل ${downloaded.size} ترجمة" else "Loaded ${downloaded.size} subtitle track(s)"
+                )
+            } else {
+                onDone(0, if (settings.value.isArabic) "تعذر تحميل ملفات الترجمة حالياً" else "Failed to download subtitle files")
             }
         }
     }

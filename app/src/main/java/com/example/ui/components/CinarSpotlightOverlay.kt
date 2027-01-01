@@ -7,6 +7,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -87,6 +88,7 @@ import androidx.compose.ui.unit.sp
 import com.example.core.CinarStrings
 import com.example.core.LocalIsArabic
 import com.example.ui.theme.CinarChampagneGold
+import com.example.ui.theme.CinarOliveDeep
 import com.example.ui.theme.CinarOliveSoft
 import com.example.ui.theme.CinarPureWhite
 import com.example.ui.theme.CinarSuccess
@@ -484,25 +486,17 @@ private fun AcademyGraduationCard(
     onSetupAddons: () -> Unit,
     onFinish: () -> Unit
 ) {
-    val inf = rememberInfiniteTransition(label = "graduation_sparks")
-    val phase by inf.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(4200, easing = LinearEasing), RepeatMode.Restart),
-        label = "confetti_phase"
-    )
-
     Box(
         modifier = Modifier.fillMaxWidth(),
         contentAlignment = Alignment.Center
     ) {
-        // Subtle Ambient Obsidian + Olive/Gold Celebration Sparks
+        // Static Ambient Obsidian + Olive/Gold Celebration Constellation (zero continuous redraw overhead)
         Canvas(modifier = Modifier.matchParentSize()) {
-            val count = 18
+            val count = 14
             for (i in 0 until count) {
-                val angle = (i.toFloat() / count) * (Math.PI * 2.0) + phase * (Math.PI * 2.0) * 0.25
-                val radiusX = size.width * (0.28f + (i % 3) * 0.12f)
-                val radiusY = size.height * (0.26f + (i % 4) * 0.08f)
+                val angle = (i.toFloat() / count) * (Math.PI * 2.0)
+                val radiusX = size.width * (0.30f + (i % 3) * 0.10f)
+                val radiusY = size.height * (0.28f + (i % 4) * 0.07f)
                 val x = size.width / 2f + (cos(angle) * radiusX).toFloat()
                 val y = size.height / 2f + (sin(angle) * radiusY).toFloat()
                 val c = when (i % 3) {
@@ -511,8 +505,8 @@ private fun AcademyGraduationCard(
                     else -> CinarPureWhite
                 }
                 drawCircle(
-                    color = c.copy(alpha = 0.42f),
-                    radius = (3f + (i % 3) * 1.6f).dp.toPx(),
+                    color = c.copy(alpha = 0.28f),
+                    radius = (2.4f + (i % 3) * 1.1f).dp.toPx(),
                     center = Offset(x, y)
                 )
             }
@@ -656,71 +650,69 @@ private fun CinemaRulerProgressBar(
     onSelectStep: (Int) -> Unit
 ) {
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val targetFraction = if (totalSteps <= 1) 0f else currentStep.toFloat() / (totalSteps - 1).toFloat()
+    val targetFraction = if (totalSteps <= 1) 1f else (currentStep + 1).toFloat() / totalSteps.toFloat()
     val animatedFraction by animateFloatAsState(
-        targetValue = if (isRtl) 1f - targetFraction else targetFraction,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
-        label = "ruler_knob"
+        targetValue = targetFraction.coerceIn(0.08f, 1f),
+        animationSpec = spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMediumLow),
+        label = "luxury_capsule_progress"
     )
-    val knobAccent = Color(0xFF6E7866)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 2.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+            .padding(vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        // Sleek Matte Obsidian Segmented Capsule Track + Glowing Pill Indicator
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(48.dp)
+                .padding(horizontal = 4.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val trackY = 14.dp.toPx()
-                val left = 8.dp.toPx()
-                val right = size.width - 8.dp.toPx()
-                val span = (right - left).coerceAtLeast(1f)
-
-                drawLine(
-                    color = CinarPureWhite.copy(alpha = 0.24f),
-                    start = Offset(left, trackY),
-                    end = Offset(right, trackY),
-                    strokeWidth = 1.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
-
-                val tickCount = ((totalSteps - 1) * 2).coerceAtLeast(6)
-                for (i in 0..tickCount) {
-                    val x = left + span * (i.toFloat() / tickCount.toFloat())
-                    val isMajor = i % 2 == 0
-                    val tickBottom = trackY + if (isMajor) 14.dp.toPx() else 8.dp.toPx()
-                    drawLine(
-                        color = CinarPureWhite.copy(alpha = if (isMajor) 0.34f else 0.16f),
-                        start = Offset(x, trackY),
-                        end = Offset(x, tickBottom),
-                        strokeWidth = 1.dp.toPx()
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(10.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color(0xFF141814))
+                    .border(
+                        width = 0.8.dp,
+                        color = CinarOliveSoft.copy(alpha = 0.28f),
+                        shape = RoundedCornerShape(50)
                     )
-                }
-
-                val knobX = left + span * animatedFraction
-                drawCircle(
-                    color = Color(0xFF0B0C0B),
-                    radius = 9.dp.toPx(),
-                    center = Offset(knobX, trackY)
-                )
-                drawCircle(
-                    color = CinarPureWhite,
-                    radius = 7.5.dp.toPx(),
-                    center = Offset(knobX, trackY)
-                )
-                drawCircle(
-                    color = knobAccent,
-                    radius = 5.5.dp.toPx(),
-                    center = Offset(knobX, trackY)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(animatedFraction)
+                        .height(10.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = if (isRtl) {
+                                    listOf(CinarChampagneGold, CinarOliveSoft, CinarOliveDeep)
+                                } else {
+                                    listOf(CinarOliveDeep, CinarOliveSoft, CinarChampagneGold)
+                                }
+                            )
+                        )
                 )
             }
-            Row(modifier = Modifier.fillMaxSize()) {
+
+            // Tap-accessible discrete luxury pill step dots overlaid evenly
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 repeat(totalSteps) { stepIdx ->
+                    val isActive = stepIdx == currentStep
+                    val isPassed = stepIdx < currentStep
+                    val pillW by animateDpAsState(
+                        targetValue = if (isActive) 22.dp else 7.dp,
+                        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
+                        label = "step_dot_w"
+                    )
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -728,8 +720,32 @@ private fun CinemaRulerProgressBar(
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null
-                            ) { onSelectStep(stepIdx) }
-                    )
+                            ) { onSelectStep(stepIdx) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(pillW)
+                                .height(if (isActive) 7.dp else 5.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(
+                                    when {
+                                        isActive -> CinarPureWhite
+                                        isPassed -> CinarChampagneGold.copy(alpha = 0.78f)
+                                        else -> Color.White.copy(alpha = 0.24f)
+                                    }
+                                )
+                                .then(
+                                    if (isActive) {
+                                        Modifier.border(
+                                            1.dp,
+                                            CinarOliveSoft.copy(alpha = 0.85f),
+                                            RoundedCornerShape(50)
+                                        )
+                                    } else Modifier
+                                )
+                        )
+                    }
                 }
             }
         }

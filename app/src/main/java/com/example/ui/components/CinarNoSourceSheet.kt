@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.OpenInNew
@@ -221,10 +222,19 @@ fun CinarNoSourceSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(Icons.Rounded.OpenInNew, contentDescription = null, tint = CinarOliveSoft, modifier = Modifier.size(19.dp))
+                        Icon(
+                            if (firstExt.isTorrent) Icons.Rounded.Hub else Icons.Rounded.OpenInNew,
+                            contentDescription = null,
+                            tint = CinarOliveSoft,
+                            modifier = Modifier.size(19.dp)
+                        )
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                CinarStrings.t("تتوفر ${externalSources.size} مصادر تورنت / خارجية مرتّبة", "${externalSources.size} sorted torrent / external source(s)"),
+                                if (firstExt.isTorrent) {
+                                    CinarStrings.t("تشغيل P2P مباشر داخل سينار (${externalSources.size})", "In-app P2P Torrent (${externalSources.size})")
+                                } else {
+                                    CinarStrings.t("تتوفر ${externalSources.size} مصادر تورنت / خارجية مرتّبة", "${externalSources.size} sorted torrent / external source(s)")
+                                },
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = CinarPureWhite

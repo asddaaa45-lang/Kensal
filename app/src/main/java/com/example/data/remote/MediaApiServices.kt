@@ -846,9 +846,9 @@ class MediaApiServices {
             if (genres.any { it in blockedTypes }) continue
             val rating = show.optJSONObject("rating")?.optDouble("average", 0.0) ?: 0.0
             if (rating > 0.0 && rating < 6.0) continue
-            val poster = show.optJSONObject("image")?.optString("original")
+            val poster = show.optJSONObject("image")?.optString("medium")
                 ?.takeIf { it.isNotBlank() && it != "null" }
-                ?: show.optJSONObject("image")?.optString("medium")
+                ?: show.optJSONObject("image")?.optString("original")
                     ?.takeIf { it.isNotBlank() && it != "null" }
                 ?: continue
             val showId = show.optInt("id")

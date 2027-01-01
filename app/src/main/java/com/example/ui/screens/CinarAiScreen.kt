@@ -40,6 +40,8 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.Button
@@ -134,6 +136,8 @@ fun CinarAiScreen(
     onItemClick: (MediaItem) -> Unit = {},
     onWatchNow: (MediaItem) -> Unit = {},
     onOpenTrailer: (MediaItem) -> Unit = {},
+    savedIds: Set<String> = emptySet(),
+    onSaveItem: (MediaItem) -> Unit = {},
     onBack: () -> Unit,
     onSendPrompt: (String, String) -> Unit,
     onRequestBlindPick: (String) -> Unit,
@@ -921,7 +925,9 @@ fun CinarAiScreen(
                                                     item = rec,
                                                     onClick = { onItemClick(rec) },
                                                     onWatchNow = { onWatchNow(rec) },
-                                                    onOpenTrailer = { onOpenTrailer(rec) }
+                                                    onOpenTrailer = { onOpenTrailer(rec) },
+                                                    isSaved = rec.id in savedIds,
+                                                    onSave = { onSaveItem(rec) }
                                                 )
                                             }
                                         }
@@ -1211,7 +1217,9 @@ private fun AiPosterSuggestionCard(
     item: MediaItem,
     onClick: () -> Unit,
     onWatchNow: () -> Unit,
-    onOpenTrailer: () -> Unit
+    onOpenTrailer: () -> Unit,
+    isSaved: Boolean = false,
+    onSave: () -> Unit = {}
 ) {
     CinarLuxuryGlassCard(
         onClick = onClick,
@@ -1219,7 +1227,7 @@ private fun AiPosterSuggestionCard(
         containerColor = Color(0xFF070807),
         accentPrimary = CinarOliveSoft,
         accentSecondary = CinarWarmStone,
-        modifier = Modifier.width(164.dp)
+        modifier = Modifier.width(212.dp)
     ) {
         Box(modifier = Modifier.fillMaxWidth().height(194.dp)) {
             CinarArtworkImage(
@@ -1312,6 +1320,16 @@ private fun AiPosterSuggestionCard(
                         )
                     }
                 }
+                GlassCircleIconButton(
+                    icon = if (isSaved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                    contentDescription = CinarStrings.t(
+                        if (isSaved) "محفوظ في المكتبة" else "حفظ للمشاهدة",
+                        if (isSaved) "Saved" else "Save"
+                    ),
+                    tint = if (isSaved) CinarChampagneGold else CinarWarmStone,
+                    onClick = onSave,
+                    tag = "ai_save_${item.id}"
+                )
                 GlassCircleIconButton(
                     icon = Icons.Rounded.PlayCircle,
                     contentDescription = CinarStrings.t("الإعلان", "Trailer"),

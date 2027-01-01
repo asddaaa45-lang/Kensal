@@ -197,7 +197,7 @@ fun CinarDiscoverScreen(
                         )
                     }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(subTabs) { (id, label) ->
+                        items(subTabs, key = { it.first }) { (id, label) ->
                             val active = activeSubTab == id
                             val interaction = remember { MutableInteractionSource() }
                             val bg by animateColorAsState(
@@ -288,7 +288,7 @@ fun CinarDiscoverScreen(
                                     contentPadding = PaddingValues(horizontal = 16.dp),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    items(MoodPreset.entries) { mood ->
+                                    items(MoodPreset.entries, key = { it.name }) { mood ->
                                         val active = selectedMood == mood
                                         val interaction = remember { MutableInteractionSource() }
                                         val chipBg by animateColorAsState(
@@ -326,7 +326,7 @@ fun CinarDiscoverScreen(
                                     contentPadding = PaddingValues(horizontal = 16.dp),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    items(moodFiltered.take(12)) { item ->
+                                    items(moodFiltered.take(12), key = { "mood_${it.id}" }) { item ->
                                         CinarPosterCard(item = item, onClick = { onItemClick(item) }, showMatchBadge = true)
                                     }
                                 }
@@ -343,7 +343,7 @@ fun CinarDiscoverScreen(
                                     contentPadding = PaddingValues(horizontal = 16.dp),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    items(allMedia.sortedByDescending { it.rating }.take(10).mapIndexed { idx, m -> idx + 1 to m }) { (rank, item) ->
+                                    items(allMedia.sortedByDescending { it.rating }.take(10).mapIndexed { idx, m -> idx + 1 to m }, key = { "top_${it.second.id}" }) { (rank, item) ->
                                         CinarTop10PosterCard(
                                             rank = rank,
                                             item = item,
@@ -366,7 +366,7 @@ fun CinarDiscoverScreen(
                                     contentPadding = PaddingValues(horizontal = 16.dp),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    items(decades) { dec ->
+                                    items(decades, key = { it }) { dec ->
                                         val active = dec == selectedDecade
                                         val interaction = remember { MutableInteractionSource() }
                                         val bg by animateColorAsState(
@@ -399,7 +399,7 @@ fun CinarDiscoverScreen(
                                     contentPadding = PaddingValues(horizontal = 16.dp),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    items(decItems.take(12)) { item ->
+                                    items(decItems.take(12), key = { "dec_${it.id}" }) { item ->
                                         CinarPosterCard(item = item, onClick = { onItemClick(item) })
                                     }
                                 }
@@ -417,7 +417,7 @@ fun CinarDiscoverScreen(
                                         contentPadding = PaddingValues(horizontal = 16.dp),
                                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
-                                        items(homeState.hiddenGems) { item ->
+                                        items(homeState.hiddenGems, key = { "gem_${it.id}" }) { item ->
                                             CinarPosterCard(item = item, onClick = { onItemClick(item) })
                                         }
                                     }

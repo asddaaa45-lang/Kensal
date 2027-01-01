@@ -344,9 +344,15 @@ class CinarPreferences(private val context: Context) {
     suspend fun setProfileName(name: String) { context.cinarDataStore.edit { it[Keys.PROFILE_NAME] = name.take(40) } }
     suspend fun setActiveProfileId(id: String) { context.cinarDataStore.edit { it[Keys.ACTIVE_PROFILE_ID] = id } }
     suspend fun setSpotlightCompleted(completed: Boolean) { context.cinarDataStore.edit { it[Keys.SPOTLIGHT_COMPLETED] = completed } }
-    suspend fun completeOnboarding(genres: List<String>, isArabic: Boolean, goal: Int) {
+    suspend fun completeOnboarding(
+        genres: List<String>,
+        isArabic: Boolean,
+        goal: Int,
+        spotlightCompleted: Boolean = false
+    ) {
         context.cinarDataStore.edit {
             it[Keys.ONBOARDING_COMPLETED] = true
+            it[Keys.SPOTLIGHT_COMPLETED] = spotlightCompleted
             it[Keys.FAVORITE_GENRES] = genres.joinToString(",")
             it[Keys.IS_ARABIC] = isArabic
             it[Keys.WATCH_GOAL] = goal.coerceIn(1, 200)

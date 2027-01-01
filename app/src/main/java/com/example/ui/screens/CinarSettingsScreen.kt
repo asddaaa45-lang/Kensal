@@ -143,7 +143,7 @@ import com.example.ui.theme.LocalCinarReducedMotion
 import com.example.ui.theme.resolveArabicFontFamily
 import com.example.ui.theme.resolveDisplayFontFamily
 
-private enum class SettingsSubPage { INDEX, HOME_ORDER, PLAYBACK, DATA }
+private enum class SettingsSubPage { INDEX, HOME_ORDER, PLAYBACK, TORRENT_DEBRID, DATA }
 
 private enum class SettingsFilterTab(val emoji: String, val labelAr: String, val labelEn: String) {
     ALL("✨", "الكل", "All"),
@@ -185,12 +185,19 @@ fun CinarSettingsScreen(
     onRunNetworkTest: () -> Unit,
     onClearCache: () -> Unit,
     onClearSearchHistory: () -> Unit,
-    onFactoryReset: () -> Unit
+    onFactoryReset: () -> Unit,
+    openTorrentSectionNonce: Int = 0,
+    onPlayCustomTorrent: (com.example.core.StreamSource) -> Unit = {}
 ) {
     val accentPrimary = LocalCinarAccentPrimary.current
     val accentSecondary = LocalCinarAccentSecondary.current
     val haptic = LocalHapticFeedback.current
     var page by remember { mutableStateOf(SettingsSubPage.INDEX) }
+    androidx.compose.runtime.LaunchedEffect(openTorrentSectionNonce) {
+        if (openTorrentSectionNonce > 0) {
+            page = SettingsSubPage.TORRENT_DEBRID
+        }
+    }
     var activeFilter by remember { mutableStateOf(SettingsFilterTab.ALL) }
     var showResetConfirm by remember { mutableStateOf(false) }
 
@@ -227,12 +234,17 @@ fun CinarSettingsScreen(
                 onUpdate = onUpdatePlayer,
                 onBack = { page = SettingsSubPage.INDEX }
             )
+            SettingsSubPage.TORRENT_DEBRID -> TorrentDebridSubPage(
+                onPlayCustomTorrent = onPlayCustomTorrent,
+                onBack = { page = SettingsSubPage.INDEX }
+            )
             SettingsSubPage.DATA -> DataPrivacySubPage(
                 networkHealth = networkHealth,
                 onRunNetworkTest = onRunNetworkTest,
                 onClearCache = onClearCache,
                 onClearSearchHistory = onClearSearchHistory,
                 onRequestReset = { showResetConfirm = true },
+                onOpenTorrentDebrid = { page = SettingsSubPage.TORRENT_DEBRID },
                 onBack = { page = SettingsSubPage.INDEX }
             )
             SettingsSubPage.INDEX -> {
@@ -747,6 +759,35 @@ fun CinarSettingsScreen(
                                     ) {
                                         SettingsRowItem(Icons.Rounded.PlayCircle, CinarStrings.t("إعدادات المشغل المتقدمة", "Advanced Player Settings"), CinarStrings.t("المشغل الخارجي وسلوك الاستئناف", "External players & resume controls"), onClick = { page = SettingsSubPage.PLAYBACK })
                                         SettingsDivider()
+                                        val contextForDebrid = androidx.compose.ui.platform.LocalContext.current
+                                        val liveDebridCount = remember(page) {
+                                            runCatching {
+                                                val st = com.example.torrent.SecureCredentialStore(contextForDebrid)
+                                                com.example.torrent.DebridProviderType.entries.count { st.hasApiKey(it) }
+                                            }.getOrDefault(0)
+                                        }
+                                        val cacheMbLabel = remember(page) {
+                                            val mb = com.example.torrent.TorrentEngine.currentCacheBytes() / (1024.0 * 1024.0)
+                                            String.format(java.util.Locale.US, "%.1f MB", mb)
+                                        }
+                                        val torrentSub = if (liveDebridCount > 0) {
+                                            CinarStrings.t(
+                                                "Debrid متصل ($liveDebridCount) • كاش $cacheMbLabel • Magnet / .torrent",
+                                                "Debrid active ($liveDebridCount) • Cache $cacheMbLabel • Magnet / .torrent"
+                                            )
+                                        } else {
+                                            CinarStrings.t(
+                                                "محرك P2P جاهز • كاش $cacheMbLabel • Real-Debrid و TorBox",
+                                                "P2P ready • Cache $cacheMbLabel • Real-Debrid & TorBox"
+                                            )
+                                        }
+                                        SettingsRowItem(
+                                            Icons.Rounded.Storage,
+                                            CinarStrings.t("التورنت و Debrid والكاش", "Torrent, Debrid & Cache"),
+                                            torrentSub,
+                                            onClick = { page = SettingsSubPage.TORRENT_DEBRID }
+                                        )
+                                        SettingsDivider()
                                         SettingsRowItem(Icons.Rounded.ClosedCaption, CinarStrings.t("استوديو الترجمة والصوت", "Subtitle Studio"), CinarStrings.t("مزامنة التوقيت والترجمة المزدوجة", "Sync, RTL fix & dual-language"), onClick = onOpenSubtitleStudio)
                                         SettingsDivider()
                                         InlineSwitch(CinarStrings.t("تشغيل أفضل مصدر تلقائياً", "Auto-Play Best Source"), settings.playerSettings.autoPlayBestSource) { v ->
@@ -1065,7 +1106,7 @@ private fun HomeOrderSubPage(
     CinarAmbientBackground(accentPrimary = accentPrimary, accentSecondary = accentSecondary) {
         LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 110.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item { SubPageHeader(CinarStrings.t("ترتيب الرئيسية", "Home Order"), CinarStrings.t("تحكّم بتسلسل الأقسام في صفحتك", "Reorder your home carousels"), onBack) }
-            items(order.size) { index ->
+            items(order.size, key = { order[it] }) { index ->
                 val key = order[index]
                 CinarLuxuryGlassCard(
                     shape = RoundedCornerShape(18.dp),
@@ -1161,7 +1202,7 @@ private fun PlaybackSubPage(
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(CinarStrings.t("المشغل المفضل", "Preferred Player"), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(ExternalPlayerChoice.entries) { choice ->
+                            items(ExternalPlayerChoice.entries, key = { it.name }) { choice ->
                                 FilterChip(
                                     selected = player.externalPlayer == choice,
                                     onClick = { onUpdate { it.copy(externalPlayer = choice) } },
@@ -1296,19 +1337,67 @@ private fun PlaybackSubPage(
 }
 
 @Composable
+private fun TorrentDebridSubPage(
+    onPlayCustomTorrent: (com.example.core.StreamSource) -> Unit,
+    onBack: () -> Unit
+) {
+    val accentPrimary = LocalCinarAccentPrimary.current
+    val accentSecondary = LocalCinarAccentSecondary.current
+    CinarAmbientBackground(accentPrimary = accentPrimary, accentSecondary = accentSecondary) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 110.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                SubPageHeader(
+                    CinarStrings.t("التورنت و Debrid", "Torrent & Debrid"),
+                    CinarStrings.t(
+                        "فتح Magnet و .torrent، إدارة الكاش، وحسابات Real-Debrid و TorBox",
+                        "Open Magnet & .torrent, manage cache, and Real-Debrid / TorBox accounts"
+                    ),
+                    onBack
+                )
+            }
+            item {
+                Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                    com.example.ui.components.CinarMagnetTorrentCard(onPlaySource = onPlayCustomTorrent)
+                }
+            }
+            item {
+                Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                    com.example.ui.components.CinarDebridTorrentPanel()
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun DataPrivacySubPage(
     networkHealth: NetworkHealthResult?,
     onRunNetworkTest: () -> Unit,
     onClearCache: () -> Unit,
     onClearSearchHistory: () -> Unit,
     onRequestReset: () -> Unit,
+    onOpenTorrentDebrid: () -> Unit,
     onBack: () -> Unit
 ) {
     val accentPrimary = LocalCinarAccentPrimary.current
     val accentSecondary = LocalCinarAccentSecondary.current
     CinarAmbientBackground(accentPrimary = accentPrimary, accentSecondary = accentSecondary) {
         LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 110.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            item { SubPageHeader(CinarStrings.t("البيانات والاتصال", "Data & Connection"), CinarStrings.t("فحص الخوادم وإدارة الذاكرة المؤقتة", "Test endpoints & manage cache"), onBack) }
+            item { SubPageHeader(CinarStrings.t("البيانات والاتصال", "Data & Connection"), CinarStrings.t("فحص الخوادم وإدارة الذاكرة المؤقتة", "Test endpoints & manage app cache"), onBack) }
+            item {
+                SettingsGroupCard {
+                    SettingsRowItem(
+                        Icons.Rounded.Storage,
+                        CinarStrings.t("إدارة التورنت و Debrid والكاش", "Manage Torrent, Debrid & Cache"),
+                        CinarStrings.t("افتح روابط Magnet أو .torrent واربط Real-Debrid / TorBox", "Open Magnet/.torrent & configure Debrid"),
+                        onClick = onOpenTorrentDebrid
+                    )
+                }
+            }
             item {
                 SettingsGroupCard {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

@@ -120,14 +120,11 @@ fun CinarSpotlightTargetBox(
     content: @Composable () -> Unit
 ) {
     val reducedMotion = LocalCinarReducedMotion.current
-    val inf = rememberInfiniteTransition(label = "spotlight_box_pulse")
-    val glowAlpha by inf.animateFloat(
-        initialValue = if (completed) 0.55f else 0.45f,
-        targetValue = if (completed) 0.85f else 1.0f,
-        animationSpec = infiniteRepeatable(tween(950, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+    val effectiveAlpha by animateFloatAsState(
+        targetValue = if (completed) 0.92f else 0.76f,
+        animationSpec = tween(durationMillis = if (reducedMotion) 80 else 260, easing = FastOutSlowInEasing),
         label = "spotlight_alpha"
     )
-    val effectiveAlpha = if (reducedMotion) 0.85f else glowAlpha
     val borderColor = if (completed) CinarSuccess else CinarOliveSoft
 
     Column(
@@ -448,13 +445,18 @@ private fun GuideCarouselSimulator(
         label = "guide_carousel_shift"
     )
 
-    val inf = rememberInfiniteTransition(label = "guide_swipe_hint")
-    val fingerShift by inf.animateFloat(
-        initialValue = -14f,
-        targetValue = 14f,
-        animationSpec = infiniteRepeatable(tween(1200, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "finger_slide"
-    )
+    val fingerShift = if (reducedMotion) {
+        0f
+    } else {
+        val inf = rememberInfiniteTransition(label = "guide_swipe_hint")
+        val v by inf.animateFloat(
+            initialValue = -14f,
+            targetValue = 14f,
+            animationSpec = infiniteRepeatable(tween(1200, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "finger_slide"
+        )
+        v
+    }
 
     CinarSpotlightTargetBox(
         label = if (isArabic) "مربع تفاعلي: لف القائمة مرتين لفتح الخطوة التالية" else "Interactive Box: Flip twice to unlock Next",
@@ -649,13 +651,19 @@ private fun GuideMovieEntrySimulator(
     var mode by remember { mutableIntStateOf(0) } // 0 = Tap Details, 1 = Long-Press Quick Save
     var triedTap by remember { mutableStateOf(false) }
     var triedHold by remember { mutableStateOf(false) }
-    val inf = rememberInfiniteTransition(label = "guide_tap_pulse")
-    val pulse by inf.animateFloat(
-        initialValue = 0.88f,
-        targetValue = 1.22f,
-        animationSpec = infiniteRepeatable(tween(1050, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "pulse_ring"
-    )
+    val reducedMotion = LocalCinarReducedMotion.current
+    val pulse = if (reducedMotion) {
+        1.0f
+    } else {
+        val inf = rememberInfiniteTransition(label = "guide_tap_pulse")
+        val v by inf.animateFloat(
+            initialValue = 0.88f,
+            targetValue = 1.22f,
+            animationSpec = infiniteRepeatable(tween(1050, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "pulse_ring"
+        )
+        v
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         // Mode switcher: Tap vs Long-Press
@@ -838,13 +846,19 @@ private fun GuideTrailerSimulator(
 ) {
     var playingDemo by remember { mutableStateOf(false) }
     var selectedSourceDemo by remember { mutableIntStateOf(-1) }
-    val inf = rememberInfiniteTransition(label = "trailer_ring")
-    val ringScale by inf.animateFloat(
-        initialValue = 1.0f,
-        targetValue = 1.26f,
-        animationSpec = infiniteRepeatable(tween(950, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "trailer_halo"
-    )
+    val reducedMotion = LocalCinarReducedMotion.current
+    val ringScale = if (reducedMotion) {
+        1.05f
+    } else {
+        val inf = rememberInfiniteTransition(label = "trailer_ring")
+        val v by inf.animateFloat(
+            initialValue = 1.0f,
+            targetValue = 1.26f,
+            animationSpec = infiniteRepeatable(tween(950, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "trailer_halo"
+        )
+        v
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         CinarSpotlightTargetBox(

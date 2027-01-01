@@ -611,15 +611,24 @@ fun CinarArtworkImage(
     } else null
 
     val context = LocalContext.current
-    val request = remember(model, context) {
-        if (model == null) null
-        else ImageRequest.Builder(context)
-            .data(model)
-            .crossfade(140)
-            .allowRgb565(true)
-            .memoryCachePolicy(CachePolicy.ENABLED)
-            .diskCachePolicy(CachePolicy.ENABLED)
-            .build()
+    val targetWidthPx = if (preferBackdrop) 720 else 342
+    val request = remember(model, context, preferBackdrop) {
+        when (model) {
+            is String -> com.example.core.TmdbImageOptimizer.buildRequest(
+                context = context,
+                rawUrl = model,
+                targetWidthPx = targetWidthPx,
+                isBackdrop = preferBackdrop,
+                crossfadeMs = 130
+            )
+            null -> null
+            else -> ImageRequest.Builder(context)
+                .data(model)
+                .crossfade(120)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .build()
+        }
     }
     var isLoading by remember(model) { mutableStateOf(model is String) }
     var failed by remember(model) { mutableStateOf(false) }
@@ -639,21 +648,21 @@ fun CinarArtworkImage(
                 modifier = Modifier.fillMaxSize()
             )
             if (isLoading && !LocalInspectionMode.current) {
+                // Static lightweight obsidian gradient avoids 20+ simultaneous shimmer loops killing scroll FPS
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(
                             Brush.linearGradient(
-                                listOf(Color(0xFF151913), Color(0xFF0D100C), Color(0xFF1B2017))
+                                listOf(Color(0xFF131612), Color(0xFF0B0D0A), Color(0xFF161A14))
                             )
-                        )
-                        .cinarShimmerSweep(alpha = 0.14f, durationMillis = 1500),
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Movie,
                         contentDescription = null,
-                        tint = CinarOliveSoft.copy(alpha = 0.22f),
+                        tint = CinarOliveSoft.copy(alpha = 0.20f),
                         modifier = Modifier.size(22.dp)
                     )
                 }
@@ -699,13 +708,40 @@ fun CinarAmbientBackground(
     val isDarkBg = MaterialTheme.colorScheme.background.luminance() < 0.45f
     val baseBg = if (isDarkBg && isQuietNoir) CinarPitchBlack else MaterialTheme.colorScheme.background
 
+    val grainBrush = remember(isDarkBg) {
+        if (!isDarkBg) null
+        else {
+            val sizePx = 96
+            val pixels = IntArray(sizePx * sizePx)
+            var seed = 0x51F2A91L
+            for (y in 0 until sizePx) {
+                for (x in 0 until sizePx) {
+                    seed = (seed * 6364136223846793005L + 1442695040888963407L)
+                    val v = ((seed ushr 33) and 0xFFL).toInt()
+                    val grainAlpha = if (v > 180) 11 else if (v < 65) 5 else 0
+                    val weaveAlpha = if ((x + y) % 16 == 0) 4 else 0
+                    val a = (grainAlpha + weaveAlpha).coerceAtMost(15)
+                    // Subtle warm-olive monochrome speckle
+                    pixels[y * sizePx + x] = (a shl 24) or (215 shl 16) or (220 shl 8) or 206
+                }
+            }
+            val bmp = android.graphics.Bitmap.createBitmap(pixels, sizePx, sizePx, android.graphics.Bitmap.Config.ARGB_8888)
+            val shader = android.graphics.BitmapShader(
+                bmp,
+                android.graphics.Shader.TileMode.REPEAT,
+                android.graphics.Shader.TileMode.REPEAT
+            )
+            androidx.compose.ui.graphics.ShaderBrush(shader)
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(baseBg)
             .drawBehind {
                 if (isDarkBg) {
-                    val topWashColor = if (isQuietNoir) CinarOliveMuted.copy(alpha = 0.11f) else animPrimary.copy(alpha = 0.14f)
+                    val topWashColor = if (isQuietNoir) CinarOliveMuted.copy(alpha = 0.12f) else animPrimary.copy(alpha = 0.14f)
                     drawRect(
                         brush = Brush.radialGradient(
                             colors = listOf(topWashColor, Color.Transparent),
@@ -713,7 +749,7 @@ fun CinarAmbientBackground(
                             radius = size.maxDimension * 0.72f
                         )
                     )
-                    val secondaryWash = if (isQuietNoir) CinarWarmStone.copy(alpha = 0.045f) else animSecondary.copy(alpha = 0.11f)
+                    val secondaryWash = if (isQuietNoir) CinarWarmStone.copy(alpha = 0.05f) else animSecondary.copy(alpha = 0.11f)
                     drawRect(
                         brush = Brush.radialGradient(
                             colors = listOf(secondaryWash, Color.Transparent),
@@ -721,6 +757,9 @@ fun CinarAmbientBackground(
                             radius = size.maxDimension * 0.58f
                         )
                     )
+                    if (grainBrush != null) {
+                        drawRect(brush = grainBrush)
+                    }
                 }
             }
     ) {
@@ -749,43 +788,32 @@ fun Modifier.cinarPressScale(
 }
 
 /**
- * Delicate metallic champagne sheen sweep across premium surfaces & CTAs.
+ * Calm static metallic champagne sheen across premium surfaces & CTAs.
+ * Replaces continuous GPU-heavy infinite shimmer loops for silky scrolling and low battery/heat.
  */
 fun Modifier.cinarShimmerSweep(
     enabled: Boolean = true,
-    alpha: Float = 0.11f,
+    alpha: Float = 0.08f,
     durationMillis: Int = 3400
 ): Modifier = composed {
     val reducedMotion = LocalCinarReducedMotion.current
     if (!enabled || reducedMotion) return@composed this
-
-    val infinite = rememberInfiniteTransition(label = "luxury_sheen")
-    val progress by infinite.animateFloat(
-        initialValue = -0.6f,
-        targetValue = 1.6f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = durationMillis, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "sheen_progress"
-    )
+    val clampedAlpha = alpha.coerceIn(0f, 0.09f)
     this.drawWithContent {
         drawContent()
         val w = size.width
         val h = size.height
         if (w > 0f && h > 0f) {
-            val startX = w * progress - w * 0.35f
-            val endX = startX + w * 0.55f
             drawRect(
                 brush = Brush.linearGradient(
                     colors = listOf(
+                        CinarChampagneGold.copy(alpha = clampedAlpha * 0.55f),
                         Color.Transparent,
-                        CinarChampagneGold.copy(alpha = alpha),
-                        Color.White.copy(alpha = alpha * 0.8f),
+                        Color.White.copy(alpha = clampedAlpha * 0.35f),
                         Color.Transparent
                     ),
-                    start = Offset(startX, 0f),
-                    end = Offset(endX, h)
+                    start = Offset(0f, 0f),
+                    end = Offset(w, h)
                 )
             )
         }
@@ -1126,7 +1154,6 @@ fun CinarGradientButton(
             .cinarPressScale(interaction, 0.96f)
             .clip(RoundedCornerShape(50))
             .background(if (enabled) gradient else Brush.horizontalGradient(listOf(Color(0xFF222420), Color(0xFF171916))))
-            .then(if (enabled) Modifier.cinarShimmerSweep(alpha = 0.12f, durationMillis = 3800) else Modifier)
             .then(if (tag.isNotBlank()) Modifier.testTag(tag) else Modifier)
     ) {
         Row(
@@ -1225,7 +1252,16 @@ fun CinarPosterCard(
         )
         isMovieBox -> BorderStroke(1.1.dp, if (isMono) CinarPureWhite.copy(alpha = 0.26f) else accentPrimary.copy(alpha = 0.32f))
         isPolaroid -> BorderStroke(1.dp, CinarPureWhite.copy(alpha = 0.35f))
-        else -> null
+        else -> BorderStroke(
+            0.75.dp,
+            Brush.verticalGradient(
+                listOf(
+                    CinarPureWhite.copy(alpha = 0.16f),
+                    CinarOliveSoft.copy(alpha = 0.14f),
+                    Color.Transparent
+                )
+            )
+        )
     }
 
     Column(
@@ -1335,23 +1371,8 @@ fun CinarPosterCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val badgeReducedMotion = LocalCinarReducedMotion.current
                     val isHighlightBadge = item.isPlayableBuiltIn || item.rating >= 8.4 || item.year >= 2025
-                    val pulseAlpha = if (badgeReducedMotion || !isHighlightBadge || item.isPlayableBuiltIn) {
-                        0.90f
-                    } else {
-                        val pulseTransition = rememberInfiniteTransition(label = "badge_pulse")
-                        val a by pulseTransition.animateFloat(
-                            initialValue = 0.65f,
-                            targetValue = 0.96f,
-                            animationSpec = infiniteRepeatable(
-                                animation = tween(2200, easing = FastOutSlowInEasing),
-                                repeatMode = RepeatMode.Reverse
-                            ),
-                            label = "badge_alpha"
-                        )
-                        a
-                    }
+                    val pulseAlpha = if (isHighlightBadge) 0.94f else 0.88f
                     val badgeBg = when {
                         item.isPlayableBuiltIn -> accentPrimary.copy(alpha = 0.94f)
                         isHighlightBadge -> Color(0xE80A0D0A)
@@ -1944,17 +1965,32 @@ private fun RatingMiniTile(
 ) {
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f),
-        border = BorderStroke(1.dp, CinarPureWhite.copy(alpha = 0.12f)),
+        color = Color(0xFF0C0F0C),
+        border = BorderStroke(1.dp, glowAccent.copy(alpha = 0.24f)),
         modifier = modifier
     ) {
         Column(
-            modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text(source, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = glowAccent)
-            Text(value, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onBackground)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(Color.Transparent, glowAccent.copy(alpha = 0.72f), Color.Transparent)
+                        )
+                    )
+            )
+            Column(
+                modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(source, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = glowAccent.copy(alpha = 0.92f), letterSpacing = 0.6.sp)
+                Text(value, fontSize = 14.sp, fontWeight = FontWeight.Black, color = CinarPureWhite)
+            }
         }
     }
 }
